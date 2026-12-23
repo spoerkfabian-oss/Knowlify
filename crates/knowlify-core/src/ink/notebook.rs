@@ -1,0 +1,270 @@
+//! An open pen note: writing, erasing, undo and redo, and bringing two versions together.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use super::file::{Content, Head, InkError, PageEntry};
+use super::model::{Body, Id, Item, Page, Stroke};
+
+/// Undo steps kept.
+const MAX_STEPS: usize = 1000;
+
+/// One change: these items of a page had this content before. Doing it swaps them.
+#[derive(Debug, Clone, PartialEq)]
+struct Step {
+    page: Id,
+    bodies: Vec<(Id, Body)>,
+}
+
+/// An open pen note.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notebook {
+    content: Content,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+}
+
+impl Notebook {
+    /// A new note with one empty endless page.
+    pub fn new() -> Result<Self, InkError> {
+        let page = Page::endless(Id::random()?);
+        let mut head = Head::new(Id::random()?);
+        head.pages.push(PageEntry {
+            id: page.id.clone(),
+            pos: 0,
+            rev: 1,
+            deleted: false,
+            extra: serde_json::Map::new(),
+        });
+        Ok(Notebook {
+            content: Content {
+                head,
+                pages: BTreeMap::from([(page.id.clone(), page)]),
+                other: BTreeMap::new(),
+            },
+            undo: Vec::new(),
+            redo: Vec::new(),
+        })
+    }
+
+    /// Reads a file's content.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, InkError> {
+        Ok(Notebook {
+            content: Content::from_bytes(bytes)?,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        })
+    }
+
+    /// The file's content. The same note always gives the same bytes.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InkError> {
+        self.content.to_bytes()
+    }
+
+    /// The pages in order.
+    pub fn pages(&self) -> Vec<&Page> {
+        let mut list: Vec<&PageEntry> = self
+            .content
+            .head
+            .pages
+            .iter()
+            .filter(|e| !e.deleted)
+            .collect();
+        list.sort_by_key(|e| (e.pos, &e.id));
+        list.into_iter()
+            .filter_map(|e| self.content.pages.get(&e.id))
+            .collect()
+    }
+
+    fn page_mut(&mut self, page: &Id) -> Result<&mut Page, InkError> {
+        self.content.pages.get_mut(page).ok_or(InkError::NoPage)
+    }
+
+    /// Puts a stroke on top of everything on the page. `now` is in milliseconds since 1970.
+    pub fn add_stroke(&mut self, page: &Id, stroke: Stroke, now: i64) -> Result<Id, InkError> {
+        let id = Id::random()?;
+        let target = self.page_mut(page)?;
+        // On top even if the clock was set back.
+        let top = target.items.last().map_or(i64::MIN, |i| i.at);
+        target.items.push(Item {
+            id: id.clone(),
+            rev: 1,
+            at: now.max(top.saturating_add(1)),
+            body: Body::Stroke(stroke),
+        });
+        self.remember(Step {
+            page: page.clone(),
+            bodies: vec![(id.clone(), Body::Erased)],
+        });
+        Ok(id)
+    }
+
+    /// Erases items in one undo step. Those already gone are skipped.
+    pub fn erase(&mut self, page: &Id, items: &[Id]) -> Result<(), InkError> {
+        let target = self.page_mut(page)?;
+        let step = Step {
+            page: page.clone(),
+            bodies: target
+                .items
+                .iter()
+                .filter(|i| i.body != Body::Erased && items.contains(&i.id))
+                .map(|i| (i.id.clone(), Body::Erased))
+                .collect(),
+        };
+        if !step.bodies.is_empty() {
+            let back = self.swap(step);
+            self.remember(back);
+        }
+        Ok(())
+    }
+
+    fn remember(&mut self, step: Step) {
+        self.redo.clear();
+        self.undo.push(step);
+        if self.undo.len() > MAX_STEPS {
+            self.undo.remove(0);
+        }
+    }
+
+    /// Gives the step's items their content and returns the step that takes it back.
+    fn swap(&mut self, mut step: Step) -> Step {
+        if let Some(page) = self.content.pages.get_mut(&step.page) {
+            for (id, body) in &mut step.bodies {
+                if let Some(item) = page.items.iter_mut().find(|i| i.id == *id) {
+                    std::mem::swap(&mut item.body, body);
+                    item.rev += 1;
+                }
+            }
+        }
+        step
+    }
+
+    /// Takes back the last change. Returns the page it was on.
+    pub fn undo(&mut self) -> Option<Id> {
+        let step = self.undo.pop()?;
+        let page = step.page.clone();
+        let back = self.swap(step);
+        self.redo.push(back);
+        Some(page)
+    }
+
+    /// Does the last undone change again. Returns the page it is on.
+    pub fn redo(&mut self) -> Option<Id> {
+        let step = self.redo.pop()?;
+        let page = step.page.clone();
+        let back = self.swap(step);
+        self.undo.push(back);
+        Some(page)
+    }
+
+    /// Whether there is something to undo.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Whether there is something to redo.
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Whether `other` is a version of the same note, so [`Self::merge`] makes sense.
+    pub fn is_same_note(&self, other: &Notebook) -> bool {
+        self.content.head.id == other.content.head.id
+    }
+
+    /// Adds what was written in `other`, a version of the same note from another device. Every
+    /// stroke of both sides stays; the result is the same whichever side merges. Undo steps are
+    /// forgotten, because they may no longer fit.
+    pub fn merge(&mut self, other: Notebook) {
+        self.undo.clear();
+        self.redo.clear();
+        let mine = &mut self.content;
+        for entry in other.content.head.pages {
+            match mine.head.pages.iter_mut().find(|e| e.id == entry.id) {
+                None => mine.head.pages.push(entry),
+                Some(old) => {
+                    let order = entry
+                        .rev
+                        .cmp(&old.rev)
+                        .then(old.deleted.cmp(&entry.deleted))
+                        .then_with(|| by_text(&entry, old));
+                    if order == Ordering::Greater {
+                        *old = entry;
+                    }
+                }
+            }
+        }
+        mine.head
+            .pages
+            .sort_by(|a, b| (a.pos, &a.id).cmp(&(b.pos, &b.id)));
+        for (key, value) in other.content.head.extra {
+            keep_larger(&mut mine.head.extra, key, value);
+        }
+        for (id, page) in other.content.pages {
+            match mine.pages.get_mut(&id) {
+                None => {
+                    mine.pages.insert(id, page);
+                }
+                Some(old) => merge_page(old, page),
+            }
+        }
+        for (name, data) in other.content.other {
+            // Media is named after its content, so equal names mean equal data.
+            let old = mine.other.entry(name).or_insert_with(|| data.clone());
+            if *old < data {
+                *old = data;
+            }
+        }
+    }
+}
+
+/// Any fixed order will do, as long as both devices use the same.
+fn by_text<T: serde::Serialize>(a: &T, b: &T) -> Ordering {
+    let text = |v: &T| serde_json::to_string(v).unwrap_or_default();
+    text(a).cmp(&text(b))
+}
+
+fn keep_larger(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    key: String,
+    value: serde_json::Value,
+) {
+    match map.get(&key) {
+        Some(old) if by_text(old, &value) != Ordering::Less => {}
+        _ => {
+            map.insert(key, value);
+        }
+    }
+}
+
+fn merge_page(mine: &mut Page, mut theirs: Page) {
+    let mut known: BTreeMap<Id, Item> = std::mem::take(&mut mine.items)
+        .into_iter()
+        .map(|i| (i.id.clone(), i))
+        .collect();
+    for item in std::mem::take(&mut theirs.items) {
+        match known.get_mut(&item.id) {
+            None => {
+                known.insert(item.id.clone(), item);
+            }
+            Some(old) => {
+                let gone = |i: &Item| i.body == Body::Erased;
+                let order = item
+                    .rev
+                    .cmp(&old.rev)
+                    // Equally new: what was kept beats what was erased.
+                    .then(gone(old).cmp(&gone(&item)))
+                    .then_with(|| by_text(&item, old));
+                if order == Ordering::Greater {
+                    *old = item;
+                }
+            }
+        }
+    }
+    // Both are without items now, so only the paper is compared.
+    if by_text(&theirs, mine) == Ordering::Greater {
+        *mine = theirs;
+    }
+    mine.items = known.into_values().collect();
+    mine.items.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+}

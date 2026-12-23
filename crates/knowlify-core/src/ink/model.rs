@@ -1,0 +1,333 @@
+//! What a pen note consists of.
+//!
+//! Lengths are whole numbers in 1/100 mm, measured from the page's top left corner.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// Fields a newer version may have added; written back unchanged.
+type Extra = Map<String, Value>;
+
+/// Width of an A4 page.
+pub const A4_WIDTH: u32 = 21_000;
+
+/// A random name for a page or an item, the same on all devices.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Id(String);
+
+impl Id {
+    /// A new one: 96 random bits, so two devices never pick the same.
+    pub(super) fn random() -> Result<Self, getrandom::Error> {
+        let mut bytes = [0_u8; 12];
+        getrandom::fill(&mut bytes)?;
+        Ok(Id(bytes.iter().map(|b| format!("{b:02x}")).collect()))
+    }
+
+    /// The text form.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for Id {
+    type Error = &'static str;
+
+    /// Ids become file names inside the archive, so only harmless characters are let in.
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let fine = (1..=64).contains(&text.len())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+        fine.then_some(Id(text)).ok_or("not a valid id")
+    }
+}
+
+/// What a page looks like before anything is written on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Background {
+    /// `blank`, `ruled`, `grid` or `dots`; anything else comes from a newer version.
+    pub kind: String,
+    /// Distance between lines or dots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<u32>,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+impl Background {
+    /// Lines like in an exercise book.
+    pub fn ruled() -> Self {
+        Background {
+            kind: "ruled".to_owned(),
+            spacing: Some(840),
+            extra: Extra::new(),
+        }
+    }
+}
+
+/// A page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Page {
+    /// Its name.
+    pub id: Id,
+    /// Width.
+    pub width: u32,
+    /// Height; `None` = the page grows as far as something is written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// The paper.
+    pub background: Background,
+    /// Everything on the page, from bottom to top, with traces of what was erased.
+    pub(super) items: Vec<Item>,
+    #[serde(flatten)]
+    pub(super) extra: Extra,
+}
+
+impl Page {
+    pub(super) fn endless(id: Id) -> Self {
+        Page {
+            id,
+            width: A4_WIDTH,
+            height: None,
+            background: Background::ruled(),
+            items: Vec::new(),
+            extra: Extra::new(),
+        }
+    }
+
+    /// What is on the page, from bottom to top.
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(|i| i.body != Body::Erased)
+    }
+}
+
+/// Something on a page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Map<String, Value>", into = "Map<String, Value>")]
+pub struct Item {
+    /// Its name.
+    pub id: Id,
+    /// Grows with every change; the higher one wins when two devices are brought together.
+    pub(super) rev: u64,
+    /// When it was made, in milliseconds since 1970. Also the order from bottom to top.
+    pub at: i64,
+    /// What it is.
+    pub body: Body,
+}
+
+/// The kinds of items.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    /// Handwriting.
+    Stroke(Stroke),
+    /// It was erased. Remembered, so it does not come back from another device.
+    Erased,
+    /// From a newer version of Knowlify. Kept, but not shown.
+    Unknown(Map<String, Value>),
+}
+
+/// What a stroke was written with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    /// Ink.
+    Pen,
+    /// See-through colour below the ink.
+    Marker,
+}
+
+/// One line drawn without lifting the pen. Holds what the pen reported, not how it is drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "StrokeFile", into = "StrokeFile")]
+pub struct Stroke {
+    /// Pen or marker.
+    pub tool: Tool,
+    /// Red, green, blue and opacity.
+    pub color: [u8; 4],
+    /// Width at normal pressure.
+    pub width: u32,
+    /// The way of the pen.
+    pub points: Vec<Point>,
+    extra: Extra,
+}
+
+/// Where the pen was at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Point {
+    /// Position from the left.
+    pub x: i32,
+    /// Position from the top.
+    pub y: i32,
+    /// Pressure from 0 to 1000.
+    pub pressure: i32,
+    /// Milliseconds since the stroke began.
+    pub time: i32,
+}
+
+impl Stroke {
+    /// A new stroke.
+    pub fn new(tool: Tool, color: [u8; 4], width: u32, points: Vec<Point>) -> Self {
+        Stroke {
+            tool,
+            color,
+            width,
+            points,
+            extra: Extra::new(),
+        }
+    }
+}
+
+/// How a stroke is written to the file: each number as the difference to the one before, which
+/// packs to about a quarter.
+#[derive(Serialize, Deserialize)]
+struct StrokeFile {
+    tool: Tool,
+    /// `rrggbbaa`
+    color: String,
+    width: u32,
+    x: Vec<i32>,
+    y: Vec<i32>,
+    p: Vec<i32>,
+    t: Vec<i32>,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+fn differences(points: &[Point], part: fn(&Point) -> i32) -> Vec<i32> {
+    let mut last = 0_i32;
+    points
+        .iter()
+        .map(|p| {
+            // Wrapping here and in `sums` cancels out, so every number survives.
+            let step = part(p).wrapping_sub(last);
+            last = part(p);
+            step
+        })
+        .collect()
+}
+
+fn sums(steps: Vec<i32>) -> impl Iterator<Item = i32> {
+    steps.into_iter().scan(0_i32, |sum, step| {
+        *sum = sum.wrapping_add(step);
+        Some(*sum)
+    })
+}
+
+impl From<Stroke> for StrokeFile {
+    fn from(s: Stroke) -> Self {
+        StrokeFile {
+            tool: s.tool,
+            color: s.color.iter().map(|c| format!("{c:02x}")).collect(),
+            width: s.width,
+            x: differences(&s.points, |p| p.x),
+            y: differences(&s.points, |p| p.y),
+            p: differences(&s.points, |p| p.pressure),
+            t: differences(&s.points, |p| p.time),
+            extra: s.extra,
+        }
+    }
+}
+
+impl TryFrom<StrokeFile> for Stroke {
+    type Error = &'static str;
+
+    fn try_from(f: StrokeFile) -> Result<Self, Self::Error> {
+        let color = (f.color.len() == 8)
+            .then(|| u32::from_str_radix(&f.color, 16).ok())
+            .flatten()
+            .ok_or("not a valid colour")?;
+        if [f.y.len(), f.p.len(), f.t.len()] != [f.x.len(); 3] {
+            return Err("a stroke's lists differ in length");
+        }
+        let points = sums(f.x)
+            .zip(sums(f.y))
+            .zip(sums(f.p).zip(sums(f.t)))
+            .map(|((x, y), (pressure, time))| Point {
+                x,
+                y,
+                pressure,
+                time,
+            })
+            .collect();
+        Ok(Stroke {
+            tool: f.tool,
+            color: color.to_be_bytes(),
+            width: f.width,
+            points,
+            extra: f.extra,
+        })
+    }
+}
+
+/// The part of an item that every kind has.
+#[derive(Serialize, Deserialize)]
+struct Head {
+    id: Id,
+    rev: u64,
+    at: i64,
+}
+
+impl TryFrom<Map<String, Value>> for Item {
+    type Error = serde_json::Error;
+
+    fn try_from(mut map: Map<String, Value>) -> Result<Self, Self::Error> {
+        let mut head = Map::new();
+        for key in ["id", "rev", "at"] {
+            if let Some(value) = map.remove(key) {
+                head.insert(key.to_owned(), value);
+            }
+        }
+        let head: Head = serde_json::from_value(Value::Object(head))?;
+        let kind = map.get("type").and_then(Value::as_str);
+        let body = match kind {
+            Some("erased") => Body::Erased,
+            Some("stroke") => {
+                // An unknown pen is no damage: keep the stroke for the version that knows it.
+                let known = map
+                    .get("tool")
+                    .is_some_and(|t| Tool::deserialize(t).is_ok());
+                if known {
+                    map.remove("type");
+                    Body::Stroke(serde_json::from_value(Value::Object(map))?)
+                } else {
+                    Body::Unknown(map)
+                }
+            }
+            _ => Body::Unknown(map),
+        };
+        Ok(Item {
+            id: head.id,
+            rev: head.rev,
+            at: head.at,
+            body,
+        })
+    }
+}
+
+impl From<Item> for Map<String, Value> {
+    fn from(item: Item) -> Self {
+        let mut map = Map::new();
+        let kind = match item.body {
+            Body::Unknown(all) => {
+                map = all;
+                None
+            }
+            Body::Erased => Some("erased"),
+            Body::Stroke(stroke) => {
+                // A stroke is made of numbers and texts only, which always fit into JSON.
+                if let Ok(Value::Object(fields)) = serde_json::to_value(stroke) {
+                    map = fields;
+                }
+                Some("stroke")
+            }
+        };
+        if let Some(kind) = kind {
+            map.insert("type".to_owned(), kind.into());
+        }
+        map.insert("id".to_owned(), item.id.0.into());
+        map.insert("rev".to_owned(), item.rev.into());
+        map.insert("at".to_owned(), item.at.into());
+        map
+    }
+}

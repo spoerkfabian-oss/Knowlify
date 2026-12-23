@@ -1,0 +1,254 @@
+use std::io::{Cursor, Write as _};
+
+use serde_json::{json, Value};
+
+use super::*;
+
+fn line(from: i32, to: i32) -> Stroke {
+    let points = (0..20)
+        .map(|i| Point {
+            x: from + (to - from) * i / 19,
+            y: 500 - i,
+            pressure: 300 + i * 30,
+            time: i * 8,
+        })
+        .collect();
+    Stroke::new(Tool::Pen, [0, 0, 0, 255], 50, points)
+}
+
+fn first_page(n: &Notebook) -> Id {
+    n.pages()[0].id.clone()
+}
+
+fn ids(n: &Notebook) -> Vec<Id> {
+    n.pages()[0].items().map(|i| i.id.clone()).collect()
+}
+
+fn reopen(n: &Notebook) -> Notebook {
+    Notebook::from_bytes(&n.to_bytes().unwrap()).unwrap()
+}
+
+/// A file with these parts.
+fn archive(parts: &[(&str, &str)]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, text) in parts {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+const HEAD: &str =
+    r#"{"format":"knowlify-note","version":1,"id":"n1","pages":[{"id":"p1","pos":0,"rev":1}]}"#;
+
+fn page(items: &Value) -> String {
+    json!({"id": "p1", "width": 21000, "background": {"kind": "ruled", "spacing": 840}, "items": items})
+        .to_string()
+}
+
+#[test]
+fn a_saved_note_comes_back_the_same() {
+    let mut n = Notebook::new().unwrap();
+    let p = first_page(&n);
+    let odd = Point {
+        x: i32::MIN,
+        y: i32::MAX,
+        pressure: 0,
+        time: -1,
+    };
+    let a = n.add_stroke(&p, line(0, 9000), 10).unwrap();
+    n.add_stroke(
+        &p,
+        Stroke::new(
+            Tool::Marker,
+            [255, 193, 7, 112],
+            600,
+            vec![odd, Point::default(), odd],
+        ),
+        20,
+    )
+    .unwrap();
+    n.erase(&p, &[a]).unwrap();
+    let back = reopen(&n);
+    assert_eq!(back.pages(), n.pages());
+    assert_eq!(back.to_bytes().unwrap(), n.to_bytes().unwrap());
+}
+
+#[test]
+fn undo_and_redo_go_through_every_change() {
+    let mut n = Notebook::new().unwrap();
+    let p = first_page(&n);
+    let a = n.add_stroke(&p, line(0, 1), 10).unwrap();
+    let b = n.add_stroke(&p, line(1, 2), 5).unwrap(); // the clock was set back
+    let c = n.add_stroke(&p, line(2, 3), 30).unwrap();
+    assert_eq!(ids(&n), [a.clone(), b.clone(), c.clone()]);
+    n.erase(&p, &[a.clone(), c.clone()]).unwrap();
+    assert_eq!(ids(&n), std::slice::from_ref(&b));
+    n.erase(&p, std::slice::from_ref(&a)).unwrap(); // already gone: no step
+    n.undo();
+    assert_eq!(ids(&n), [a.clone(), b.clone(), c.clone()]);
+    n.undo();
+    assert_eq!(ids(&n), [a.clone(), b.clone()]);
+    n.redo();
+    n.redo();
+    assert_eq!(ids(&n), std::slice::from_ref(&b));
+    assert!(!n.can_redo());
+    n.undo();
+    n.add_stroke(&p, line(3, 4), 40).unwrap();
+    assert!(!n.can_redo());
+    while n.undo().is_some() {}
+    assert!(ids(&n).is_empty());
+}
+
+#[test]
+fn two_devices_keep_every_stroke() {
+    let mut tablet = Notebook::new().unwrap();
+    let p = first_page(&tablet);
+    let old = tablet.add_stroke(&p, line(0, 1), 10).unwrap();
+    let gone = tablet.add_stroke(&p, line(1, 2), 20).unwrap();
+    let mut laptop = reopen(&tablet);
+    let a = tablet.add_stroke(&p, line(2, 3), 30).unwrap();
+    let b = laptop.add_stroke(&p, line(3, 4), 25).unwrap();
+    laptop.erase(&p, &[gone]).unwrap();
+
+    let mut left = reopen(&tablet);
+    left.merge(reopen(&laptop));
+    let mut right = laptop;
+    right.merge(tablet);
+    assert!(left.is_same_note(&right));
+    assert_eq!(left.to_bytes().unwrap(), right.to_bytes().unwrap());
+    assert_eq!(ids(&left), [old, b, a]);
+    let once = left.to_bytes().unwrap();
+    left.merge(right);
+    assert_eq!(
+        left.to_bytes().unwrap(),
+        once,
+        "merging again changes nothing"
+    );
+}
+
+#[test]
+fn bringing_an_erased_stroke_back_wins() {
+    let mut here = Notebook::new().unwrap();
+    let p = first_page(&here);
+    let s = here.add_stroke(&p, line(0, 1), 10).unwrap();
+    here.erase(&p, std::slice::from_ref(&s)).unwrap();
+    let there = reopen(&here);
+    here.undo();
+    let mut merged = there;
+    merged.merge(here);
+    assert_eq!(ids(&merged), [s]);
+}
+
+#[test]
+fn things_from_a_newer_version_survive() {
+    let items = json!([
+        {"id": "i1", "rev": 1, "at": 1, "type": "hologram", "size": 3},
+        {"id": "i2", "rev": 1, "at": 2, "type": "stroke", "tool": "brush", "x": [1]},
+        {"id": "i3", "rev": 1, "at": 3, "type": "stroke", "tool": "pen", "color": "000000ff",
+         "width": 50, "x": [1, 1], "y": [2, 0], "p": [500, 0], "t": [0, 8], "tilt": [4, 4]}
+    ]);
+    let head = HEAD.replace("\"version\":1", "\"version\":1,\"cover\":\"red\"");
+    let bytes = archive(&[
+        ("note.json", &head),
+        ("pages/p1.json", &page(&items)),
+        ("media/x.png", "picture"),
+    ]);
+    let mut n = Notebook::from_bytes(&bytes).unwrap();
+    let p = first_page(&n);
+    n.add_stroke(&p, line(0, 1), 10).unwrap();
+    let saved = n.to_bytes().unwrap();
+    let mut zip = zip::ZipArchive::new(Cursor::new(&saved[..])).unwrap();
+    let mut text = |name: &str| std::io::read_to_string(zip.by_name(name).unwrap()).unwrap();
+    assert!(text("note.json").contains("\"cover\":\"red\""));
+    assert_eq!(text("media/x.png"), "picture");
+    let page: Value = serde_json::from_str(&text("pages/p1.json")).unwrap();
+    for (i, item) in items.as_array().unwrap().iter().enumerate() {
+        assert_eq!(page["items"][i], *item);
+    }
+}
+
+#[test]
+fn newer_and_damaged_files_are_refused() {
+    let good = page(&json!([]));
+    let open = |head: &str, page: &str| {
+        Notebook::from_bytes(&archive(&[("note.json", head), ("pages/p1.json", page)]))
+    };
+    assert!(open(HEAD, &good).is_ok());
+    let newer = HEAD.replace("\"version\":1", "\"version\":2");
+    assert!(matches!(open(&newer, "?"), Err(InkError::Newer)));
+    let needs = HEAD.replace("\"version\":1", "\"version\":1,\"needs\":[\"layers\"]");
+    assert!(matches!(open(&needs, &good), Err(InkError::Newer)));
+
+    let uneven = page(
+        &json!([{"id": "i", "rev": 1, "at": 1, "type": "stroke", "tool": "pen",
+        "color": "000000ff", "width": 5, "x": [1, 2], "y": [1], "p": [1], "t": [1]}]),
+    );
+    let evil = HEAD.replace("p1", "../p1");
+    for (head, page) in [
+        (HEAD, "{"),
+        (HEAD, &uneven),
+        (&evil, &good),
+        ("[]", &good),
+        ("{}", &good),
+    ] {
+        assert!(
+            matches!(open(head, page), Err(InkError::Damaged(_))),
+            "{head} {page}"
+        );
+    }
+    assert!(Notebook::from_bytes(&archive(&[("note.json", HEAD)])).is_err());
+    assert!(Notebook::from_bytes(b"").is_err());
+
+    // Any single broken byte gives an error or a note, never a crash.
+    let mut n = Notebook::new().unwrap();
+    let p = first_page(&n);
+    n.add_stroke(&p, line(0, 5000), 1).unwrap();
+    let bytes = n.to_bytes().unwrap();
+    for i in 0..bytes.len() {
+        let mut broken = bytes.clone();
+        broken[i] ^= 0xff;
+        let _ = Notebook::from_bytes(&broken);
+        let _ = Notebook::from_bytes(&bytes[..i]);
+    }
+}
+
+/// Made by version 1 and never changed: old notes must open forever.
+#[test]
+fn the_stored_sample_still_opens() {
+    let n = Notebook::from_bytes(include_bytes!("../../testdata/ink-v1.knowlify")).unwrap();
+    let page = n.pages()[0];
+    let kinds: Vec<&Body> = page.items().map(|i| &i.body).collect();
+    assert_eq!(
+        kinds,
+        [&Body::Stroke(line(0, 9000)), &Body::Stroke(line(9000, 100))]
+    );
+    assert_eq!((page.width, page.height), (21_000, None));
+}
+
+/// Run with `cargo test --release -p knowlify-core -- --ignored --nocapture ink`.
+#[test]
+#[ignore = "a measurement"]
+fn measure_a_long_note() {
+    let mut n = Notebook::new().unwrap();
+    let p = first_page(&n);
+    for i in 0..25_000 {
+        let points = (0..38)
+            .map(|k: i32| Point {
+                x: (i * 37) % 20_000 + (k * k * 7 + i) % 90 + k * 9,
+                y: i * 12 + (k * 53 + i * k) % 70,
+                pressure: 400 + (k * 17 + i) % 300,
+                time: k * 4,
+            })
+            .collect();
+        let stroke = Stroke::new(Tool::Pen, [0, 0, 0, 255], 50, points);
+        n.add_stroke(&p, stroke, i64::from(i)).unwrap();
+    }
+    let start = std::time::Instant::now();
+    let bytes = n.to_bytes().unwrap();
+    println!("write {} KB: {:?}", bytes.len() / 1024, start.elapsed());
+    let start = std::time::Instant::now();
+    Notebook::from_bytes(&bytes).unwrap();
+    println!("read: {:?}", start.elapsed());
+}

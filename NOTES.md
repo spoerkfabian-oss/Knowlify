@@ -53,6 +53,10 @@
   and palm apart there. Samsung offers no way to sync with Samsung Notes itself, so notes come over by
   importing exported `.sdocx` files.
 
+- Pen notes: format in `ARCHITECTURE.md`. A finished stroke is never changed, only erased. Measured
+  2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
+  The tablet is slower, so saving must not happen on its UI thread.
+
 ## Open issues
 - Between the last comparison and the rename, another program could still write the file. The gap is
   tiny but cannot be closed completely.
