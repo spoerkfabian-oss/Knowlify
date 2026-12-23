@@ -8,6 +8,9 @@
   keeps one note in the private repo `spoerkfabian-oss/Knowledge`, about every 10 minutes while
   working (never woken up for it). Knowlify shows that folder locally.
 
+- 2026-12-23: Wish: like Samsung Notes, with pen, on the Galaxy Tab S6 Lite, Zorin and Windows; import of
+  all Samsung Notes; automatic sync. Open: way of syncing, and whether this comes before phases 1b–5.
+
 ## Contracts with the other suite apps
 - Creative Hub (from its `NOTES.md` and catalog): program `Knowlify.exe` / `knowlify`; folders
   `%LOCALAPPDATA%\Knowlify` and `/opt/knowlify`; `build.txt` (build number and newline) next to the
@@ -27,6 +30,9 @@
 - egui 0.37 like Creative Hub, so both projects stay alike.
 - Measured 2026-12-23 (cloud machine, release build): 10 000 notes of 5 KB are indexed in 0.33 s; the
   slowest search takes 8 ms.
+- Tablet: a native Android app on top of `knowlify-core`, because the Rust window library cannot tell pen
+  and palm apart there. Samsung offers no way to sync with Samsung Notes itself, so notes come over by
+  importing exported `.sdocx` files.
 
 ## Open issues
 - Between the last comparison and the rename, another program could still write the file. The gap is

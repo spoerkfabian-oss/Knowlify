@@ -9,6 +9,7 @@
 | 3 | Infinite canvas | open |
 | 4 | Suite links and comfort | open |
 | 5 | Installers and automatic updates | open |
+| T1–T4 | Tablet, handwriting, Samsung Notes import, sync | planned, order to be decided by the owner |
 
 A phase starts only when every box of the phase before it is ticked.
 
@@ -57,3 +58,26 @@ A phase starts only when every box of the phase before it is ticked.
 - [ ] `Knowlify-setup.exe`, `Knowlify-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`
 - [ ] `build.txt` next to the program (contract with Creative Hub)
 - [ ] The program updates itself (guide, section 7)
+
+## Tablet track (owner's wish of 2026-12-23: like Samsung Notes, on Tab S6 Lite, Zorin and Windows)
+
+One product and one notes folder: a native Android app for the pen, the desktop program shows and
+edits the same notes. Both use `knowlify-core`.
+
+### T1 – Handwriting in the core and on the desktop
+- [ ] Versioned file format for handwritten pages (strokes with pressure, pages, images, text), decided
+      with the owner; lies beside the `.md` files; old files keep loading
+- [ ] Desktop shows handwritten notes, and can write and erase with mouse or pen
+
+### T2 – Samsung Notes import
+- [ ] Reads exported `.sdocx` files (many at once): handwriting, typed text, images
+- [ ] What cannot be read is listed; the original file is never changed
+- [ ] Only MIT/Apache-licensed sources are used (`sdocx2pdf`, `samsung-notes-format`), not the GPL `sdocx` crate
+
+### T3 – Android app for the Tab S6 Lite
+- [ ] Pen with pressure and little delay; palm on the screen does not write; eraser, colours, marker
+- [ ] Note list, search, folders; installable `.apk`
+
+### T4 – Automatic sync between tablet, Zorin and Windows
+- [ ] Way of syncing decided by the owner
+- [ ] Changes on two devices at once never lose text or strokes (keep both)
