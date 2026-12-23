@@ -1,0 +1,720 @@
+//! The window's state: open notes, search results, and everything an [`Action`] does.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, TryRecvError};
+use std::sync::Arc;
+use std::time::Duration;
+
+use knowlify_core::document::Document;
+use knowlify_core::path::NotePath;
+use knowlify_core::vault::{ReadError, SaveError};
+
+use crate::settings;
+use crate::view;
+use crate::worker::{Command, Reply, Worker};
+
+/// Seconds after the last edit until a note is saved by itself.
+const AUTOSAVE_AFTER: f64 = 2.0;
+
+/// Shown when the background thread is gone (a bug; the text is still in memory).
+const WORKER_LOST: &str =
+    "The background part of Knowlify stopped. Press F5 to restart it, then try again.";
+
+/// Called with the rendered window when a screenshot was asked for.
+pub type ScreenshotDone = Box<dyn FnOnce(Arc<egui::ColorImage>) + Send>;
+
+/// Everything the user can ask for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Choose a vault folder in the system's dialog.
+    PickFolder,
+    /// Look for changes on disk.
+    Refresh,
+    /// Search for this text.
+    Search(String),
+    /// Show a note.
+    Open(NotePath),
+    /// The text of the shown note is now this.
+    Edit(String),
+    /// Take back the last change.
+    Undo,
+    /// Do the last undone change again.
+    Redo,
+    /// Save the shown note now (also: try again after a failure).
+    Save,
+    /// Ask for the name of a new note.
+    NewNote,
+    /// The typed name of the new note.
+    NewNoteName(String),
+    /// Create the new note.
+    CreateNote,
+    /// Do not create a note.
+    CancelNewNote,
+    /// Problem: write my text beside the original as a copy, then show the file's text.
+    SaveAsCopy,
+    /// Conflict: show the file's text instead of mine.
+    UseDiskVersion,
+    /// Conflict: replace the file by my text.
+    Overwrite,
+    /// Deleted file: write it again.
+    WriteAgain,
+    /// Deleted file: close the note.
+    CloseNote,
+    /// Leaving: try to save everything again.
+    LeaveRetry,
+    /// Leaving: go without saving.
+    LeaveAnyway,
+    /// Stay.
+    LeaveCancel,
+}
+
+/// Why a note is not saved by itself at the moment. The user decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// Another program changed the file; its content.
+    Changed(Arc<[u8]>),
+    /// The file is gone.
+    Missing,
+    /// Saving failed; the reason.
+    Failed(String),
+}
+
+/// A note in memory.
+pub struct OpenNote {
+    /// Its text.
+    pub doc: Document,
+    /// A save is on its way.
+    pub saving: bool,
+    /// What the user has to decide.
+    pub problem: Option<Problem>,
+    last_edit: f64,
+}
+
+impl OpenNote {
+    fn new(doc: Document) -> Self {
+        OpenNote {
+            doc,
+            saving: false,
+            problem: None,
+            last_edit: 0.0,
+        }
+    }
+}
+
+/// The question for a new note's name.
+#[derive(Debug, Default)]
+pub struct NewNote {
+    /// What was typed.
+    pub name: String,
+    /// Why it did not work.
+    pub error: Option<String>,
+}
+
+/// What happens once every note is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Leaving {
+    Quit,
+    ToVault(PathBuf),
+}
+
+struct Screenshot {
+    /// Frames drawn since everything was loaded.
+    settled: u32,
+    done: ScreenshotDone,
+}
+
+/// The window's state.
+pub struct App {
+    pub(crate) vault: Option<PathBuf>,
+    worker: Option<Worker>,
+    pub(crate) notes: HashMap<NotePath, OpenNote>,
+    /// The shown note; always in `notes`.
+    pub(crate) current: Option<NotePath>,
+    /// The note that will be shown once it is read.
+    loading: Option<NotePath>,
+    pub(crate) search: String,
+    pub(crate) found: Vec<NotePath>,
+    /// Files that could not be read, once the first scan is through.
+    pub(crate) scanned: Option<usize>,
+    pub(crate) notice: Option<String>,
+    pub(crate) new_note: Option<NewNote>,
+    leaving: Option<Leaving>,
+    may_quit: bool,
+    /// Where the text cursor belongs after undo or redo.
+    pub(crate) cursor: Option<usize>,
+    picker: Option<mpsc::Receiver<Option<PathBuf>>>,
+    /// Folder for settings; `None` = remember nothing.
+    settings: Option<PathBuf>,
+    screenshot: Option<Screenshot>,
+    ctx: egui::Context,
+}
+
+impl App {
+    /// A window without a vault. `settings` is the folder where the last vault is remembered.
+    pub fn new(ctx: egui::Context, settings: Option<PathBuf>) -> Self {
+        App {
+            vault: None,
+            worker: None,
+            notes: HashMap::new(),
+            current: None,
+            loading: None,
+            search: String::new(),
+            found: Vec::new(),
+            scanned: None,
+            notice: None,
+            new_note: None,
+            leaving: None,
+            may_quit: false,
+            cursor: None,
+            picker: None,
+            settings,
+            screenshot: None,
+            ctx,
+        }
+    }
+
+    /// Takes one screenshot once everything is loaded, and hands it to `done`.
+    pub fn with_screenshot(mut self, done: ScreenshotDone) -> Self {
+        self.screenshot = Some(Screenshot { settled: 0, done });
+        self
+    }
+
+    /// Opens the vault `root`. Every note must be saved already.
+    pub fn open_vault(&mut self, root: PathBuf) {
+        self.notes.clear();
+        self.current = None;
+        self.loading = None;
+        self.search.clear();
+        self.found.clear();
+        self.notice = None;
+        self.new_note = None;
+        self.vault = Some(root);
+        self.start_worker();
+    }
+
+    fn start_worker(&mut self) {
+        if let Some(root) = &self.vault {
+            let ctx = self.ctx.clone();
+            self.scanned = None;
+            self.worker = Some(Worker::start(root.clone(), move || ctx.request_repaint()));
+            self.send(Command::Search(self.search.clone()));
+        }
+    }
+
+    /// The shown note.
+    pub(crate) fn shown(&self) -> Option<&OpenNote> {
+        self.notes.get(self.current.as_ref()?)
+    }
+
+    /// Names of the notes that keep the window from closing, if the user has to decide.
+    pub(crate) fn blocking_leave(&self) -> Option<Vec<&NotePath>> {
+        self.leaving.as_ref()?;
+        if self.notes.values().any(|n| n.saving) {
+            return None;
+        }
+        let mut unsaved: Vec<&NotePath> = self
+            .notes
+            .iter()
+            .filter(|(_, n)| n.doc.is_dirty() && n.problem.is_some())
+            .map(|(path, _)| path)
+            .collect();
+        unsaved.sort();
+        (!unsaved.is_empty()).then_some(unsaved)
+    }
+
+    /// Sends a command to the background thread.
+    fn send(&mut self, command: Command) {
+        let sent = self
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.tx.send(command).is_ok());
+        if !sent {
+            self.worker_lost();
+        }
+    }
+
+    fn worker_lost(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            // Its last words may explain it: the folder could not be opened.
+            while let Ok(reply) = worker.rx.try_recv() {
+                self.take(reply);
+            }
+            if self.vault.is_none() {
+                return;
+            }
+        }
+        self.loading = None;
+        self.notice = Some(WORKER_LOST.to_owned());
+        for note in self.notes.values_mut().filter(|n| n.saving) {
+            note.saving = false;
+            note.problem = Some(Problem::Failed(WORKER_LOST.to_owned()));
+        }
+    }
+
+    /// Does what the user asked for at the time `now` (seconds). The only place that acts on
+    /// [`Action`]s.
+    pub fn execute(&mut self, action: Action, now: f64) {
+        match action {
+            Action::PickFolder => self.pick_folder(),
+            Action::Refresh => self.refresh(),
+            Action::Search(text) => {
+                self.search.clone_from(&text);
+                self.send(Command::Search(text));
+            }
+            Action::Open(path) => self.open(path),
+            Action::Edit(text) => {
+                if let Some(note) = self.shown_mut() {
+                    note.doc.edit(&text, now);
+                    note.last_edit = now;
+                }
+            }
+            Action::Undo => self.step(now, Document::undo),
+            Action::Redo => self.step(now, Document::redo),
+            Action::Save => {
+                if let Some(path) = self.current.clone() {
+                    self.retry(&path);
+                }
+            }
+            Action::NewNote if self.vault.is_some() => self.new_note = Some(NewNote::default()),
+            Action::NewNote => {}
+            Action::NewNoteName(name) => self.new_note = Some(NewNote { name, error: None }),
+            Action::CreateNote => self.create_note(),
+            Action::CancelNewNote => self.new_note = None,
+            Action::SaveAsCopy => {
+                if let (Some(path), Some(note)) = (self.current.clone(), self.shown()) {
+                    let bytes = note.doc.to_bytes().into();
+                    self.send(Command::SaveCopy(path, bytes));
+                }
+            }
+            Action::UseDiskVersion => self.use_disk_version(),
+            Action::Overwrite => {
+                if let (Some(path), Some(note)) = (self.current.clone(), self.shown_mut()) {
+                    if let Some(Problem::Changed(bytes)) = note.problem.take() {
+                        // From now on my text is a change of the file as it is now.
+                        match note.doc.set_base(bytes.clone()) {
+                            Ok(()) => self.save(&path),
+                            Err(e) => {
+                                note.problem = Some(Problem::Changed(bytes));
+                                self.notice = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            Action::WriteAgain => {
+                if let (Some(path), Some(note)) = (self.current.clone(), self.shown_mut()) {
+                    note.saving = true;
+                    let bytes = note.doc.to_bytes().into();
+                    self.send(Command::Create(path, bytes));
+                }
+            }
+            Action::CloseNote => {
+                if let Some(path) = self.current.take() {
+                    self.notes.remove(&path);
+                }
+            }
+            Action::LeaveRetry => {
+                let paths: Vec<NotePath> = self.notes.keys().cloned().collect();
+                for path in paths {
+                    self.retry(&path);
+                }
+            }
+            Action::LeaveAnyway => self.leave(),
+            Action::LeaveCancel => self.leaving = None,
+        }
+    }
+
+    fn shown_mut(&mut self) -> Option<&mut OpenNote> {
+        self.notes.get_mut(self.current.as_ref()?)
+    }
+
+    fn step(&mut self, now: f64, step: fn(&mut Document) -> Option<usize>) {
+        if let Some(note) = self.shown_mut() {
+            if let Some(cursor) = step(&mut note.doc) {
+                note.last_edit = now;
+                self.cursor = Some(cursor);
+            }
+        }
+    }
+
+    fn refresh(&mut self) {
+        if self.worker.is_none() {
+            self.notice = None;
+            self.start_worker();
+        } else {
+            self.send(Command::Rescan);
+        }
+        if let Some(path) = self.current.clone() {
+            self.send(Command::Read(path));
+        }
+    }
+
+    fn open(&mut self, path: NotePath) {
+        if self.vault.is_none() {
+            return;
+        }
+        if let Some(old) = self.current.clone().filter(|old| *old != path) {
+            self.save(&old);
+        }
+        self.notice = None;
+        self.cursor = None;
+        if self.notes.contains_key(&path) {
+            self.loading = None;
+            self.current = Some(path.clone());
+        } else {
+            self.loading = Some(path.clone());
+        }
+        // Also for a note in memory: the file may have changed meanwhile.
+        self.send(Command::Read(path));
+    }
+
+    /// Saves the note if it has unsaved text and nothing is in the way.
+    fn save(&mut self, path: &NotePath) {
+        let Some(note) = self.notes.get_mut(path) else {
+            return;
+        };
+        if note.saving || note.problem.is_some() || !note.doc.is_dirty() {
+            return;
+        }
+        note.saving = true;
+        let command = Command::Save {
+            note: path.clone(),
+            bytes: note.doc.to_bytes().into(),
+            base: note.doc.base().clone(),
+        };
+        self.send(command);
+    }
+
+    /// Like [`Self::save`], also after a failure. A conflict still needs a decision.
+    fn retry(&mut self, path: &NotePath) {
+        if let Some(note) = self.notes.get_mut(path) {
+            if matches!(note.problem, Some(Problem::Failed(_))) {
+                note.problem = None;
+            }
+        }
+        self.save(path);
+    }
+
+    fn create_note(&mut self) {
+        let Some(new) = &mut self.new_note else {
+            return;
+        };
+        match NotePath::for_new(&new.name) {
+            Ok(path) => {
+                let text = format!("# {}\n\n", path.title());
+                self.send(Command::Create(path, text.into_bytes().into()));
+            }
+            Err(e) => new.error = Some(e.to_string()),
+        }
+    }
+
+    fn use_disk_version(&mut self) {
+        let Some(note) = self.shown_mut() else {
+            return;
+        };
+        if let Some(Problem::Changed(bytes)) = note.problem.take() {
+            if let Err(e) = note.doc.take_disk_version(bytes.clone()) {
+                note.problem = Some(Problem::Changed(bytes));
+                self.notice = Some(e.to_string());
+            }
+        }
+    }
+
+    fn pick_folder(&mut self) {
+        if self.picker.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        let start = self.vault.clone();
+        std::thread::spawn(move || {
+            let mut dialog = rfd::FileDialog::new().set_title("Choose the folder with your notes");
+            if let Some(start) = start {
+                dialog = dialog.set_directory(start);
+            }
+            let _ = tx.send(dialog.pick_folder());
+            ctx.request_repaint();
+        });
+        self.picker = Some(rx);
+    }
+
+    /// Takes in everything that arrived from other threads.
+    fn drain(&mut self) {
+        if let Some(picker) = &self.picker {
+            match picker.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                answer => {
+                    self.picker = None;
+                    if let Ok(Some(folder)) = answer {
+                        self.leaving = Some(Leaving::ToVault(folder));
+                    }
+                }
+            }
+        }
+        while let Some(worker) = &self.worker {
+            match worker.rx.try_recv() {
+                Ok(reply) => self.take(reply),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => self.worker_lost(),
+            }
+        }
+    }
+
+    /// Takes in one answer of the background thread.
+    fn take(&mut self, reply: Reply) {
+        match reply {
+            Reply::NoVault(e) => {
+                self.vault = None;
+                self.worker = None;
+                self.loading = None;
+                self.notice = Some(e.to_string());
+            }
+            Reply::Found(search, found) => {
+                if search == self.search {
+                    self.found = found;
+                }
+            }
+            Reply::Scanned(unreadable) => {
+                if self.scanned.is_none() {
+                    self.remember_vault();
+                }
+                self.scanned = Some(unreadable);
+            }
+            Reply::Read(path, Ok(bytes)) => self.take_read(path, bytes),
+            Reply::Read(path, Err(e)) => {
+                match self.notes.get_mut(&path) {
+                    Some(note) if matches!(e, ReadError::Missing) => {
+                        if !note.saving {
+                            note.problem = Some(Problem::Missing);
+                        }
+                    }
+                    _ => self.notice = Some(format!("{path}: {e}")),
+                }
+                if self.loading.as_ref() == Some(&path) {
+                    self.loading = None;
+                }
+            }
+            Reply::Saved(path, result) => self.take_saved(&path, result),
+            Reply::Created(path, result) => {
+                if self.notes.contains_key(&path) && self.new_note.is_none() {
+                    self.take_saved(&path, result);
+                } else {
+                    self.take_created(path, result);
+                }
+            }
+            Reply::Copied(path, bytes, result) => self.take_copied(&path, &bytes, result),
+        }
+    }
+
+    fn remember_vault(&mut self) {
+        if let (Some(settings), Some(vault)) = (&self.settings, &self.vault) {
+            if let Err(e) = settings::remember_vault(settings, vault) {
+                self.notice = Some(format!(
+                    "Knowlify cannot remember this folder for the next start: {e}"
+                ));
+            }
+        }
+    }
+
+    fn take_read(&mut self, path: NotePath, bytes: Arc<[u8]>) {
+        if let Some(note) = self.notes.get_mut(&path) {
+            if note.saving {
+                return; // the save compares with the file itself
+            }
+            if *note.doc.base() == bytes {
+                if matches!(note.problem, Some(Problem::Missing | Problem::Changed(_))) {
+                    note.problem = None;
+                }
+            } else if note.doc.is_dirty() {
+                note.problem = Some(Problem::Changed(bytes));
+            } else if let Err(e) = note.doc.take_disk_version(bytes) {
+                self.notes.remove(&path);
+                self.current.take_if(|current| *current == path);
+                self.notice = Some(format!("{path}: {e}"));
+            } else {
+                note.problem = None;
+            }
+            return;
+        }
+        if self.loading.as_ref() != Some(&path) {
+            return; // the user went on to another note
+        }
+        self.loading = None;
+        match Document::from_bytes(bytes) {
+            Ok(doc) => {
+                self.notes.insert(path.clone(), OpenNote::new(doc));
+                self.current = Some(path);
+            }
+            Err(e) => self.notice = Some(format!("{path}: {e}")),
+        }
+    }
+
+    fn take_saved(&mut self, path: &NotePath, result: Result<Arc<[u8]>, SaveError>) {
+        let Some(note) = self.notes.get_mut(path) else {
+            return;
+        };
+        note.saving = false;
+        note.problem = match result {
+            Ok(bytes) => match note.doc.set_base(bytes) {
+                Ok(()) => None,
+                Err(e) => Some(Problem::Failed(e.to_string())),
+            },
+            Err(SaveError::ChangedOnDisk(bytes)) => Some(Problem::Changed(bytes)),
+            Err(SaveError::Missing) => Some(Problem::Missing),
+            Err(e @ SaveError::Exists) => {
+                // The deleted file is back: look at it, which may lead to a conflict.
+                self.notice = Some(e.to_string());
+                self.send(Command::Read(path.clone()));
+                return;
+            }
+            Err(e) => Some(Problem::Failed(e.to_string())),
+        };
+    }
+
+    fn take_created(&mut self, path: NotePath, result: Result<Arc<[u8]>, SaveError>) {
+        match result {
+            Ok(bytes) => {
+                self.new_note = None;
+                if let Some(old) = self.current.clone() {
+                    self.save(&old);
+                }
+                if let Ok(doc) = Document::from_bytes(bytes) {
+                    self.cursor = Some(doc.text().chars().count());
+                    self.notes.insert(path.clone(), OpenNote::new(doc));
+                    self.loading = None;
+                    self.current = Some(path);
+                }
+            }
+            Err(e) => match &mut self.new_note {
+                Some(new) => new.error = Some(e.to_string()),
+                None => self.notice = Some(format!("{path}: {e}")),
+            },
+        }
+    }
+
+    fn take_copied(
+        &mut self,
+        path: &NotePath,
+        bytes: &Arc<[u8]>,
+        result: Result<NotePath, SaveError>,
+    ) {
+        let copy = match result {
+            Ok(copy) => copy,
+            Err(e) => {
+                self.notice = Some(format!("The copy could not be saved. {e}"));
+                return;
+            }
+        };
+        self.notice = Some(format!("Your text was saved as {copy}"));
+        let Some(note) = self.notes.get_mut(path) else {
+            return;
+        };
+        if note.doc.to_bytes() != **bytes {
+            return; // more was typed meanwhile; that is not in the copy
+        }
+        let on_disk = match note.problem.take() {
+            Some(Problem::Changed(now)) => now,
+            _ => note.doc.base().clone(),
+        };
+        if let Err(e) = note.doc.take_disk_version(on_disk) {
+            self.notes.remove(path);
+            self.current.take_if(|current| current == path);
+            self.notice = Some(format!("Your text was saved as {copy}. {path}: {e}"));
+        }
+    }
+
+    /// Saves notes whose time has come. Returns the seconds until the next one, if any.
+    fn autosave(&mut self, now: f64) -> Option<f64> {
+        let mut due = Vec::new();
+        let mut next: Option<f64> = None;
+        for (path, note) in &self.notes {
+            if !note.doc.is_dirty() || note.saving || note.problem.is_some() {
+                continue;
+            }
+            let wait = note.last_edit + AUTOSAVE_AFTER - now;
+            if wait <= 0.0 || self.leaving.is_some() || self.current.as_ref() != Some(path) {
+                due.push(path.clone());
+            } else {
+                next = Some(next.map_or(wait, |n| n.min(wait)));
+            }
+        }
+        for path in due {
+            self.save(&path);
+        }
+        next
+    }
+
+    /// Goes on with closing or changing the vault once every note is saved.
+    fn try_leave(&mut self) {
+        let unsaved = |n: &OpenNote| n.saving || n.doc.is_dirty();
+        if self.leaving.is_some() && !self.notes.values().any(unsaved) {
+            self.leave();
+        }
+    }
+
+    fn leave(&mut self) {
+        match self.leaving.take() {
+            Some(Leaving::Quit) => {
+                self.may_quit = true;
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(Leaving::ToVault(root)) => self.open_vault(root),
+            None => {}
+        }
+    }
+
+    /// Draws one frame and does what the user asked for in it.
+    pub fn frame(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.drain();
+        let (now, focused, close) = ctx.input(|i| {
+            (
+                i.time,
+                i.events.contains(&egui::Event::WindowFocused(true)),
+                i.viewport().close_requested(),
+            )
+        });
+        if focused && self.worker.is_some() {
+            self.refresh();
+        }
+        if close && !self.may_quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.leaving = Some(Leaving::Quit);
+        }
+        let actions = view::draw(ui, self);
+        self.cursor = None;
+        for action in actions {
+            self.execute(action, now);
+        }
+        if let Some(wait) = self.autosave(now) {
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+        }
+        self.try_leave();
+        self.maybe_screenshot(&ctx);
+    }
+
+    fn maybe_screenshot(&mut self, ctx: &egui::Context) {
+        let loaded = self.vault.is_none() || (self.scanned.is_some() && self.loading.is_none());
+        let Some(shot) = &mut self.screenshot else {
+            return;
+        };
+        shot.settled = if loaded { shot.settled + 1 } else { 0 };
+        // A few frames later, so the layout has settled.
+        if shot.settled > 3 {
+            if let Some(shot) = self.screenshot.take() {
+                ctx.request_screenshot(shot.done);
+            }
+        }
+        ctx.request_repaint();
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests;

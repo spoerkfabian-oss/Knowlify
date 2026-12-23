@@ -2,8 +2,6 @@
 
 use std::fmt;
 
-use crate::text::fold_name;
-
 /// Longest name of one file or folder in bytes; leaves room for ` (copy 99)` and the temp file.
 const MAX_PART: usize = 200;
 
@@ -139,11 +137,6 @@ impl NotePath {
         self.0.rsplit_once('/').map_or("", |(folder, _)| folder)
     }
 
-    /// Equal for two paths that Windows would treat as the same file.
-    pub fn key(&self) -> String {
-        fold_name(&self.0)
-    }
-
     /// The name for copy number `n` (from 1): `Plan (copy).md`, `Plan (copy 2).md`, …
     pub fn copy(&self, n: u32) -> Self {
         let stem = &self.0[..self.0.len() - 3];
@@ -210,13 +203,9 @@ mod tests {
     }
 
     #[test]
-    fn copies_and_keys() {
+    fn copies_keep_the_folder() {
         let p = NotePath::existing("Ordner/Büro.md").unwrap();
         assert_eq!(p.copy(1).as_str(), "Ordner/Büro (copy).md");
         assert_eq!(p.copy(2).as_str(), "Ordner/Büro (copy 2).md");
-        assert_eq!(
-            p.key(),
-            NotePath::existing("ordner/BU\u{308}RO.md").unwrap().key()
-        );
     }
 }

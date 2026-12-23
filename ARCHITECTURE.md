@@ -13,7 +13,7 @@ crates/
 │  └─ vault.rs      # Vault: scan, read, create, atomic save. The only code that touches notes on disk
 └─ knowlify-app/    # the window (egui/eframe), binary `knowlify`
    ├─ worker.rs     # one thread that owns Vault and Index; commands in, answers out
-   ├─ app.rs        # App: open documents, takes in answers, execute(Action)
+   ├─ app.rs        # App (tests in app/tests.rs): open documents, takes in answers, execute(Action)
    ├─ view.rs       # drawing; returns Actions
    ├─ settings.rs   # remembers the last vault
    ├─ demo.rs       # --demo: a made-up vault in a private cache folder

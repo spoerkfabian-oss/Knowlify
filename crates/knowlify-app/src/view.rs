@@ -1,0 +1,327 @@
+//! Drawing the window. Changes nothing: returns what the user asked for.
+
+use std::borrow::Cow;
+
+use egui::text::{CCursor, CCursorRange};
+use egui::{Align, Color32, Key, KeyboardShortcut, Layout, Modifiers, RichText, TextEdit};
+use knowlify_core::path::NotePath;
+
+use crate::app::{Action, App, NewNote, OpenNote, Problem};
+
+const SEARCH_ID: &str = "search";
+const NEW_NOTE_ID: &str = "new note name";
+
+/// Draws the window.
+pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
+    let mut actions = Vec::new();
+    shortcuts(ui.ctx(), app, &mut actions);
+    egui::Panel::bottom("status").show(ui, |ui| status(ui, app));
+    if app.vault.is_some() {
+        egui::Panel::left("notes")
+            .default_size(260.0)
+            .show(ui, |ui| sidebar(ui, app, &mut actions));
+    }
+    egui::CentralPanel::default_margins().show(ui, |ui| match (&app.vault, &app.current) {
+        (None, _) => welcome(ui, &mut actions),
+        (Some(_), Some(path)) => {
+            if let Some(note) = app.shown() {
+                editor(ui, app, path, note, &mut actions);
+            }
+        }
+        (Some(_), None) => {
+            ui.centered_and_justified(|ui| {
+                ui.weak("Click a note on the left, or create one with “New note”.");
+            });
+        }
+    });
+    if let Some(new) = &app.new_note {
+        new_note(ui.ctx(), new, &mut actions);
+    }
+    if let Some(unsaved) = app.blocking_leave() {
+        leave_dialog(ui.ctx(), &unsaved, &mut actions);
+    }
+    actions
+}
+
+/// Keyboard shortcuts. They are taken before the text fields see them, so the text field's own
+/// undo (which does not know about switching notes) never runs in the editor.
+fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
+    let ctrl = |key| KeyboardShortcut::new(Modifiers::COMMAND, key);
+    let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    let in_other_field = ctx.memory(|m| {
+        m.focused().is_some_and(|id| {
+            id == egui::Id::unique(SEARCH_ID) || id == egui::Id::unique(NEW_NOTE_ID)
+        })
+    });
+    ctx.input_mut(|i| {
+        if !in_other_field && app.current.is_some() {
+            if i.consume_shortcut(&redo) || i.consume_shortcut(&ctrl(Key::Y)) {
+                actions.push(Action::Redo);
+            }
+            if i.consume_shortcut(&ctrl(Key::Z)) {
+                actions.push(Action::Undo);
+            }
+        }
+        if i.consume_shortcut(&ctrl(Key::S)) {
+            actions.push(Action::Save);
+        }
+        if i.consume_shortcut(&ctrl(Key::N)) {
+            actions.push(Action::NewNote);
+        }
+        if i.consume_key(Modifiers::NONE, Key::F5) {
+            actions.push(Action::Refresh);
+        }
+    });
+    if ctx.input_mut(|i| i.consume_shortcut(&ctrl(Key::F))) {
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique(SEARCH_ID)));
+    }
+}
+
+fn welcome(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(ui.available_height() * 0.3);
+        ui.heading("Welcome to Knowlify");
+        ui.label("Your notes are ordinary Markdown files in a folder of your choice.");
+        ui.add_space(12.0);
+        if ui.button("Open folder…").clicked() {
+            actions.push(Action::PickFolder);
+        }
+    });
+}
+
+fn status(ui: &mut egui::Ui, app: &App) {
+    ui.horizontal(|ui| {
+        if let Some(root) = &app.vault {
+            match app.scanned {
+                None => {
+                    ui.spinner();
+                    ui.label("Reading the folder…");
+                }
+                Some(0) => {}
+                Some(n) => {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        format!("{n} files or folders could not be read"),
+                    );
+                }
+            }
+            ui.weak(root.display().to_string());
+        }
+        if let Some(notice) = &app.notice {
+            ui.colored_label(ui.visuals().warn_fg_color, notice);
+        }
+    });
+}
+
+fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui.button("New note").on_hover_text("Ctrl+N").clicked() {
+            actions.push(Action::NewNote);
+        }
+        if ui.button("Open folder…").clicked() {
+            actions.push(Action::PickFolder);
+        }
+    });
+    let mut search = app.search.clone();
+    let field = TextEdit::singleline(&mut search)
+        .id(egui::Id::unique(SEARCH_ID))
+        .hint_text("Search words or #tags")
+        .desired_width(f32::INFINITY);
+    if ui.add(field).changed() {
+        actions.push(Action::Search(search));
+    }
+    let count = match app.found.len() {
+        1 => "1 note".to_owned(),
+        n => format!("{n} notes"),
+    };
+    ui.weak(count);
+    ui.separator();
+    let height = ui.spacing().interact_size.y;
+    egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+        ui,
+        height,
+        app.found.len(),
+        |ui, rows| {
+            for path in &app.found[rows] {
+                list_row(ui, app, path, height, actions);
+            }
+        },
+    );
+}
+
+fn list_row(ui: &mut egui::Ui, app: &App, path: &NotePath, height: f32, actions: &mut Vec<Action>) {
+    let mut label = egui::text::LayoutJob::default();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let add = |label: &mut egui::text::LayoutJob, text: &str, color: Color32| {
+        label.append(text, 0.0, egui::TextFormat::simple(font.clone(), color));
+    };
+    let open = app.notes.get(path);
+    if open.is_some_and(|n| n.problem.is_some()) {
+        add(&mut label, "! ", ui.visuals().warn_fg_color);
+    }
+    add(&mut label, path.title(), ui.visuals().text_color());
+    if !path.folder().is_empty() {
+        let folder = format!("  {}", path.folder());
+        add(&mut label, &folder, ui.visuals().weak_text_color());
+    }
+    let selected = app.current.as_ref() == Some(path);
+    let row = egui::Button::selectable(selected, label)
+        .truncate()
+        .min_size(egui::vec2(ui.available_width(), height));
+    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+        if ui.add(row).clicked() {
+            actions.push(Action::Open(path.clone()));
+        }
+    });
+}
+
+fn editor(
+    ui: &mut egui::Ui,
+    app: &App,
+    path: &NotePath,
+    note: &OpenNote,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        ui.heading(path.title());
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (state, color) = match (&note.problem, note.saving, note.doc.is_dirty()) {
+                (Some(_), ..) => ("Not saved", ui.visuals().warn_fg_color),
+                (None, true, _) => ("Saving…", ui.visuals().weak_text_color()),
+                (None, false, true) => ("Unsaved", ui.visuals().text_color()),
+                (None, false, false) => ("Saved", ui.visuals().weak_text_color()),
+            };
+            ui.label(RichText::new(state).color(color));
+            let redo = egui::Button::new("Redo");
+            if ui.add_enabled(note.doc.can_redo(), redo).clicked() {
+                actions.push(Action::Redo);
+            }
+            let undo = egui::Button::new("Undo");
+            if ui.add_enabled(note.doc.can_undo(), undo).clicked() {
+                actions.push(Action::Undo);
+            }
+        });
+    });
+    if let Some(problem) = &note.problem {
+        problem_banner(ui, problem, actions);
+    }
+    ui.separator();
+    // One id per note: cursor and scroll position belong to the note.
+    let id = egui::Id::unique(("editor", path.as_str()));
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            if let Some(cursor) = app.cursor {
+                let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                let range = CCursorRange::one(CCursor::new(cursor));
+                state.cursor.set_char_range(Some(range));
+                state.store(ui.ctx(), id);
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            // Only copied if the user really changes something.
+            let mut text = Cow::Borrowed(note.doc.text());
+            let field = TextEdit::multiline(&mut text)
+                .id(id)
+                .font(egui::FontId::proportional(16.0))
+                .frame(egui::Frame::NONE)
+                .hint_text("Write something…")
+                .lock_focus(true)
+                .desired_width(f32::INFINITY)
+                .min_size(ui.available_size());
+            if ui.add(field).changed() {
+                actions.push(Action::Edit(text.into_owned()));
+            }
+        });
+}
+
+fn problem_banner(ui: &mut egui::Ui, problem: &Problem, actions: &mut Vec<Action>) {
+    let (text, buttons): (&str, &[(&str, Action)]) = match problem {
+        Problem::Changed(_) => (
+            "Another program changed this note while you were writing.",
+            &[
+                ("Keep both", Action::SaveAsCopy),
+                ("Use the other version", Action::UseDiskVersion),
+                ("Use my version", Action::Overwrite),
+            ],
+        ),
+        Problem::Missing => (
+            "The file of this note was deleted or moved.",
+            &[
+                ("Save it again", Action::WriteAgain),
+                ("Close note", Action::CloseNote),
+            ],
+        ),
+        Problem::Failed(reason) => (
+            reason,
+            &[
+                ("Try again", Action::Save),
+                ("Save as copy", Action::SaveAsCopy),
+            ],
+        ),
+    };
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(ui.visuals().warn_fg_color, text);
+            for (label, action) in buttons {
+                if ui.button(*label).clicked() {
+                    actions.push(action.clone());
+                }
+            }
+        });
+    });
+}
+
+fn new_note(ctx: &egui::Context, new: &NewNote, actions: &mut Vec<Action>) {
+    let modal = egui::Modal::new(egui::Id::unique("new note")).show(ctx, |ui| {
+        ui.heading("New note");
+        ui.label("Name (use / for folders, e.g. Projects/Idea):");
+        let mut name = new.name.clone();
+        let field = ui.add(TextEdit::singleline(&mut name).id(egui::Id::unique(NEW_NOTE_ID)));
+        if field.changed() {
+            actions.push(Action::NewNoteName(name));
+        }
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        if !field.has_focus() {
+            field.request_focus();
+        }
+        if let Some(error) = &new.error {
+            ui.colored_label(ui.visuals().warn_fg_color, error);
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Create").clicked() || enter {
+                actions.push(Action::CreateNote);
+            }
+            if ui.button("Cancel").clicked() {
+                actions.push(Action::CancelNewNote);
+            }
+        });
+    });
+    if modal.should_close() {
+        actions.push(Action::CancelNewNote);
+    }
+}
+
+fn leave_dialog(ctx: &egui::Context, unsaved: &[&NotePath], actions: &mut Vec<Action>) {
+    egui::Modal::new(egui::Id::unique("leave")).show(ctx, |ui| {
+        ui.heading("Some notes are not saved");
+        for path in unsaved.iter().take(10) {
+            ui.label(format!("• {path}"));
+        }
+        if unsaved.len() > 10 {
+            ui.label(format!("… and {} more", unsaved.len() - 10));
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Go back").clicked() {
+                actions.push(Action::LeaveCancel);
+            }
+            if ui.button("Try again").clicked() {
+                actions.push(Action::LeaveRetry);
+            }
+            if ui.button("Close without saving").clicked() {
+                actions.push(Action::LeaveAnyway);
+            }
+        });
+    });
+}

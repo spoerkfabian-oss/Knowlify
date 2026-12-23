@@ -1,0 +1,299 @@
+//! Tests of the whole window without a screen: clicks and keys in, files and texts out.
+
+use std::fs;
+use std::path::Path;
+
+use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable as _;
+use egui_kittest::Harness;
+
+use super::*;
+
+type Window = Harness<'static, App>;
+
+fn note(path: &str) -> NotePath {
+    NotePath::existing(path).unwrap()
+}
+
+/// A window showing a vault with these files.
+fn window(files: &[(&str, &str)]) -> (tempfile::TempDir, Window) {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        fs::write(dir.path().join(path), text).unwrap();
+    }
+    let mut app = App::new(egui::Context::default(), None);
+    app.open_vault(dir.path().to_owned());
+    let mut window = Harness::new_ui_state(|ui, app: &mut App| app.frame(ui), app);
+    wait(&mut window, |app| app.scanned.is_some());
+    (dir, window)
+}
+
+/// Takes in replies (waiting for each one) until `done`, then draws.
+fn wait(window: &mut Window, done: impl Fn(&App) -> bool) {
+    while !done(window.state()) {
+        let worker = window.state().worker.as_ref().expect("a worker");
+        let reply = worker
+            .rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("a reply");
+        window.state_mut().take(reply);
+    }
+    window.run_steps(2);
+}
+
+fn click(window: &mut Window, label: &str) {
+    window.run_steps(1); // the layout may just have changed
+    window.get_by_label(label).click();
+    window.run_steps(4);
+}
+
+fn open(window: &mut Window, title: &str) {
+    click(window, title);
+    wait(window, |app| {
+        app.loading.is_none() && app.current.as_ref().is_some_and(|c| c.title() == title)
+    });
+}
+
+/// Replaces the shown note's text as typing would.
+fn write(window: &mut Window, text: &str) {
+    window
+        .state_mut()
+        .execute(Action::Edit(text.to_owned()), 0.0);
+}
+
+fn text(window: &Window) -> String {
+    window.state().shown().unwrap().doc.text().to_owned()
+}
+
+fn problem(window: &Window) -> Option<Problem> {
+    window.state().shown().unwrap().problem.clone()
+}
+
+fn save(window: &mut Window) {
+    window.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    window.run_steps(2);
+    wait(window, |app| !app.notes.values().any(|n| n.saving));
+}
+
+fn read(dir: &tempfile::TempDir, path: impl AsRef<Path>) -> String {
+    fs::read_to_string(dir.path().join(path)).unwrap()
+}
+
+#[test]
+fn typing_and_saving_writes_the_file() {
+    let (dir, mut w) = window(&[("a.md", "eins")]);
+    open(&mut w, "a");
+    let field = w.get_by_role(egui::accesskit::Role::MultilineTextInput);
+    field.focus();
+    w.run_steps(2);
+    w.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .type_text("zwei ");
+    w.run_steps(2);
+    assert!(text(&w).contains("zwei "), "{}", text(&w));
+    w.get_by_label("Unsaved");
+    save(&mut w);
+    w.get_by_label("Saved");
+    assert_eq!(read(&dir, "a.md"), text(&w));
+}
+
+#[test]
+fn undo_belongs_to_the_shown_note() {
+    let (_dir, mut w) = window(&[("a.md", "A"), ("b.md", "B")]);
+    open(&mut w, "a");
+    write(&mut w, "A!");
+    open(&mut w, "b");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run_steps(2);
+    assert_eq!(text(&w), "B");
+    open(&mut w, "a");
+    click(&mut w, "Undo");
+    assert_eq!(text(&w), "A");
+    w.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    w.run_steps(2);
+    assert_eq!(text(&w), "A!");
+}
+
+#[test]
+fn switching_notes_saves_the_old_one() {
+    let (dir, mut w) = window(&[("a.md", "A"), ("b.md", "B")]);
+    open(&mut w, "a");
+    write(&mut w, "A!");
+    open(&mut w, "b");
+    wait(&mut w, |app| !app.notes[&note("a.md")].saving);
+    assert_eq!(read(&dir, "a.md"), "A!");
+}
+
+#[test]
+fn notes_are_saved_by_themselves_after_a_pause() {
+    let (_dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "A!");
+    let app = w.state_mut();
+    assert!(app.autosave(1.0).is_some());
+    assert!(!app.shown().unwrap().saving);
+    assert!(app.autosave(2.0).is_none());
+    assert!(app.shown().unwrap().saving);
+}
+
+#[test]
+fn a_conflict_can_keep_both_versions() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "mine");
+    fs::write(dir.path().join("a.md"), "theirs").unwrap();
+    save(&mut w);
+    assert!(matches!(problem(&w), Some(Problem::Changed(_))));
+    assert_eq!(read(&dir, "a.md"), "theirs");
+    click(&mut w, "Keep both");
+    wait(&mut w, |app| app.shown().unwrap().problem.is_none());
+    assert_eq!(text(&w), "theirs");
+    assert_eq!(read(&dir, "a (copy).md"), "mine");
+    assert_eq!(read(&dir, "a.md"), "theirs");
+}
+
+#[test]
+fn a_conflict_can_use_either_version() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "mine");
+    fs::write(dir.path().join("a.md"), "theirs").unwrap();
+    save(&mut w);
+    click(&mut w, "Use my version");
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert_eq!(read(&dir, "a.md"), "mine");
+
+    write(&mut w, "mine again");
+    fs::write(dir.path().join("a.md"), "theirs again").unwrap();
+    save(&mut w);
+    click(&mut w, "Use the other version");
+    assert_eq!(text(&w), "theirs again");
+    assert_eq!(problem(&w), None);
+    // Nothing is lost: undo brings my text back.
+    click(&mut w, "Undo");
+    assert_eq!(text(&w), "mine again");
+}
+
+#[test]
+fn a_change_from_outside_is_shown() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    fs::write(dir.path().join("a.md"), "from outside").unwrap();
+    w.key_press(Key::F5);
+    w.run_steps(2);
+    wait(&mut w, |app| {
+        app.shown().unwrap().doc.text() == "from outside"
+    });
+    assert!(!w.state().shown().unwrap().doc.is_dirty());
+}
+
+#[test]
+fn a_deleted_note_can_be_written_again() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "A!");
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    save(&mut w);
+    assert_eq!(problem(&w), Some(Problem::Missing));
+    click(&mut w, "Save it again");
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert_eq!((problem(&w), read(&dir, "a.md")), (None, "A!".to_owned()));
+}
+
+#[test]
+fn closing_waits_for_the_save() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "A!");
+    w.state_mut().leaving = Some(Leaving::Quit);
+    w.run_steps(1);
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert!(w.state().may_quit);
+    assert_eq!(read(&dir, "a.md"), "A!");
+}
+
+#[test]
+fn closing_with_a_conflict_asks_first() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "mine");
+    fs::write(dir.path().join("a.md"), "theirs").unwrap();
+    w.state_mut().leaving = Some(Leaving::Quit);
+    w.run_steps(1);
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert!(!w.state().may_quit);
+    w.get_by_label("Some notes are not saved");
+    click(&mut w, "Go back");
+    assert!(w.state().leaving.is_none());
+    assert_eq!(text(&w), "mine");
+    w.state_mut().leaving = Some(Leaving::Quit);
+    w.run_steps(2);
+    click(&mut w, "Close without saving");
+    assert!(w.state().may_quit);
+}
+
+#[test]
+fn a_lost_worker_keeps_the_text_and_can_be_restarted() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "A!");
+    let (tx, _) = mpsc::channel();
+    let (_, rx) = mpsc::channel();
+    w.state_mut().worker = Some(Worker { tx, rx });
+    w.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    w.run_steps(2);
+    assert!(matches!(problem(&w), Some(Problem::Failed(_))));
+    w.key_press(Key::F5);
+    w.run_steps(2);
+    wait(&mut w, |app| app.scanned.is_some());
+    click(&mut w, "Try again");
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert_eq!(read(&dir, "a.md"), "A!");
+}
+
+#[test]
+fn new_notes_are_created_and_shown() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    click(&mut w, "New note");
+    w.state_mut()
+        .execute(Action::NewNoteName("a".to_owned()), 0.0);
+    click(&mut w, "Create");
+    wait(&mut w, |app| {
+        app.new_note.as_ref().is_some_and(|n| n.error.is_some())
+    });
+    assert_eq!(read(&dir, "a.md"), "A");
+    w.state_mut()
+        .execute(Action::NewNoteName("Ideen/Drache".to_owned()), 0.0);
+    click(&mut w, "Create");
+    wait(&mut w, |app| app.new_note.is_none());
+    assert_eq!(text(&w), "# Drache\n\n");
+    assert_eq!(read(&dir, "Ideen/Drache.md"), "# Drache\n\n");
+}
+
+#[test]
+fn searching_filters_the_list() {
+    let (_dir, mut w) = window(&[("a.md", "Drache #spiel"), ("b.md", "Musik")]);
+    w.state_mut()
+        .execute(Action::Search("#spiel".to_owned()), 0.0);
+    wait(&mut w, |app| app.found == [note("a.md")]);
+    w.get_by_label("1 note");
+    assert!(w.query_by_label("b").is_none());
+}
+
+#[test]
+fn a_missing_folder_gives_a_message() {
+    let (dir, mut w) = window(&[]);
+    let gone = dir.path().join("gone");
+    w.state_mut().open_vault(gone);
+    wait(&mut w, |app| app.notice.is_some());
+    assert!(w.state().vault.is_none());
+    w.get_by_label("Welcome to Knowlify");
+}
+
+#[test]
+fn files_that_are_no_text_are_not_opened() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    fs::write(dir.path().join("a.md"), [0xff, 0xfe, 0]).unwrap();
+    click(&mut w, "a");
+    wait(&mut w, |app| app.notice.is_some());
+    assert!(w.state().current.is_none());
+}

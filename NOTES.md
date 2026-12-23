@@ -22,6 +22,8 @@
 - The scanner skips symbolic links and hidden files and folders (`.git`, `.obsidian`).
 - Notes over 5 MiB are listed but not opened or searched.
 - Undo is our own (per note), not the text field's, so it can never mix up two notes.
+- Characters the built-in font lacks (emoji, other scripts) come from the system's fonts.
+- Backlinks and `[[links]]` are not parsed yet; that starts with phase 2.
 - egui 0.37 like Creative Hub, so both projects stay alike.
 - Measured 2026-12-23 (cloud machine, release build): 10 000 notes of 5 KB are indexed in 0.33 s; the
   slowest search takes 8 ms.
@@ -32,3 +34,5 @@
 
 ## History
 - 2026-12-23: phase 0 (workspace, CI, docs, agents).
+- 2026-12-23: phase 1: worker thread with vault and index, window with list, search, editor, autosave,
+  undo, conflict handling, `--demo`, `--screenshot`.

@@ -17,14 +17,14 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] CI definition: formatter, clippy and tests on Windows and Linux
 
 ## Phase 1 – Vault, search index, editing notes
-- [ ] The vault folder is scanned in the background; the window never freezes
+- [x] The vault folder is scanned in the background; the window never freezes
 - [x] Full-text search (ignores case, handles umlauts) and `#tag` filter, tested
 - [x] Search in 10 000 notes takes under 50 ms (measured, see `NOTES.md`)
-- [ ] Open, edit and save a note; atomic save; undo and redo
-- [ ] Changes by other programs, failed saves and closing with unsaved text never lose a note (tested)
+- [x] Open, edit and save a note; atomic save; undo and redo
+- [x] Changes by other programs, failed saves and closing with unsaved text never lose a note (tested)
 - [x] Line endings and BOM survive; non-UTF-8 files are refused with a message
-- [ ] Simple window: note list, search box, editor, save status, new note, choose folder
-- [ ] `--demo` and `--screenshot` work; headless UI tests cover the buttons
+- [x] Simple window: note list, search box, editor, save status, new note, choose folder
+- [x] `--demo` and `--screenshot` work; headless UI tests cover the buttons
 
 ## Phase 1b – Shared knowledge of the coders
 - [x] Private repo `Knowledge` with rules, overview and one note per project

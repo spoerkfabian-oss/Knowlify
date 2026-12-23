@@ -1,0 +1,403 @@
+//! The background thread that owns the vault and the search index.
+//!
+//! Commands are handled in order. While a scan runs, they are handled between two files, so the
+//! window never waits for a scan and a scan never puts an old text over a newer save.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, TryRecvError};
+use std::sync::Arc;
+
+use knowlify_core::document::decode;
+use knowlify_core::index::{Index, Query};
+use knowlify_core::path::NotePath;
+use knowlify_core::vault::{FileStamp, ReadError, SaveError, Scan, ScanItem, Vault, VaultError};
+
+/// While scanning, the visible list is refreshed after this many files.
+const REFRESH_EVERY: usize = 500;
+
+/// Highest number tried for `Plan (copy 7).md`.
+const MAX_COPIES: u32 = 99;
+
+/// What the window asks for.
+#[derive(Debug)]
+pub enum Command {
+    /// Look for changes on disk.
+    Rescan,
+    /// Read a note.
+    Read(NotePath),
+    /// Write `bytes` over a note that should still contain `base`.
+    Save {
+        /// The note.
+        note: NotePath,
+        /// New file content.
+        bytes: Arc<[u8]>,
+        /// File content the text is based on.
+        base: Arc<[u8]>,
+    },
+    /// Write a new note.
+    Create(NotePath, Arc<[u8]>),
+    /// Write `bytes` beside the note under a free name.
+    SaveCopy(NotePath, Arc<[u8]>),
+    /// Show the notes matching this search from now on.
+    Search(String),
+}
+
+/// What the background thread reports.
+#[derive(Debug)]
+pub enum Reply {
+    /// The vault folder could not be opened; the thread has stopped.
+    NoVault(VaultError),
+    /// The notes matching the search text (also sent again when the vault changed).
+    Found(String, Vec<NotePath>),
+    /// A scan is through; so many files or folders could not be read.
+    Scanned(usize),
+    /// Result of [`Command::Read`].
+    Read(NotePath, Result<Arc<[u8]>, ReadError>),
+    /// Result of [`Command::Save`]; the bytes now in the file.
+    Saved(NotePath, Result<Arc<[u8]>, SaveError>),
+    /// Result of [`Command::Create`]; the bytes now in the file.
+    Created(NotePath, Result<Arc<[u8]>, SaveError>),
+    /// Result of [`Command::SaveCopy`]: the original note, the bytes, and the copy's name.
+    Copied(NotePath, Arc<[u8]>, Result<NotePath, SaveError>),
+}
+
+/// The window's end of the background thread. The thread finishes its commands and then stops
+/// once this is dropped.
+pub struct Worker {
+    /// Where commands go.
+    pub tx: mpsc::Sender<Command>,
+    /// Where replies arrive.
+    pub rx: mpsc::Receiver<Reply>,
+}
+
+impl Worker {
+    /// Starts the thread for the folder `root` and its first scan. `wake` is called after every
+    /// reply.
+    pub fn start(root: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
+        let (tx, commands) = mpsc::channel();
+        let (replies, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let reply = move |reply| {
+                // Fails only when the window is gone; saves still finish then.
+                let _ = replies.send(reply);
+                wake();
+            };
+            let vault = match Vault::open(&root) {
+                Ok(vault) => vault,
+                Err(e) => return reply(Reply::NoVault(e)),
+            };
+            State {
+                vault,
+                index: Index::default(),
+                search: String::new(),
+                scan: None,
+                scan_again: false,
+                reply: Box::new(reply),
+            }
+            .run(&commands);
+        });
+        Worker { tx, rx }
+    }
+}
+
+/// A scan in progress.
+struct Running {
+    items: Scan,
+    /// Notes known to exist: found by the scan or written since it began.
+    seen: HashSet<NotePath>,
+    failed_folders: Vec<String>,
+    unreadable: usize,
+    changed: usize,
+}
+
+struct State {
+    vault: Vault,
+    index: Index,
+    search: String,
+    scan: Option<Running>,
+    /// A rescan was asked for while one was running.
+    scan_again: bool,
+    reply: Box<dyn Fn(Reply)>,
+}
+
+impl State {
+    fn run(mut self, commands: &mpsc::Receiver<Command>) {
+        self.start_scan();
+        loop {
+            let command = if self.scan.is_some() {
+                match commands.try_recv() {
+                    Ok(command) => Some(command),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            } else {
+                match commands.recv() {
+                    Ok(command) => Some(command),
+                    Err(_) => return,
+                }
+            };
+            match command {
+                Some(command) => self.handle(command),
+                None => self.scan_step(),
+            }
+        }
+    }
+
+    fn handle(&mut self, command: Command) {
+        match command {
+            Command::Rescan => {
+                if self.scan.is_some() {
+                    self.scan_again = true;
+                } else {
+                    self.start_scan();
+                }
+            }
+            Command::Read(note) => {
+                let result = self.vault.read(&note).map(|(bytes, _)| bytes);
+                (self.reply)(Reply::Read(note, result));
+            }
+            Command::Save { note, bytes, base } => {
+                let result = self.vault.save(&note, &bytes, &base);
+                let result = self.written(&note, bytes, result);
+                (self.reply)(Reply::Saved(note, result));
+            }
+            Command::Create(note, bytes) => {
+                let result = self.vault.create(&note, &bytes);
+                let result = self.written(&note, bytes, result);
+                (self.reply)(Reply::Created(note, result));
+            }
+            Command::SaveCopy(note, bytes) => {
+                let result = self.save_copy(&note, &bytes);
+                (self.reply)(Reply::Copied(note, bytes, result));
+            }
+            Command::Search(search) => {
+                self.search = search;
+                self.send_found();
+            }
+        }
+    }
+
+    /// Puts a note that was just written into the index.
+    fn written(
+        &mut self,
+        note: &NotePath,
+        bytes: Arc<[u8]>,
+        result: Result<FileStamp, SaveError>,
+    ) -> Result<Arc<[u8]>, SaveError> {
+        let stamp = result?;
+        self.put(note, stamp, &bytes);
+        if let Some(scan) = &mut self.scan {
+            scan.seen.insert(note.clone());
+        }
+        self.send_found();
+        Ok(bytes)
+    }
+
+    fn put(&mut self, note: &NotePath, stamp: FileStamp, bytes: &[u8]) {
+        let text = decode(bytes).unwrap_or_default();
+        self.index.upsert(note.clone(), stamp, &text);
+    }
+
+    fn save_copy(&mut self, note: &NotePath, bytes: &Arc<[u8]>) -> Result<NotePath, SaveError> {
+        for n in 1..=MAX_COPIES {
+            let copy = note.copy(n);
+            match self.vault.create(&copy, bytes) {
+                Err(SaveError::Exists) => {}
+                result => return self.written(&copy, bytes.clone(), result).map(|_| copy),
+            }
+        }
+        Err(SaveError::Exists)
+    }
+
+    fn send_found(&self) {
+        let found = self.index.search(&Query::parse(&self.search));
+        (self.reply)(Reply::Found(self.search.clone(), found));
+    }
+
+    fn start_scan(&mut self) {
+        self.scan_again = false;
+        self.scan = Some(Running {
+            items: self.vault.scan(),
+            seen: HashSet::new(),
+            failed_folders: Vec::new(),
+            unreadable: 0,
+            changed: 0,
+        });
+    }
+
+    fn scan_step(&mut self) {
+        let Some(scan) = &mut self.scan else {
+            return;
+        };
+        match scan.items.next() {
+            Some(ScanItem::Note(note, stamp)) => {
+                // Without a time, a change of the same size could be missed: read it again.
+                let known = self.index.stamp(&note) == Some(stamp) && stamp.modified.is_some();
+                scan.seen.insert(note.clone());
+                if known {
+                    return;
+                }
+                scan.changed += 1;
+                let refresh = scan.changed.is_multiple_of(REFRESH_EVERY);
+                match self.vault.read(&note) {
+                    Ok((bytes, stamp)) => self.put(&note, stamp, &bytes),
+                    // Listed all the same; opening it tells the reason.
+                    Err(_) => self.index.upsert(note, stamp, ""),
+                }
+                if refresh {
+                    self.send_found();
+                }
+            }
+            Some(ScanItem::FolderFailed(folder)) => {
+                scan.unreadable += 1;
+                scan.failed_folders.push(folder);
+            }
+            Some(ScanItem::BadName(_)) => scan.unreadable += 1,
+            None => self.finish_scan(),
+        }
+    }
+
+    fn finish_scan(&mut self) {
+        let Some(scan) = self.scan.take() else {
+            return;
+        };
+        // Notes below a folder that could not be read may still exist.
+        self.index.retain(|note| {
+            scan.seen.contains(note)
+                || scan.failed_folders.iter().any(|folder| {
+                    folder.is_empty()
+                        || note
+                            .as_str()
+                            .strip_prefix(folder.as_str())
+                            .is_some_and(|rest| rest.starts_with('/'))
+                })
+        });
+        self.send_found();
+        (self.reply)(Reply::Scanned(scan.unreadable));
+        if self.scan_again {
+            self.start_scan();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::Duration;
+
+    use super::*;
+
+    fn note(path: &str) -> NotePath {
+        NotePath::existing(path).unwrap()
+    }
+
+    /// Waits for the reply that `pick` accepts.
+    fn wait<T>(worker: &Worker, mut pick: impl FnMut(Reply) -> Option<T>) -> T {
+        loop {
+            let reply = worker
+                .rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("a reply");
+            if let Some(found) = pick(reply) {
+                return found;
+            }
+        }
+    }
+
+    fn scanned(worker: &Worker) -> usize {
+        wait(worker, |r| match r {
+            Reply::Scanned(n) => Some(n),
+            _ => None,
+        })
+    }
+
+    fn search(worker: &Worker, text: &str) -> Vec<String> {
+        worker.tx.send(Command::Search(text.to_owned())).unwrap();
+        wait(worker, |r| match r {
+            Reply::Found(t, notes) if t == text => {
+                Some(notes.iter().map(|n| n.as_str().to_owned()).collect())
+            }
+            _ => None,
+        })
+    }
+
+    fn start(files: &[(&str, &[u8])]) -> (tempfile::TempDir, Worker) {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, bytes) in files {
+            fs::write(dir.path().join(path), bytes).unwrap();
+        }
+        let worker = Worker::start(dir.path().to_owned(), || {});
+        (dir, worker)
+    }
+
+    #[test]
+    fn a_rescan_finds_new_changed_and_deleted_notes() {
+        let (dir, worker) = start(&[("a.md", b"eins"), ("b.md", b"zwei")]);
+        assert_eq!(scanned(&worker), 0);
+        assert_eq!(search(&worker, ""), ["a.md", "b.md"]);
+        fs::write(dir.path().join("a.md"), "geändert").unwrap();
+        fs::remove_file(dir.path().join("b.md")).unwrap();
+        fs::write(dir.path().join("c.md"), "neu").unwrap();
+        worker.tx.send(Command::Rescan).unwrap();
+        scanned(&worker);
+        assert_eq!(search(&worker, ""), ["a.md", "c.md"]);
+        assert_eq!(search(&worker, "geändert"), ["a.md"]);
+        assert!(search(&worker, "eins").is_empty());
+    }
+
+    #[test]
+    fn a_vault_that_vanished_keeps_its_list() {
+        let (dir, worker) = start(&[("a.md", b"eins")]);
+        scanned(&worker);
+        dir.close().unwrap();
+        worker.tx.send(Command::Rescan).unwrap();
+        assert_eq!(scanned(&worker), 1);
+        assert_eq!(search(&worker, "eins"), ["a.md"]);
+    }
+
+    #[test]
+    fn a_note_written_during_the_scan_stays_in_the_index() {
+        // The commands are queued before the first scan can have ended with certainty; whichever
+        // comes first, the new text must win.
+        let (_dir, worker) = start(&[("a.md", b"alt")]);
+        worker
+            .tx
+            .send(Command::Save {
+                note: note("a.md"),
+                bytes: b"neu"[..].into(),
+                base: b"alt"[..].into(),
+            })
+            .unwrap();
+        worker
+            .tx
+            .send(Command::Create(note("b.md"), b"frisch"[..].into()))
+            .unwrap();
+        scanned(&worker);
+        assert_eq!(search(&worker, "neu"), ["a.md"]);
+        assert_eq!(search(&worker, "frisch"), ["b.md"]);
+        assert!(search(&worker, "alt").is_empty());
+    }
+
+    #[test]
+    fn copies_get_a_free_name() {
+        let (dir, worker) = start(&[("a.md", b"x"), ("a (copy).md", b"y")]);
+        worker
+            .tx
+            .send(Command::SaveCopy(note("a.md"), b"z"[..].into()))
+            .unwrap();
+        let copy = wait(&worker, |r| match r {
+            Reply::Copied(_, _, result) => Some(result.unwrap()),
+            _ => None,
+        });
+        assert_eq!(copy.as_str(), "a (copy 2).md");
+        assert_eq!(fs::read(dir.path().join("a (copy 2).md")).unwrap(), b"z");
+    }
+
+    #[test]
+    fn a_file_that_is_no_text_is_listed_by_name() {
+        let (_dir, worker) = start(&[("bild.md", &[0xff, 0xfe, 0])]);
+        scanned(&worker);
+        assert_eq!(search(&worker, "bild"), ["bild.md"]);
+    }
+}
