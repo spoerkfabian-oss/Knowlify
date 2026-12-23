@@ -430,3 +430,39 @@ fn the_vault_is_remembered_with_its_full_path() {
     app.open_vault(PathBuf::from("notes"));
     assert!(app.vault.unwrap().is_absolute());
 }
+
+#[test]
+fn a_failed_rewrite_keeps_the_last_copy() {
+    let (dir, mut w) = deleted_after_saving();
+    let root = dir.path().to_owned();
+    dir.close().unwrap();
+    click(&mut w, "Save it again");
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert_eq!(problem(&w), Some(Problem::Missing));
+    assert!(w.state().notice.is_some());
+    w.state_mut().leaving = Some(Leaving::Quit);
+    w.run_steps(2);
+    click(&mut w, "Try again");
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert!(!w.state().may_quit);
+    assert_eq!(text(&w), "A");
+    // Once the folder is back, it works.
+    fs::create_dir(&root).unwrap();
+    click(&mut w, "Try again");
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert!(w.state().may_quit);
+    assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "A");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_lost_worker_does_not_forget_that_the_file_is_gone() {
+    let (_dir, mut w) = deleted_after_saving();
+    let (tx, _) = mpsc::channel();
+    let (_, rx) = mpsc::channel();
+    w.state_mut().worker = Some(Worker { tx, rx });
+    click(&mut w, "Save it again");
+    let note = w.state().shown().unwrap();
+    assert!(!note.saving && note.has_unsaved());
+    assert_eq!(note.problem, Some(Problem::Missing));
+}

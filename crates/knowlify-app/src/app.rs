@@ -261,7 +261,10 @@ impl App {
         self.notice = Some(WORKER_LOST.to_owned());
         for note in self.notes.values_mut().filter(|n| n.saving) {
             note.saving = false;
-            note.problem = Some(Problem::Failed(WORKER_LOST.to_owned()));
+            // A deleted file stays deleted: the text here is still the last copy.
+            if note.problem.is_none() {
+                note.problem = Some(Problem::Failed(WORKER_LOST.to_owned()));
+            }
         }
     }
 
@@ -611,6 +614,11 @@ impl App {
                 // The deleted file is back: look at it, which may lead to a conflict.
                 self.notice = Some(e.to_string());
                 self.send(Command::Read(path.clone()));
+                return;
+            }
+            Err(e) if matches!(note.problem, Some(Problem::Missing)) => {
+                // Writing a deleted note again failed: the text here is still the last copy.
+                self.notice = Some(format!("{path}: {e}"));
                 return;
             }
             Err(e) => Some(Problem::Failed(e.to_string())),

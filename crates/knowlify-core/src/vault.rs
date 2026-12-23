@@ -279,10 +279,16 @@ fn replace(
     loop {
         // Compared before every try, as late as possible: whoever held the file may have
         // changed it.
-        let on_disk = fs::read(target).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => SaveError::Missing,
-            _ => locked_or_io(e),
-        })?;
+        let on_disk = match fs::read(target) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(SaveError::Missing),
+            Err(e) if is_locked(&e) && tries < 10 => {
+                tries += 1;
+                pause();
+                continue;
+            }
+            Err(e) => return Err(locked_or_io(e)),
+        };
         if on_disk != base {
             return Err(SaveError::ChangedOnDisk(on_disk.into()));
         }

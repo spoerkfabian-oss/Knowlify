@@ -41,7 +41,7 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
         close_dialog(ui.ctx(), path, &mut actions);
     }
     if let Some(unsaved) = app.blocking_leave() {
-        leave_dialog(ui.ctx(), &unsaved, &mut actions);
+        leave_dialog(ui.ctx(), app, &unsaved, &mut actions);
     }
     actions
 }
@@ -325,11 +325,19 @@ fn close_dialog(ctx: &egui::Context, path: &NotePath, actions: &mut Vec<Action>)
     }
 }
 
-fn leave_dialog(ctx: &egui::Context, unsaved: &[&NotePath], actions: &mut Vec<Action>) {
+fn leave_dialog(ctx: &egui::Context, app: &App, unsaved: &[&NotePath], actions: &mut Vec<Action>) {
     egui::Modal::new(egui::Id::unique("leave")).show(ctx, |ui| {
         ui.heading("Some notes are not saved");
         for path in unsaved.iter().take(10) {
-            ui.label(format!("• {path}"));
+            let gone = app
+                .notes
+                .get(*path)
+                .is_some_and(|n| matches!(n.problem, Some(Problem::Missing)));
+            ui.label(if gone {
+                format!("• {path} (deleted; “Try again” writes it again)")
+            } else {
+                format!("• {path}")
+            });
         }
         if unsaved.len() > 10 {
             ui.label(format!("… and {} more", unsaved.len() - 10));
