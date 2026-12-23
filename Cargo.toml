@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/knowlify-core", "crates/knowlify-app"]
+members = ["crates/knowlify-core", "crates/knowlify-app", "crates/knowlify-android"]
+# The Android library is built by android/ and tested with --workspace.
+default-members = ["crates/knowlify-core", "crates/knowlify-app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -28,3 +30,9 @@ all = { level = "warn", priority = -1 }
 # Search and parsing stay fast in debug builds too.
 [profile.dev.package."*"]
 opt-level = 2
+
+# Built only for Android (see android/app/build.gradle.kts): small, and a panic must not end the app.
+[profile.android]
+inherits = "release"
+opt-level = 3
+strip = true

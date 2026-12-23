@@ -12,7 +12,7 @@ use crate::vault::FileStamp;
 /// What the search needs to know about one note.
 struct Entry {
     stamp: FileStamp,
-    /// Folded path without `.md`; also the sort order.
+    /// Folded path without the file ending; also the sort order.
     name: String,
     /// Folded text.
     text: String,
@@ -75,7 +75,7 @@ impl Index {
     pub fn upsert(&mut self, path: NotePath, stamp: FileStamp, text: &str) {
         let entry = Entry {
             stamp,
-            name: fold(&path.as_str()[..path.as_str().len() - 3]),
+            name: fold(path.stem()),
             text: fold(text),
             tags: parse::tags(text).iter().map(|t| fold(t)).collect(),
         };

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use knowlify_core::document::Document;
-use knowlify_core::path::NotePath;
+use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::vault::{ReadError, SaveError};
 
 use crate::view;
@@ -438,7 +438,7 @@ impl App {
         let Some(new) = &mut self.new_note else {
             return;
         };
-        match NotePath::for_new(&new.name) {
+        match NotePath::for_new(&new.name, NoteKind::Text) {
             Ok(path) if self.notes.get(&path).is_some_and(OpenNote::has_unsaved) => {
                 // Its file was deleted, but the text is still here and must not be replaced.
                 self.new_note = None;
