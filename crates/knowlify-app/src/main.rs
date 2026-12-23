@@ -3,6 +3,7 @@
 //! `--vault <folder>` and `--open <note>` choose what is shown, `--demo` shows made-up notes,
 //! `--screenshot <file.png>` saves a picture of the loaded window and quits.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
@@ -21,15 +22,17 @@ struct Args {
 }
 
 /// Reads the command line.
-fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Args> {
+fn parse_args(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<Args> {
     let mut parsed = Args::default();
     while let Some(arg) = args.next() {
+        let arg = arg.to_string_lossy();
         let mut value = |what: &str| args.next().with_context(|| format!("{arg} needs {what}"));
-        match arg.as_str() {
+        match &*arg {
             "--vault" => parsed.vault = Some(value("a folder")?.into()),
             "--open" => {
                 let note = value("a note inside the vault")?;
-                parsed.open = Some(NotePath::existing(&note).with_context(|| note.clone())?);
+                let note = note.to_str().context("the note's name is not valid text")?;
+                parsed.open = Some(NotePath::existing(note).with_context(|| note.to_owned())?);
             }
             "--demo" => parsed.demo = true,
             "--screenshot" => parsed.screenshot = Some(value("a .png file")?.into()),
@@ -59,7 +62,7 @@ fn save_png(image: &egui::ColorImage, path: &Path) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
-    let mut args = parse_args(std::env::args().skip(1))?;
+    let mut args = parse_args(std::env::args_os().skip(1))?;
     // Deleted when the program ends.
     let demo = args.demo.then(demo::create).transpose()?;
     let mut settings = settings::default_folder();
@@ -120,7 +123,7 @@ mod tests {
     use super::*;
 
     fn args(list: &[&str]) -> anyhow::Result<Args> {
-        parse_args(list.iter().map(|s| (*s).to_owned()))
+        parse_args(list.iter().map(OsString::from))
     }
 
     #[test]
@@ -133,5 +136,13 @@ mod tests {
         assert!(args(&["--open", "../secret.md"]).is_err());
         assert!(args(&["--demo", "--vault", "x"]).is_err());
         assert!(args(&["--what"]).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt as _;
+            let odd = || OsString::from_vec(vec![b'a', 0xff]);
+            assert!(parse_args([odd()].into_iter()).is_err());
+            let vault = parse_args(["--vault".into(), odd()].into_iter()).unwrap();
+            assert_eq!(vault.vault, Some(PathBuf::from(odd())));
+        }
     }
 }

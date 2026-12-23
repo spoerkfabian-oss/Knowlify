@@ -10,7 +10,6 @@ use knowlify_core::document::Document;
 use knowlify_core::path::NotePath;
 use knowlify_core::vault::{ReadError, SaveError};
 
-use crate::settings;
 use crate::view;
 use crate::worker::{Command, Reply, Worker};
 
@@ -105,9 +104,9 @@ impl OpenNote {
         }
     }
 
-    /// Whether closing the note now could lose text.
+    /// Whether closing the note now could lose text. If its file is gone, this is the last copy.
     fn has_unsaved(&self) -> bool {
-        self.saving || self.doc.is_dirty()
+        self.saving || self.doc.is_dirty() || matches!(self.problem, Some(Problem::Missing))
     }
 }
 
@@ -148,8 +147,8 @@ pub struct App {
     pub(crate) scanned: Option<usize>,
     pub(crate) notice: Option<String>,
     pub(crate) new_note: Option<NewNote>,
-    /// The user has to confirm that the shown note's unsaved text is given up.
-    pub(crate) confirm_close: bool,
+    /// The user has to confirm that this note's unsaved text is given up.
+    pub(crate) confirm_close: Option<NotePath>,
     leaving: Option<Leaving>,
     may_quit: bool,
     /// Where the text cursor belongs after undo or redo.
@@ -175,7 +174,7 @@ impl App {
             scanned: None,
             notice: None,
             new_note: None,
-            confirm_close: false,
+            confirm_close: None,
             leaving: None,
             may_quit: false,
             cursor: None,
@@ -201,8 +200,9 @@ impl App {
         self.found.clear();
         self.notice = None;
         self.new_note = None;
-        self.confirm_close = false;
-        self.vault = Some(root);
+        self.confirm_close = None;
+        // Remembered for the next start, which may happen in another folder.
+        self.vault = Some(std::path::absolute(&root).unwrap_or(root));
         self.start_worker();
     }
 
@@ -229,7 +229,7 @@ impl App {
         let mut unsaved: Vec<&NotePath> = self
             .notes
             .iter()
-            .filter(|(_, n)| n.doc.is_dirty() && n.problem.is_some())
+            .filter(|(_, n)| n.has_unsaved() && n.problem.is_some())
             .map(|(path, _)| path)
             .collect();
         unsaved.sort();
@@ -316,25 +316,29 @@ impl App {
                 }
             }
             Action::WriteAgain => {
-                if let (Some(path), Some(note)) = (self.current.clone(), self.shown_mut()) {
-                    note.saving = true;
-                    let bytes = note.doc.to_bytes().into();
-                    self.send(Command::Create(path, bytes));
+                if let Some(path) = self.current.clone() {
+                    self.write_again(&path);
                 }
             }
             Action::CloseNote if self.shown().is_some_and(OpenNote::has_unsaved) => {
-                self.confirm_close = true;
+                self.confirm_close.clone_from(&self.current);
             }
-            Action::CloseCancel => self.confirm_close = false,
-            Action::CloseNote | Action::CloseAnyway => {
-                self.confirm_close = false;
+            Action::CloseNote => {
                 if let Some(path) = self.current.take() {
                     self.notes.remove(&path);
                 }
             }
+            Action::CloseAnyway => {
+                if let Some(path) = self.confirm_close.take() {
+                    self.notes.remove(&path);
+                    self.current.take_if(|current| *current == path);
+                }
+            }
+            Action::CloseCancel => self.confirm_close = None,
             Action::LeaveRetry => {
                 let paths: Vec<NotePath> = self.notes.keys().cloned().collect();
                 for path in paths {
+                    self.write_again(&path);
                     self.retry(&path);
                 }
             }
@@ -402,6 +406,19 @@ impl App {
             base: note.doc.base().clone(),
         };
         self.send(command);
+    }
+
+    /// Writes a note whose file was deleted.
+    fn write_again(&mut self, path: &NotePath) {
+        let Some(note) = self.notes.get_mut(path) else {
+            return;
+        };
+        if note.saving || !matches!(note.problem, Some(Problem::Missing)) {
+            return;
+        }
+        note.saving = true;
+        let bytes = note.doc.to_bytes().into();
+        self.send(Command::Create(path.clone(), bytes));
     }
 
     /// Like [`Self::save`], also after a failure. A conflict still needs a decision.
@@ -501,6 +518,11 @@ impl App {
                     self.found = found;
                 }
             }
+            Reply::NotRemembered(e) => {
+                self.notice = Some(format!(
+                    "Knowlify cannot remember this folder for the next start: {e}"
+                ));
+            }
             Reply::Scanned(unreadable) => {
                 if self.scanned.is_none() {
                     self.remember_vault();
@@ -535,12 +557,8 @@ impl App {
     }
 
     fn remember_vault(&mut self) {
-        if let (Some(settings), Some(vault)) = (&self.settings, &self.vault) {
-            if let Err(e) = settings::remember_vault(settings, vault) {
-                self.notice = Some(format!(
-                    "Knowlify cannot remember this folder for the next start: {e}"
-                ));
-            }
+        if let Some(settings) = self.settings.clone() {
+            self.send(Command::Remember(settings));
         }
     }
 
@@ -606,12 +624,25 @@ impl App {
                 if let Some(old) = self.current.clone() {
                     self.save(&old);
                 }
-                if let Ok(doc) = Document::from_bytes(bytes) {
-                    self.cursor = Some(doc.text().chars().count());
-                    self.notes.insert(path.clone(), OpenNote::new(doc));
-                    self.loading = None;
-                    self.current = Some(path);
+                let shown = match self.notes.get_mut(&path) {
+                    // Its file had been deleted. Unsaved text goes into the new file; saved text
+                    // comes back with undo.
+                    Some(note) if note.has_unsaved() => {
+                        note.problem = None;
+                        note.doc.set_base(bytes)
+                    }
+                    Some(note) => note.doc.take_disk_version(bytes),
+                    None => Document::from_bytes(bytes).map(|doc| {
+                        self.notes.insert(path.clone(), OpenNote::new(doc));
+                    }),
+                };
+                if let Err(e) = shown {
+                    self.notice = Some(format!("{path}: {e}"));
+                    return;
                 }
+                self.loading = None;
+                self.current = Some(path);
+                self.cursor = self.shown().map(|n| n.doc.text().chars().count());
             }
             Err(e) => match &mut self.new_note {
                 Some(new) => new.error = Some(e.to_string()),
@@ -637,8 +668,8 @@ impl App {
         let Some(note) = self.notes.get_mut(path) else {
             return;
         };
-        if note.doc.to_bytes() != **bytes {
-            return; // more was typed meanwhile; that is not in the copy
+        if note.saving || note.doc.to_bytes() != **bytes {
+            return; // saved after all, or more was typed that is not in the copy
         }
         let on_disk = match note.problem.take() {
             Some(Problem::Changed(now)) => now,

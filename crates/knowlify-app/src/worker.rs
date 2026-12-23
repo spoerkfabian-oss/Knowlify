@@ -13,6 +13,8 @@ use knowlify_core::index::{Index, Query};
 use knowlify_core::path::NotePath;
 use knowlify_core::vault::{FileStamp, ReadError, SaveError, Scan, ScanItem, Vault, VaultError};
 
+use crate::settings;
+
 /// While scanning, the visible list is refreshed after this many files.
 const REFRESH_EVERY: usize = 500;
 
@@ -39,6 +41,8 @@ pub enum Command {
     Create(NotePath, Arc<[u8]>),
     /// Write `bytes` beside the note under a free name.
     SaveCopy(NotePath, Arc<[u8]>),
+    /// Remember the vault in this settings folder for the next start.
+    Remember(PathBuf),
     /// Show the notes matching this search from now on.
     Search(String),
 }
@@ -50,6 +54,8 @@ pub enum Reply {
     NoVault(VaultError),
     /// The notes matching the search text (also sent again when the vault changed).
     Found(String, Vec<NotePath>),
+    /// [`Command::Remember`] failed; the reason.
+    NotRemembered(String),
     /// A scan is through; so many files or folders could not be read.
     Scanned(usize),
     /// Result of [`Command::Read`].
@@ -170,6 +176,11 @@ impl State {
             Command::SaveCopy(note, bytes) => {
                 let result = self.save_copy(&note, &bytes);
                 (self.reply)(Reply::Copied(note, bytes, result));
+            }
+            Command::Remember(settings) => {
+                if let Err(e) = settings::remember_vault(&settings, self.vault.root()) {
+                    (self.reply)(Reply::NotRemembered(e.to_string()));
+                }
             }
             Command::Search(search) => {
                 self.search = search;

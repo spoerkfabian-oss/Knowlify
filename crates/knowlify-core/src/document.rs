@@ -119,22 +119,41 @@ impl Document {
     /// Replaces the text by `new` at the time `now` (seconds). Quick typing or deleting in one
     /// place becomes one undo step.
     pub fn edit(&mut self, new: &str, now: f64) {
-        // Pasted text may bring what `decode` removes; it would count as unsaved forever.
-        let new = new.trim_start_matches('\u{feff}');
-        let clean = new.contains("\r\n").then(|| new.replace("\r\n", "\n"));
-        let new = clean.as_deref().unwrap_or(new);
+        let mut change = self.difference(new);
+        // Pasted text may bring Windows line endings and a BOM. Only the new part is cleaned; the
+        // rest of the file is not ours to change.
+        if change.at == 0 {
+            let clean = change.inserted.trim_start_matches('\u{feff}');
+            change.inserted = clean.to_owned();
+        }
+        change.inserted = change.inserted.replace("\r\n", "\n");
+        let after = change.at + change.removed.len();
+        if change.inserted.ends_with('\r') && self.text[after..].starts_with('\n') {
+            change.inserted.pop();
+        }
+        self.apply(change, now);
+    }
+
+    /// What turns the text into `new`.
+    fn difference(&self, new: &str) -> Splice {
         let at = common_start(&self.text, new);
         let end = common_end(&self.text[at..], &new[at..]);
-        let change = Splice {
+        Splice {
             at,
             removed: self.text[at..self.text.len() - end].to_owned(),
             inserted: new[at..new.len() - end].to_owned(),
-        };
-        if change.size() == 0 {
+        }
+    }
+
+    /// Carries out a new change and remembers it for undo.
+    fn apply(&mut self, change: Splice, now: f64) {
+        if change.removed == change.inserted {
             return;
         }
-        self.text
-            .replace_range(at..at + change.removed.len(), &change.inserted);
+        self.text.replace_range(
+            change.at..change.at + change.removed.len(),
+            &change.inserted,
+        );
         self.redo.clear();
         let quick = self.group.is_some_and(|t| now - t < GROUP_PAUSE);
         self.group = Some(now);
@@ -196,17 +215,15 @@ impl Document {
     }
 
     /// The file content for the current text. Keeps the BOM and the line endings of all lines
-    /// that did not change; changed lines get the file's usual ending.
+    /// that did not change; changed lines get the file's usual ending. [`decode`] always gives
+    /// back exactly the current text.
     pub fn to_bytes(&self) -> Vec<u8> {
         if !self.dirty {
             return self.base.to_vec();
         }
-        let has_bom = self.base.starts_with(BOM);
-        let raw = if has_bom {
-            &self.base[BOM.len()..]
-        } else {
-            &self.base[..]
-        };
+        let raw = self.base.strip_prefix(BOM).unwrap_or(&self.base);
+        // Without a BOM, `decode` would take this character for one.
+        let has_bom = raw.len() < self.base.len() || self.text.starts_with('\u{feff}');
         // For every line of the base: does it end with \r\n?
         let crlf: Vec<bool> = raw
             .iter()
@@ -227,6 +244,7 @@ impl Document {
         if has_bom {
             out.extend_from_slice(BOM);
         }
+        let mut after_cr = false;
         for (i, line) in self.text.split('\n').enumerate() {
             if i > 0 {
                 let n = i - 1; // the line break before this line
@@ -237,8 +255,11 @@ impl Document {
                 } else {
                     usual
                 };
+                // `decode` would swallow a lone \r at the end of the line otherwise.
+                let with_cr = with_cr || after_cr;
                 out.extend_from_slice(if with_cr { b"\r\n" } else { b"\n" });
             }
+            after_cr = line.ends_with('\r');
             out.extend_from_slice(line.as_bytes());
         }
         out
@@ -256,7 +277,7 @@ impl Document {
     pub fn take_disk_version(&mut self, bytes: Arc<[u8]>) -> Result<(), DecodeError> {
         let text = decode(&bytes)?;
         self.group = None;
-        self.edit(&text, 0.0);
+        self.apply(self.difference(&text), 0.0);
         self.group = None;
         self.set_base(bytes)
     }
@@ -377,6 +398,39 @@ mod tests {
         assert_eq!(d.text(), "a\nb\nc\n");
         d.set_base(d.to_bytes().into()).unwrap();
         assert!(!d.is_dirty());
+    }
+
+    #[test]
+    fn odd_line_endings_are_left_alone() {
+        let odd = b"a\r\r\nb\r\r\nc";
+        let mut d = doc(b"x");
+        d.take_disk_version(odd[..].into()).unwrap();
+        assert!(!d.is_dirty());
+        let mut text = d.text().to_owned();
+        text.push('!');
+        d.edit(&text, 0.0);
+        assert_eq!(d.to_bytes(), b"a\r\r\nb\r\r\nc!");
+        let mut bom = doc(b"x");
+        bom.take_disk_version("\u{feff}\u{feff}a".as_bytes().into())
+            .unwrap();
+        assert!(!bom.is_dirty());
+    }
+
+    #[test]
+    fn a_saved_text_always_counts_as_saved() {
+        // Before the edit, after it. Each leaves \r or a BOM where `decode` treats it specially.
+        for (before, after) in [
+            ("a\rb\n", "a\r\n"),
+            ("a\r", "a\r\nb"),
+            ("x\u{feff}a", "\u{feff}a"),
+            ("\n", "a\r\n"),
+        ] {
+            let mut d = doc(before.as_bytes());
+            d.edit(after, 0.0);
+            assert_eq!(decode(&d.to_bytes()).unwrap(), d.text(), "{before:?}");
+            d.set_base(d.to_bytes().into()).unwrap();
+            assert!(!d.is_dirty(), "{before:?}");
+        }
     }
 
     #[test]

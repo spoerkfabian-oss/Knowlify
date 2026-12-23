@@ -47,7 +47,13 @@
 - Between the last comparison and the rename, another program could still write the file. The gap is
   tiny but cannot be closed completely.
 
+- A drive that is unplugged but leaves its empty mount folder behind looks like an emptied vault. "Save it
+  again" then writes into that empty folder.
+
 ## History
+- 2026-12-23: review of phase 1: ten findings fixed, each with a test where possible. Most important: before
+  every retry of a locked save (Windows) the file is compared again; odd line endings are never "repaired";
+  the text of a deleted note is never dropped without asking; a vanished vault folder is not recreated.
 - 2026-12-23: fixed two ways to lose unsaved text of a note whose file was deleted (new note with the
   same name; "Close note" now asks first).
 - 2026-12-23: phase 0 (workspace, CI, docs, agents).

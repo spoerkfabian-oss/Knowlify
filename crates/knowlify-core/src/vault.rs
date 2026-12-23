@@ -46,6 +46,9 @@ pub enum ReadError {
     /// There is no such file.
     #[error("The note no longer exists.")]
     Missing,
+    /// The vault folder itself is gone.
+    #[error("The notes folder cannot be reached. Is its drive connected?")]
+    NoVault,
     /// Larger than [`MAX_NOTE`].
     #[error("The note is larger than 5 MB. Please open it in another program.")]
     TooLarge,
@@ -66,6 +69,9 @@ pub enum SaveError {
     /// The file was deleted or moved.
     #[error("The file of this note was deleted or moved.")]
     Missing,
+    /// The vault folder itself is gone.
+    #[error("The notes folder cannot be reached. Connect its drive, then try again.")]
+    NoVault,
     /// A new note would replace an existing file.
     #[error("A note with this name already exists.")]
     Exists,
@@ -94,6 +100,8 @@ enum Place {
     Free,
     File(fs::Metadata),
     Link,
+    /// Not even the vault folder is there, e.g. an unplugged drive.
+    NoVault,
 }
 
 impl Vault {
@@ -127,7 +135,13 @@ impl Vault {
             match fs::symlink_metadata(&path) {
                 Ok(meta) if meta.is_symlink() => return Ok(Place::Link),
                 Ok(meta) => last = Some(meta),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Place::Free),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    return Ok(if self.root.is_dir() {
+                        Place::Free
+                    } else {
+                        Place::NoVault
+                    });
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -144,6 +158,7 @@ impl Vault {
     pub fn read(&self, note: &NotePath) -> Result<(Arc<[u8]>, FileStamp), ReadError> {
         let stamp = match self.look(note).map_err(ReadError::Io)? {
             Place::Free => return Err(ReadError::Missing),
+            Place::NoVault => return Err(ReadError::NoVault),
             Place::Link => return Err(ReadError::Link),
             Place::File(meta) => FileStamp::of(&meta),
         };
@@ -168,6 +183,7 @@ impl Vault {
     pub fn save(&self, note: &NotePath, bytes: &[u8], base: &[u8]) -> Result<FileStamp, SaveError> {
         let meta = match self.look(note).map_err(SaveError::Io)? {
             Place::Free => return Err(SaveError::Missing),
+            Place::NoVault => return Err(SaveError::NoVault),
             Place::Link => return Err(SaveError::Link),
             Place::File(meta) => meta,
         };
@@ -176,15 +192,9 @@ impl Vault {
         }
         let target = self.file(note);
         let temp = write_temp(&target, bytes, Some(meta.permissions())).map_err(SaveError::Io)?;
-        // Compared as late as possible, so the gap before the rename is tiny.
-        let on_disk = fs::read(&target).map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => SaveError::Missing,
-            _ => locked_or_io(e),
+        replace(temp, &target, base, || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
         })?;
-        if on_disk != base {
-            return Err(SaveError::ChangedOnDisk(on_disk.into()));
-        }
-        replace(temp, &target)?;
         finish(&target)
     }
 
@@ -192,6 +202,7 @@ impl Vault {
     pub fn create(&self, note: &NotePath, bytes: &[u8]) -> Result<FileStamp, SaveError> {
         match self.look(note).map_err(SaveError::Io)? {
             Place::Free => {}
+            Place::NoVault => return Err(SaveError::NoVault),
             Place::Link => return Err(SaveError::Link),
             Place::File(_) => return Err(SaveError::Exists),
         }
@@ -256,17 +267,31 @@ fn locked_or_io(error: io::Error) -> SaveError {
     }
 }
 
-/// Moves `temp` over `target`. Virus scanners and sync programs often hold a file for a moment
-/// on Windows, so that is tried again for about a second.
-fn replace(mut temp: tempfile::NamedTempFile, target: &Path) -> Result<(), SaveError> {
+/// Moves `temp` over `target` if that still contains `base`. Virus scanners and sync programs often
+/// hold a file for a moment on Windows, so that is tried again up to ten times, after `pause`.
+fn replace(
+    mut temp: tempfile::NamedTempFile,
+    target: &Path,
+    base: &[u8],
+    mut pause: impl FnMut(),
+) -> Result<(), SaveError> {
     let mut tries = 0;
     loop {
+        // Compared before every try, as late as possible: whoever held the file may have
+        // changed it.
+        let on_disk = fs::read(target).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => SaveError::Missing,
+            _ => locked_or_io(e),
+        })?;
+        if on_disk != base {
+            return Err(SaveError::ChangedOnDisk(on_disk.into()));
+        }
         match temp.persist(target) {
             Ok(_) => return Ok(()),
             Err(e) if is_locked(&e.error) && tries < 10 => {
                 tries += 1;
                 temp = e.file;
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                pause();
             }
             Err(e) => return Err(locked_or_io(e.error)),
         }
@@ -502,6 +527,12 @@ mod tests {
         let items: Vec<ScanItem> = vault.scan().collect();
         assert_eq!(items, [ScanItem::FolderFailed(String::new())]);
         assert!(Vault::open(vault.root()).is_err());
+        // Nor is it quietly made anew, which would hide the note from the real drive.
+        let a = note("x/a.md");
+        assert!(matches!(vault.read(&a), Err(ReadError::NoVault)));
+        assert!(matches!(vault.create(&a, b"x"), Err(SaveError::NoVault)));
+        assert!(matches!(vault.save(&a, b"x", b""), Err(SaveError::NoVault)));
+        assert!(!vault.root().exists());
     }
 
     #[cfg(unix)]
@@ -537,6 +568,30 @@ mod tests {
         vault.save(&note("a.md"), b"new", b"old").unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o640);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_change_made_while_waiting_for_the_file_is_not_overwritten() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let (dir, _) = vault(&[("a.md", "old")]);
+        let path = dir.path().join("a.md");
+        let mut held = Some(
+            fs::OpenOptions::new()
+                .write(true)
+                .share_mode(1 | 2)
+                .open(&path)
+                .unwrap(),
+        );
+        let temp = write_temp(&path, b"mine", None).unwrap();
+        let result = replace(temp, &path, b"old", || {
+            if let Some(mut file) = held.take() {
+                file.write_all(b"theirs").unwrap();
+            }
+        });
+        assert!(held.is_none());
+        assert!(matches!(result, Err(SaveError::ChangedOnDisk(_))));
+        assert_eq!(fs::read(&path).unwrap(), b"theirs");
     }
 
     #[cfg(windows)]

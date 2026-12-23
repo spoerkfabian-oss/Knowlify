@@ -348,3 +348,85 @@ fn closing_a_deleted_note_with_unsaved_text_asks_first() {
     click(&mut w, "Close without saving");
     assert!(w.state().current.is_none() && w.state().notes.is_empty());
 }
+
+/// Shows note `a`, saved, whose file was deleted afterwards.
+fn deleted_after_saving() -> (tempfile::TempDir, Window) {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    w.key_press(Key::F5);
+    w.run_steps(2);
+    wait(&mut w, |app| app.shown().unwrap().problem.is_some());
+    assert_eq!(problem(&w), Some(Problem::Missing));
+    assert!(!w.state().shown().unwrap().doc.is_dirty());
+    (dir, w)
+}
+
+#[test]
+fn the_last_copy_of_a_deleted_note_is_not_dropped_silently() {
+    let (dir, mut w) = deleted_after_saving();
+    click(&mut w, "Close note");
+    w.get_by_label("This note has unsaved text");
+    click(&mut w, "Go back");
+    w.state_mut().leaving = Some(Leaving::Quit);
+    w.run_steps(2);
+    assert!(!w.state().may_quit);
+    click(&mut w, "Try again");
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert!(w.state().may_quit);
+    assert_eq!(read(&dir, "a.md"), "A");
+}
+
+#[test]
+fn a_late_answer_does_not_replace_typed_text() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    let app = w.state_mut();
+    app.execute(Action::NewNote, 0.0);
+    app.execute(Action::NewNoteName("a".to_owned()), 0.0);
+    app.execute(Action::CreateNote, 0.0);
+    app.execute(Action::CancelNewNote, 0.0);
+    app.execute(Action::Edit("typed".to_owned()), f64::MAX);
+    while w.state().shown().unwrap().doc.base()[..] == *b"A" {
+        let reply = w.state().worker.as_ref().unwrap().rx.recv().unwrap();
+        w.state_mut().take(reply);
+    }
+    assert_eq!(text(&w), "typed");
+    assert!(w.state().shown().unwrap().doc.is_dirty());
+}
+
+#[test]
+fn a_new_note_in_place_of_a_deleted_one_keeps_the_old_text_in_undo() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    let app = w.state_mut();
+    app.execute(Action::NewNote, 0.0);
+    app.execute(Action::NewNoteName("a".to_owned()), 0.0);
+    app.execute(Action::CreateNote, 0.0);
+    wait(&mut w, |app| app.new_note.is_none());
+    assert_eq!(text(&w), "# a\n\n");
+    w.state_mut().execute(Action::Undo, 0.0);
+    assert_eq!(text(&w), "A");
+}
+
+#[test]
+fn a_copy_does_not_undo_a_save_that_is_on_its_way() {
+    let (_dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "mine");
+    let app = w.state_mut();
+    app.execute(Action::SaveAsCopy, 0.0);
+    app.execute(Action::Save, 0.0);
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert_eq!(text(&w), "mine");
+    assert!(!w.state().shown().unwrap().doc.is_dirty());
+}
+
+#[test]
+fn the_vault_is_remembered_with_its_full_path() {
+    let mut app = App::new(egui::Context::default(), None);
+    app.open_vault(PathBuf::from("notes"));
+    assert!(app.vault.unwrap().is_absolute());
+}
