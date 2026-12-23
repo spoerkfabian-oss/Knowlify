@@ -16,6 +16,11 @@
   `%LOCALAPPDATA%\Knowlify` and `/opt/knowlify`; `build.txt` (build number and newline) next to the
   program; releases `build-<n>`; files `Knowlify-setup.exe`, `Knowlify-portable.zip`,
   `Knowlify-linux-amd64.deb`, `Knowlify-linux-x86_64.rpm`, `Knowlify-linux-x86_64.tar.gz`.
+- Creative Hub (its session, 2026-12-23) lists Knowlify as sixth app. It expects a per-user Windows setup
+  made with cargo-packager (NSIS; `uninstall.exe` next to the program, `/P` updates silently), releases
+  marked "latest", and the Linux package name `knowlify`.
+- Ambiton (its session, 2026-12-23): presets are `.json` with `"format": "ambiton-preset"`; it ignores
+  command-line arguments, so a link cannot open a preset yet.
 - Command line for other apps: `knowlify --vault <folder> --open <note path inside the vault>`.
 
 ## Technical decisions
