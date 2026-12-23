@@ -81,6 +81,8 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
         setBackgroundColor(Color.WHITE)
         addView(page)
         addView(wet)
+        // Otherwise the fast drawing surface is only made during the first stroke, which can get lost.
+        wet.eagerInit()
         wet.addFinishedStrokesListener(
             object : InProgressStrokesFinishedListener {
                 override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {

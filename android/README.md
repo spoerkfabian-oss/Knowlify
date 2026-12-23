@@ -21,3 +21,7 @@ gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
 The app lands in `app/build/outputs/apk/debug/`. The emulator needs `-PemulatorAbi=x86_64`.
+
+With a device or emulator connected, `gradle :app:connectedDebugAndroidTest` writes, marks, erases and moves
+the page with made-up pen and finger events. (`adb shell input stylus` is no use on Android 11: its events
+do not say that they come from a pen.)

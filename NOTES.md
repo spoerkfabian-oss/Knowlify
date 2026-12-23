@@ -61,6 +61,9 @@
   review, confirmed in `Vault::look`; low risk, open).
 
 ## History
+- 2026-12-23: pen test for the tablet (`android/`), tried on a simulated Android 11 tablet; the feel of the
+  real S Pen is for the owner to judge. Lesson: call `eagerInit()` on ink's drawing view, or a quick first
+  stroke gets lost.
 - 2026-12-23: review of phase 1: ten findings fixed, each with a test where possible. Most important: before
   every retry of a locked save (Windows) the file is compared again; odd line endings are never "repaired";
   the text of a deleted note is never dropped without asking; a vanished vault folder is not recreated.
