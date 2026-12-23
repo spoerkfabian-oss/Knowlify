@@ -9,7 +9,7 @@
 | 3 | Infinite canvas | open |
 | 4 | Suite links and comfort | open |
 | 5 | Installers and automatic updates | open |
-| T1–T4 | Tablet, handwriting, Samsung Notes import, sync | planned, order to be decided by the owner |
+| T1–T4 | Tablet, handwriting, Samsung Notes import, sync | next, before 1b–5; first try-out: writing with the pen on the tablet |
 
 A phase starts only when every box of the phase before it is ticked.
 
@@ -65,8 +65,8 @@ One product and one notes folder: a native Android app for the pen, the desktop 
 edits the same notes. Both use `knowlify-core`.
 
 ### T1 – Handwriting in the core and on the desktop
-- [ ] Versioned file format for handwritten pages (strokes with pressure, pages, images, text), decided
-      with the owner; lies beside the `.md` files; old files keep loading
+- [ ] Versioned file format for pen notes (strokes with pressure, pages, images, typed text, PDF pages);
+      an own kind of note (owner decision) beside the `.md` files; old files keep loading
 - [ ] Desktop shows handwritten notes, and can write and erase with mouse or pen
 
 ### T2 – Samsung Notes import
@@ -76,8 +76,9 @@ edits the same notes. Both use `knowlify-core`.
 
 ### T3 – Android app for the Tab S6 Lite
 - [ ] Pen with pressure and little delay; palm on the screen does not write; eraser, colours, marker
+- [ ] Typed text, images and PDF pages to write on; searching handwriting
 - [ ] Note list, search, folders; installable `.apk`
 
 ### T4 – Automatic sync between tablet, Zorin and Windows
-- [ ] Way of syncing decided by the owner
+- [ ] Directly between the devices in the same Wi-Fi: no account, no cloud
 - [ ] Changes on two devices at once never lose text or strokes (keep both)

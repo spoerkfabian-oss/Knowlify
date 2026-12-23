@@ -14,6 +14,9 @@
 - 2026-12-23: Sync goes directly between the devices in the same Wi-Fi: no account, no cloud.
 - 2026-12-23: Wanted from Samsung Notes: everything except audio recording. Writing on PDFs, typed text
   and images on handwritten pages, and searching handwriting are required.
+- 2026-12-23: Pen notes are their own kind of note: a separate file in the same list as the `.md` text notes,
+  holding handwriting, typed text, images and PDF pages.
+- 2026-12-23: Only one session works on Knowlify ("Rust Wissens-Notizbuch Projekt-Setup").
 
 ## Contracts with the other suite apps
 - Creative Hub (from its `NOTES.md` and catalog): program `Knowlify.exe` / `knowlify`; folders
@@ -46,9 +49,11 @@
 ## Open issues
 - Between the last comparison and the rename, another program could still write the file. The gap is
   tiny but cannot be closed completely.
-
 - A drive that is unplugged but leaves its empty mount folder behind looks like an emptied vault. "Save it
   again" then writes into that empty folder.
+- Links are checked before a file is opened, not in the same step. A program on the same computer that swaps
+  a folder for a link in that moment could redirect a read or write out of the vault (reported by a static
+  review, confirmed in `Vault::look`; low risk, open).
 
 ## History
 - 2026-12-23: review of phase 1: ten findings fixed, each with a test where possible. Most important: before
