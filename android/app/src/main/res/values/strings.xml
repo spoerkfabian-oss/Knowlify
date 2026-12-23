@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Knowlify pen test</string>
+    <string name="pen">Pen</string>
+    <string name="marker">Marker</string>
+    <string name="eraser">Eraser</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="color">Color %1$d</string>
+    <string name="dark">Dark</string>
+    <string name="not_saved">Test: nothing is saved</string>
+</resources>

@@ -19,6 +19,8 @@ cargo run --release -- --vault <folder> --open <note.md>
 
 On Linux: `sudo apt install libxkbcommon-dev libwayland-dev`.
 
+The tablet app (so far a pen test that saves nothing) is in [android/](android/README.md).
+
 ## Development
 
 Rules: [CLAUDE.md](CLAUDE.md). Structure: [ARCHITECTURE.md](ARCHITECTURE.md). Decisions: [NOTES.md](NOTES.md).

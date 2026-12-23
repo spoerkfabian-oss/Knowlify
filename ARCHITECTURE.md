@@ -9,6 +9,7 @@ crates/
 │  ├─ text.rs       # fold(): makes text comparable (case, umlauts)
 │  ├─ parse.rs      # finds #tags in Markdown
 │  ├─ index.rs      # Index: search by words and tags; Query
+│  ├─ ink.rs        # Notebook: an open pen note (ink/model.rs, ink/file.rs, ink/notebook.rs)
 │  ├─ document.rs   # Document: text, undo/redo, line endings, saved state
 │  └─ vault.rs      # Vault: scan, read, create, atomic save. The only code that touches notes on disk
 └─ knowlify-app/    # the window (egui/eframe), binary `knowlify`
@@ -29,6 +30,25 @@ view ──Action──► App::execute ──Command──► worker (Vault + I
   ▲                   │                        │
   └──── App state ◄───┴──────── Reply ◄────────┘
 ```
+
+## Pen notes (`.knowlify`)
+
+One ZIP file per note, version 1:
+
+| Part | Content |
+|---|---|
+| `note.json` | `format` (`knowlify-note`), `version`, `needs`, the note's `id`, the list of pages (`id`, `pos`, `rev`, `deleted`) |
+| `pages/<id>.json` | `width`, `height` (none = endless), `background`, `items` |
+| `media/…` | pictures and PDFs (planned) |
+
+- Lengths are in 1/100 mm. A stroke holds what the pen reported (`x`, `y`, `p` pressure 0–1000, `t`
+  milliseconds), each as the difference to the number before; how it is drawn is up to the program.
+- Every item has a random `id` and a `rev` that grows with each change. Erased items stay as
+  `{"type": "erased"}`, so another device does not bring them back.
+- Merging two versions of a note keeps the items of both. For the same item the higher `rev` wins; if
+  equal, kept beats erased. Both devices get the same bytes.
+- Unknown fields, items and parts are kept. A higher `version`, or anything in `needs`, means that the
+  file is not opened, so an old program can never damage it.
 
 ## Rules
 

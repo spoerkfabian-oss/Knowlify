@@ -16,7 +16,14 @@
   and images on handwritten pages, and searching handwriting are required.
 - 2026-12-23: Pen notes are their own kind of note: a separate file in the same list as the `.md` text notes,
   holding handwriting, typed text, images and PDF pages.
-- 2026-12-23: Only one session works on Knowlify ("Rust Wissens-Notizbuch Projekt-Setup").
+- 2026-12-23: Dark mode. The tablet app starts dark, a button switches to light. Dark ink is only *shown* light
+  on dark paper; the stroke keeps the colour picked.
+- 2026-12-23: Only one session works on Knowlify: "Knowlify mit Samsung-Notes-Import" (the owner's newest
+  choice; it replaces "Rust Wissens-Notizbuch Projekt-Setup").
+- 2026-12-23: A pen note is one single file, not a folder: easy to copy and send. Accepted price: every save
+  writes the whole file, and damage can hit the whole note.
+- 2026-12-23: On the tablet the notes lie visibly in `Documents/Knowlify` and survive uninstalling; the app
+  asks once for access to all files.
 
 ## Contracts with the other suite apps
 - Creative Hub (from its `NOTES.md` and catalog): program `Knowlify.exe` / `knowlify`; folders
@@ -46,6 +53,10 @@
   and palm apart there. Samsung offers no way to sync with Samsung Notes itself, so notes come over by
   importing exported `.sdocx` files.
 
+- Pen notes: format in `ARCHITECTURE.md`. A finished stroke is never changed, only erased. Measured
+  2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
+  The tablet is slower, so saving must not happen on its UI thread.
+
 ## Open issues
 - Between the last comparison and the rename, another program could still write the file. The gap is
   tiny but cannot be closed completely.
@@ -56,6 +67,12 @@
   review, confirmed in `Vault::look`; low risk, open).
 
 ## History
+- 2026-12-23: pen test: dark mode, and five findings of the review fixed (crash at some window widths, resting
+  palm, Samsung's pen button, turning while writing, undo of quick strokes). The pen button is untested: only
+  a real Samsung tablet sends those events.
+- 2026-12-23: pen test for the tablet (`android/`), tried on a simulated Android 11 tablet; the feel of the
+  real S Pen is for the owner to judge. Lesson: call `eagerInit()` on ink's drawing view, or a quick first
+  stroke gets lost.
 - 2026-12-23: review of phase 1: ten findings fixed, each with a test where possible. Most important: before
   every retry of a locked save (Windows) the file is compared again; odd line endings are never "repaired";
   the text of a deleted note is never dropped without asking; a vanished vault folder is not recreated.

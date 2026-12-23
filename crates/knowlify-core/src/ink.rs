@@ -1,0 +1,15 @@
+//! Pen notes: pages with handwriting, kept in one `.knowlify` file each.
+//!
+//! The file is a ZIP archive: `note.json`, one `pages/<id>.json` per page, and later pictures and
+//! PDFs under `media/`. Everything this version does not know is kept and written back.
+
+mod file;
+mod model;
+mod notebook;
+
+pub use file::InkError;
+pub use model::{Background, Body, Id, Item, Page, Point, Stroke, Tool};
+pub use notebook::Notebook;
+
+#[cfg(test)]
+mod tests;

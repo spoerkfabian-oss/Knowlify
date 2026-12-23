@@ -1,0 +1,190 @@
+//! Reading and writing the `.knowlify` file.
+
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read as _, Write as _};
+use std::sync::Arc;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+use super::model::{Id, Page};
+
+const FORMAT: &str = "knowlify-note";
+const VERSION: u32 = 1;
+const NOTE: &str = "note.json";
+
+/// Largest text part (the note or one page), unpacked.
+const MAX_JSON: u64 = 128 * 1024 * 1024;
+/// Largest sum of all parts, unpacked. Stops files made to fill the memory.
+const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
+
+/// Why a pen note could not be opened or changed.
+#[derive(Debug, thiserror::Error)]
+pub enum InkError {
+    /// Written by a newer version.
+    #[error("This note was made with a newer Knowlify. Please update Knowlify to open it.")]
+    Newer,
+    /// Not a pen note, or broken; the reason.
+    #[error("This pen note is damaged and was not opened: {0}")]
+    Damaged(String),
+    /// More than fits into memory.
+    #[error("This pen note is too large to open.")]
+    TooLarge,
+    /// The page is not in the note.
+    #[error("This page no longer exists.")]
+    NoPage,
+    /// The system gave no random numbers.
+    #[error("The system could not create a new name: {0}")]
+    Random(#[from] getrandom::Error),
+}
+
+fn damaged(reason: impl ToString) -> InkError {
+    InkError::Damaged(reason.to_string())
+}
+
+/// A page's entry in the list of pages.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct PageEntry {
+    pub id: Id,
+    /// Pages are sorted by this, then by id.
+    pub pos: i64,
+    pub rev: u64,
+    /// The page was thrown away; its content stays in the file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `note.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Head {
+    format: String,
+    version: u32,
+    /// Abilities a program must have to open the note, for changes old versions must not ignore.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    needs: Vec<String>,
+    pub id: Id,
+    pub pages: Vec<PageEntry>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Head {
+    pub fn new(id: Id) -> Self {
+        Head {
+            format: FORMAT.to_owned(),
+            version: VERSION,
+            needs: Vec::new(),
+            id,
+            pages: Vec::new(),
+            extra: Map::new(),
+        }
+    }
+}
+
+/// Everything in the file.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Content {
+    pub head: Head,
+    pub pages: BTreeMap<Id, Page>,
+    /// Pictures, PDFs and whatever a newer version put in, by name.
+    pub other: BTreeMap<String, Arc<[u8]>>,
+}
+
+fn page_name(id: &Id) -> String {
+    format!("pages/{}.json", id.as_str())
+}
+
+fn json<T: DeserializeOwned>(name: &str, bytes: &[u8]) -> Result<T, InkError> {
+    serde_json::from_slice(bytes).map_err(|e| damaged(format!("{name}: {e}")))
+}
+
+impl Content {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, InkError> {
+        let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(damaged)?;
+        let mut parts: BTreeMap<String, Arc<[u8]>> = BTreeMap::new();
+        let mut left = MAX_TOTAL;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(damaged)?;
+            if entry.is_dir() {
+                continue;
+            }
+            let name = entry.name().to_owned();
+            let limit = if name.ends_with(".json") {
+                MAX_JSON.min(left)
+            } else {
+                left
+            };
+            // The size in the file's list may lie; what counts is what comes out.
+            let mut data = Vec::new();
+            let read = (&mut entry).take(limit + 1).read_to_end(&mut data);
+            if data.len() as u64 > limit {
+                return Err(InkError::TooLarge);
+            }
+            read.map_err(|e| damaged(format!("{name}: {e}")))?;
+            left -= data.len() as u64;
+            if parts.insert(name.clone(), data.into()).is_some() {
+                return Err(damaged(format!("{name} is there twice")));
+            }
+        }
+        let note = parts.remove(NOTE).ok_or_else(|| damaged("no note.json"))?;
+        // Looked at first: the rest of a newer note may not make sense to this version.
+        let raw: Value = json(NOTE, &note)?;
+        if raw["format"] != FORMAT {
+            return Err(damaged("not a Knowlify note"));
+        }
+        let needs_more = raw["needs"].as_array().is_some_and(|n| !n.is_empty());
+        if raw["version"].as_u64() > Some(u64::from(VERSION)) || needs_more {
+            return Err(InkError::Newer);
+        }
+        let head: Head = json(NOTE, &note)?;
+        let mut pages = BTreeMap::new();
+        for entry in &head.pages {
+            let name = page_name(&entry.id);
+            let data = parts
+                .remove(&name)
+                .ok_or_else(|| damaged(format!("{name} is missing")))?;
+            let page: Page = json(&name, &data)?;
+            if page.id != entry.id {
+                return Err(damaged(format!("{name} is another page")));
+            }
+            pages.insert(page.id.clone(), page);
+        }
+        Ok(Content {
+            head,
+            pages,
+            other: parts,
+        })
+    }
+
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InkError> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        // No times inside: the same note always gives the same bytes.
+        let packed = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        // Pictures and PDFs are packed already.
+        let stored = packed.compression_method(CompressionMethod::Stored);
+        let mut put = |name: &str, data: &[u8], options| {
+            zip.start_file(name, options)
+                .map_err(std::io::Error::from)
+                .and_then(|()| zip.write_all(data))
+                .map_err(damaged)
+        };
+        put(
+            NOTE,
+            &serde_json::to_vec(&self.head).map_err(damaged)?,
+            packed,
+        )?;
+        for (id, page) in &self.pages {
+            let data = serde_json::to_vec(page).map_err(damaged)?;
+            put(&page_name(id), &data, packed)?;
+        }
+        for (name, data) in &self.other {
+            put(name, data, stored)?;
+        }
+        Ok(zip.finish().map_err(damaged)?.into_inner())
+    }
+}
