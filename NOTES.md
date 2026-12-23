@@ -7,9 +7,13 @@
 - 2026-12-23: Knowlify is also the shared knowledge base of all suite projects. Each project's coder
   keeps one note in the private repo `spoerkfabian-oss/Knowledge`, about every 10 minutes while
   working (never woken up for it). Knowlify shows that folder locally.
-
 - 2026-12-23: Wish: like Samsung Notes, with pen, on the Galaxy Tab S6 Lite, Zorin and Windows; import of
-  all Samsung Notes; automatic sync. Open: way of syncing, and whether this comes before phases 1b–5.
+  all Samsung Notes; automatic sync.
+- 2026-12-23: The tablet track comes before phases 1b–5. The owner moves to Knowlify completely: one
+  import, then Samsung Notes is no longer used. First thing to try out: writing with the pen on the tablet.
+- 2026-12-23: Sync goes directly between the devices in the same Wi-Fi: no account, no cloud.
+- 2026-12-23: Wanted from Samsung Notes: everything except audio recording. Writing on PDFs, typed text
+  and images on handwritten pages, and searching handwriting are required.
 
 ## Contracts with the other suite apps
 - Creative Hub (from its `NOTES.md` and catalog): program `Knowlify.exe` / `knowlify`; folders
@@ -44,6 +48,8 @@
   tiny but cannot be closed completely.
 
 ## History
+- 2026-12-23: fixed two ways to lose unsaved text of a note whose file was deleted (new note with the
+  same name; "Close note" now asks first).
 - 2026-12-23: phase 0 (workspace, CI, docs, agents).
 - 2026-12-23: phase 1: worker thread with vault and index, window with list, search, editor, autosave,
   undo, conflict handling, `--demo`, `--screenshot`.

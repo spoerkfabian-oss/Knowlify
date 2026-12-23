@@ -297,3 +297,54 @@ fn files_that_are_no_text_are_not_opened() {
     wait(&mut w, |app| app.notice.is_some());
     assert!(w.state().current.is_none());
 }
+
+/// Shows note `a` with unsaved text whose file was deleted.
+fn deleted_with_unsaved_text() -> (tempfile::TempDir, Window) {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "A!");
+    fs::remove_file(dir.path().join("a.md")).unwrap();
+    save(&mut w);
+    assert_eq!(problem(&w), Some(Problem::Missing));
+    (dir, w)
+}
+
+#[test]
+fn a_new_note_never_replaces_unsaved_text_of_a_deleted_one() {
+    let (dir, mut w) = deleted_with_unsaved_text();
+    click(&mut w, "New note");
+    w.state_mut()
+        .execute(Action::NewNoteName("a".to_owned()), 0.0);
+    click(&mut w, "Create");
+    wait(&mut w, |app| app.new_note.is_none());
+    assert_eq!(text(&w), "A!");
+    assert_eq!(problem(&w), Some(Problem::Missing));
+    assert!(w.state().notice.is_some());
+    assert!(!dir.path().join("a.md").exists());
+}
+
+#[test]
+fn opening_the_new_note_dialog_does_not_disturb_writing_a_note_again() {
+    let (dir, mut w) = deleted_with_unsaved_text();
+    w.state_mut().execute(Action::WriteAgain, 0.0);
+    write(&mut w, "A! and more");
+    w.state_mut().execute(Action::NewNote, 0.0);
+    wait(&mut w, |app| !app.shown().unwrap().saving);
+    assert_eq!(text(&w), "A! and more");
+    assert!(w.state().new_note.is_some());
+    assert_eq!(problem(&w), None);
+    // Autosave may already have written the rest.
+    assert!(read(&dir, "a.md").starts_with("A!"));
+}
+
+#[test]
+fn closing_a_deleted_note_with_unsaved_text_asks_first() {
+    let (_dir, mut w) = deleted_with_unsaved_text();
+    click(&mut w, "Close note");
+    assert_eq!(text(&w), "A!");
+    click(&mut w, "Go back");
+    assert_eq!(text(&w), "A!");
+    click(&mut w, "Close note");
+    click(&mut w, "Close without saving");
+    assert!(w.state().current.is_none() && w.state().notes.is_empty());
+}

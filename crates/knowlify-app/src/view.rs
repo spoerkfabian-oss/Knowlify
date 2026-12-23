@@ -37,6 +37,9 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
     if let Some(new) = &app.new_note {
         new_note(ui.ctx(), new, &mut actions);
     }
+    if app.confirm_close {
+        close_dialog(ui.ctx(), &mut actions);
+    }
     if let Some(unsaved) = app.blocking_leave() {
         leave_dialog(ui.ctx(), &unsaved, &mut actions);
     }
@@ -300,6 +303,24 @@ fn new_note(ctx: &egui::Context, new: &NewNote, actions: &mut Vec<Action>) {
     });
     if modal.should_close() {
         actions.push(Action::CancelNewNote);
+    }
+}
+
+fn close_dialog(ctx: &egui::Context, actions: &mut Vec<Action>) {
+    let modal = egui::Modal::new(egui::Id::unique("close note")).show(ctx, |ui| {
+        ui.heading("This note has unsaved text");
+        ui.label("Its file is gone. If you close the note now, the text is lost.");
+        ui.horizontal(|ui| {
+            if ui.button("Go back").clicked() {
+                actions.push(Action::CloseCancel);
+            }
+            if ui.button("Close without saving").clicked() {
+                actions.push(Action::CloseAnyway);
+            }
+        });
+    });
+    if modal.should_close() {
+        actions.push(Action::CloseCancel);
     }
 }
 

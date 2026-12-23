@@ -59,8 +59,12 @@ pub enum Action {
     Overwrite,
     /// Deleted file: write it again.
     WriteAgain,
-    /// Deleted file: close the note.
+    /// Deleted file: close the note; asks first if text would be lost.
     CloseNote,
+    /// Close the note and give up its unsaved text.
+    CloseAnyway,
+    /// Keep the note open.
+    CloseCancel,
     /// Leaving: try to save everything again.
     LeaveRetry,
     /// Leaving: go without saving.
@@ -99,6 +103,11 @@ impl OpenNote {
             problem: None,
             last_edit: 0.0,
         }
+    }
+
+    /// Whether closing the note now could lose text.
+    fn has_unsaved(&self) -> bool {
+        self.saving || self.doc.is_dirty()
     }
 }
 
@@ -139,6 +148,8 @@ pub struct App {
     pub(crate) scanned: Option<usize>,
     pub(crate) notice: Option<String>,
     pub(crate) new_note: Option<NewNote>,
+    /// The user has to confirm that the shown note's unsaved text is given up.
+    pub(crate) confirm_close: bool,
     leaving: Option<Leaving>,
     may_quit: bool,
     /// Where the text cursor belongs after undo or redo.
@@ -164,6 +175,7 @@ impl App {
             scanned: None,
             notice: None,
             new_note: None,
+            confirm_close: false,
             leaving: None,
             may_quit: false,
             cursor: None,
@@ -189,6 +201,7 @@ impl App {
         self.found.clear();
         self.notice = None;
         self.new_note = None;
+        self.confirm_close = false;
         self.vault = Some(root);
         self.start_worker();
     }
@@ -309,7 +322,12 @@ impl App {
                     self.send(Command::Create(path, bytes));
                 }
             }
-            Action::CloseNote => {
+            Action::CloseNote if self.shown().is_some_and(OpenNote::has_unsaved) => {
+                self.confirm_close = true;
+            }
+            Action::CloseCancel => self.confirm_close = false,
+            Action::CloseNote | Action::CloseAnyway => {
+                self.confirm_close = false;
                 if let Some(path) = self.current.take() {
                     self.notes.remove(&path);
                 }
@@ -401,6 +419,14 @@ impl App {
             return;
         };
         match NotePath::for_new(&new.name) {
+            Ok(path) if self.notes.get(&path).is_some_and(OpenNote::has_unsaved) => {
+                // Its file was deleted, but the text is still here and must not be replaced.
+                self.new_note = None;
+                self.open(path);
+                self.notice = Some(
+                    "This note is still open with unsaved text. Save or close it first.".to_owned(),
+                );
+            }
             Ok(path) => {
                 let text = format!("# {}\n\n", path.title());
                 self.send(Command::Create(path, text.into_bytes().into()));
@@ -497,7 +523,8 @@ impl App {
             }
             Reply::Saved(path, result) => self.take_saved(&path, result),
             Reply::Created(path, result) => {
-                if self.notes.contains_key(&path) && self.new_note.is_none() {
+                // `saving`: the note was written again. Otherwise it is a new one.
+                if self.notes.get(&path).is_some_and(|n| n.saving) {
                     self.take_saved(&path, result);
                 } else {
                     self.take_created(path, result);
@@ -647,8 +674,7 @@ impl App {
 
     /// Goes on with closing or changing the vault once every note is saved.
     fn try_leave(&mut self) {
-        let unsaved = |n: &OpenNote| n.saving || n.doc.is_dirty();
-        if self.leaving.is_some() && !self.notes.values().any(unsaved) {
+        if self.leaving.is_some() && !self.notes.values().any(OpenNote::has_unsaved) {
             self.leave();
         }
     }
