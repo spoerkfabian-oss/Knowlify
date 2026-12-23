@@ -36,8 +36,20 @@ private const val MARKER_WIDTH = 28f
 private const val ERASER_RADIUS_DP = 6f
 private const val MAX_ZOOM = 6f
 
+private val DARK_PAPER = Color.rgb(0x1B, 0x1C, 0x1F)
+private val DARK_LINE = Color.rgb(0x35, 0x38, 0x3D)
+private val LIGHT_LINE = Color.rgb(0xD5, 0xDE, 0xE6)
+
 /** A finished stroke. Compared by identity: two equal strokes are still two. */
-class Written(val stroke: Stroke, val isMarker: Boolean)
+class Written(val stroke: Stroke, val isMarker: Boolean) {
+    private val onDark by lazy(LazyThreadSafetyMode.NONE) {
+        val brush = stroke.brush
+        stroke.copy(brush.copyWithColorIntArgb(inkOnPaper(brush.colorIntArgb, darkPaper = true)))
+    }
+
+    /** The stroke in the colour that suits the paper. */
+    fun shown(darkPaper: Boolean): Stroke = if (darkPaper) onDark else stroke
+}
 
 /**
  * A page to write on. The pen writes or erases, fingers move and zoom the page.
@@ -51,6 +63,14 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
     val sheet = Sheet<Written>()
     var tool = Tool.PEN
     var penColor = Color.BLACK
+
+    /** Dark paper with light lines; dark ink is shown light on it. */
+    var darkPaper = false
+        set(value) {
+            field = value
+            setBackgroundColor(if (value) DARK_PAPER else Color.WHITE)
+            page.invalidate()
+        }
 
     private val page = PageView(context)
     private val wet = InProgressStrokesView(context)
@@ -66,7 +86,11 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
     /** The pen's pointer while it touches the screen. */
     private var penPointer: Int? = null
     private var writing: InProgressStrokeId? = null
-    private val markers = mutableSetOf<InProgressStrokeId>()
+
+    /** What was picked when the strokes on their way to the page were begun. */
+    private val begun = mutableMapOf<InProgressStrokeId, Begun>()
+
+    private class Begun(val brush: Brush, val isMarker: Boolean)
 
     /** Touched by the eraser since the pen came down; hidden, and removed in one step at the end. */
     private val erased = mutableSetOf<Written>()
@@ -86,7 +110,12 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
         wet.addFinishedStrokesListener(
             object : InProgressStrokesFinishedListener {
                 override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
-                    sheet.add(strokes.map { (id, stroke) -> Written(stroke, markers.remove(id)) })
+                    // Quick strokes may arrive together; each one is still undone alone.
+                    for ((id, stroke) in strokes) {
+                        // Drawn in the colour that suits the paper, kept in the colour picked.
+                        val start = checkNotNull(begun.remove(id))
+                        sheet.add(listOf(Written(stroke.copy(start.brush), start.isMarker)))
+                    }
                     changed()
                     wet.removeFinishedStrokes(strokes.keys)
                 }
@@ -112,6 +141,8 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w == 0) return
+        // The rest of the stroke would land in the wrong place.
+        if (penPointer != null) endPen(null, canceled = true)
         // Keeps the same part of the page in view when the tablet is turned.
         val factor = if (oldw == 0) w / PAGE_WIDTH else w.toFloat() / oldw
         scale *= factor
@@ -123,7 +154,7 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
     private fun placePage() {
         val fit = width / PAGE_WIDTH
         scale = scale.coerceIn(fit, fit * MAX_ZOOM)
-        left = left.coerceIn(width - PAGE_WIDTH * scale, 0f)
+        left = left.coerceIn(minOf(width - PAGE_WIDTH * scale, 0f), 0f) // minOf: rounding
         val end = sheet.items.maxOfOrNull { it.stroke.shape.computeBoundingBox()?.yMax ?: 0f } ?: 0f
         top = top.coerceIn(-(end + height / scale) * scale, 0f)
         pageToView.setScale(scale, scale)
@@ -138,10 +169,20 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
         return super.onHoverEvent(event)
     }
 
+    /** Samsung's own numbers for the pen's button arrive here, because Compose does not know them. */
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        return if (standardAction(action) != action) onTouchEvent(event) else super.onGenericMotionEvent(event)
+    }
+
     @SuppressLint("ClickableViewAccessibility") // There is nothing to click on a page.
     override fun onTouchEvent(event: MotionEvent): Boolean {
         predictor.record(event)
-        when (standardAction(event.actionMasked)) {
+        val action = standardAction(event.actionMasked)
+        if (action == MotionEvent.ACTION_DOWN) palm.firstTouch()
+        val pointers = (0 until event.pointerCount).map(event::getPointerId)
+        palm.touching(pointers, event.eventTime, penDown = penPointer != null)
+        when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(event)
             MotionEvent.ACTION_MOVE -> move(event)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(event)
@@ -149,6 +190,9 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
                 fingers = null
                 if (penPointer != null) endPen(event, canceled = true)
             }
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            palm.lifted(event.getPointerId(event.actionIndex))
         }
         return true
     }
@@ -168,8 +212,10 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
             erase(event, index)
         } else {
             val viewToPage = Matrix().also { pageToView.invert(it) }
-            val id = wet.startStroke(event, pointer, brush(), viewToPage)
-            if (tool == Tool.MARKER) markers += id
+            val brush = brush()
+            val shown = brush.copyWithColorIntArgb(inkOnPaper(brush.colorIntArgb, darkPaper))
+            val id = wet.startStroke(event, pointer, shown, viewToPage)
+            begun[id] = Begun(brush, tool == Tool.MARKER)
             writing = id
         }
     }
@@ -208,19 +254,20 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
         endPen(event, canceled)
     }
 
-    private fun endPen(event: MotionEvent, canceled: Boolean) {
+    /** [event] is null if the stroke ends without the pen being lifted. */
+    private fun endPen(event: MotionEvent?, canceled: Boolean) {
         val pointer = penPointer ?: return
         val id = writing
         penPointer = null
         writing = null
         lastErase = null
-        palm.penSeen(event.eventTime)
+        if (event != null) palm.penSeen(event.eventTime)
         when {
-            id != null && canceled -> {
-                markers -= id
+            id != null && event != null && !canceled -> wet.finishStroke(event, pointer, id)
+            id != null -> {
+                begun -= id
                 wet.cancelStroke(id, event)
             }
-            id != null -> wet.finishStroke(event, pointer, id)
             else -> {
                 val gone = erased.toSet()
                 erased.clear()
@@ -250,14 +297,15 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
     }
 
     private fun movePage(event: MotionEvent) {
-        if (!palm.fingersMayMove(event.eventTime)) {
+        val moving = (0 until event.pointerCount).filter { palm.mayMove(event.getPointerId(it)) }
+        if (moving.isEmpty()) {
             fingers = null
             return
         }
-        val count = event.pointerCount
-        val x = (0 until count).sumOf { event.getX(it).toDouble() }.toFloat() / count
-        val y = (0 until count).sumOf { event.getY(it).toDouble() }.toFloat() / count
-        val spread = (0 until count).maxOf { hypot(event.getX(it) - x, event.getY(it) - y) }
+        val count = moving.size
+        val x = moving.sumOf { event.getX(it).toDouble() }.toFloat() / count
+        val y = moving.sumOf { event.getY(it).toDouble() }.toFloat() / count
+        val spread = moving.maxOf { hypot(event.getX(it) - x, event.getY(it) - y) }
         val now = Fingers(count, x, y, spread)
         val last = fingers
         fingers = now
@@ -276,9 +324,10 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
     /** Draws the paper and the finished strokes. */
     private inner class PageView(context: Context) : View(context) {
         private val renderer = CanvasStrokeRenderer.create()
-        private val line = Paint().apply { color = Color.rgb(0xD5, 0xDE, 0xE6) }
+        private val line = Paint()
 
         override fun onDraw(canvas: Canvas) {
+            line.color = if (darkPaper) DARK_LINE else LIGHT_LINE
             val firstVisible = -top / scale
             val lastVisible = firstVisible + height / scale
             var y = (firstVisible / LINE_DISTANCE).toInt() * LINE_DISTANCE
@@ -298,7 +347,7 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
                 if (item.isMarker != markers || item in erased) continue
                 val box = item.stroke.shape.computeBoundingBox() ?: continue
                 if (box.yMax < from || box.yMin > to) continue
-                renderer.draw(canvas, item.stroke, pageToView)
+                renderer.draw(canvas, item.shown(darkPaper), pageToView)
             }
         }
     }

@@ -7,5 +7,6 @@
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
     <string name="color">Color %1$d</string>
+    <string name="dark">Dark</string>
     <string name="not_saved">Test: nothing is saved</string>
 </resources>

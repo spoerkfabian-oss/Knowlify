@@ -25,11 +25,20 @@ class PenInputTest {
     }
 
     @Test
-    fun aPalmRightAfterWritingDoesNotMoveThePage() {
+    fun aPalmNeverMovesThePageUntilItIsLifted() {
         val guard = PalmGuard()
-        assertTrue(guard.fingersMayMove(0))
+        guard.touching(listOf(0), 0, penDown = false)
+        assertTrue("a finger before writing", guard.mayMove(0))
+        guard.touching(listOf(1), 1000, penDown = true)
         guard.penSeen(1000)
-        assertFalse(guard.fingersMayMove(1100))
-        assertTrue(guard.fingersMayMove(2000))
+        guard.touching(listOf(2), 1100, penDown = false)
+        guard.touching(listOf(1, 2, 3), 9000, penDown = false)
+        assertFalse("down while writing", guard.mayMove(1))
+        assertFalse("down shortly after", guard.mayMove(2))
+        assertTrue("a finger much later", guard.mayMove(3))
+        guard.lifted(1)
+        assertTrue(guard.mayMove(1))
+        guard.firstTouch()
+        assertTrue(guard.mayMove(2))
     }
 }

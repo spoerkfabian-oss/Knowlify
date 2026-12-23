@@ -33,13 +33,29 @@ fun standardAction(actionMasked: Int): Int = when (actionMasked) {
 class PalmGuard {
     private var lastPen = Long.MIN_VALUE / 2
 
+    /** Touches seen during or shortly after writing. They never move the page until they are lifted. */
+    private val resting = mutableSetOf<Int>()
+
     /** The pen touched the screen or hovered over it at [time] (milliseconds). */
     fun penSeen(time: Long) {
         lastPen = time
     }
 
-    /** Whether fingers may move the page at [time]: not while, or shortly after, writing. */
-    fun fingersMayMove(time: Long): Boolean = time - lastPen > PALM_PAUSE_MS
+    /** The first touch after all others were lifted. */
+    fun firstTouch() = resting.clear()
+
+    /** These [pointers] touch the screen at [time], while the pen is down or not. */
+    fun touching(pointers: List<Int>, time: Long, penDown: Boolean) {
+        if (penDown || time - lastPen <= PALM_PAUSE_MS) resting += pointers
+    }
+
+    /** The [pointer] left the screen. */
+    fun lifted(pointer: Int) {
+        resting -= pointer
+    }
+
+    /** Whether the [pointer] may move the page. */
+    fun mayMove(pointer: Int): Boolean = pointer !in resting
 
     private companion object {
         const val PALM_PAUSE_MS = 400L

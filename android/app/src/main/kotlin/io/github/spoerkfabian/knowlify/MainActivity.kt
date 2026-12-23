@@ -2,6 +2,7 @@ package io.github.spoerkfabian.knowlify
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.StringRes
@@ -24,10 +25,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,8 +58,17 @@ private val COLORS = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { PenTest() } } }
+        setContent {
+            var dark by rememberSaveable { mutableStateOf(true) }
+            LaunchedEffect(dark) {
+                val none = android.graphics.Color.TRANSPARENT
+                val bars = if (dark) SystemBarStyle.dark(none) else SystemBarStyle.light(none, none)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+            }
+            MaterialTheme(if (dark) darkColorScheme() else lightColorScheme()) {
+                Surface(Modifier.fillMaxSize()) { PenTest(dark) { dark = it } }
+            }
+        }
     }
 }
 
@@ -66,7 +80,7 @@ private fun label(tool: Tool): Int = when (tool) {
 }
 
 @Composable
-private fun PenTest() {
+private fun PenTest(dark: Boolean, onDark: (Boolean) -> Unit) {
     var tool by remember { mutableStateOf(Tool.PEN) }
     var color by remember { mutableStateOf(COLORS.first()) }
     var canUndo by remember { mutableStateOf(false) }
@@ -94,12 +108,18 @@ private fun PenTest() {
                 )
             }
             COLORS.forEachIndexed { index, choice ->
-                ColorDot(stringResource(R.string.color, index + 1), choice, color == choice) {
+                val shown = Color(inkOnPaper(choice.toArgb(), dark))
+                ColorDot(stringResource(R.string.color, index + 1), shown, color == choice) {
                     color = choice
                 }
             }
             TextButton(onClick = view::undo, enabled = canUndo) { Text(stringResource(R.string.undo)) }
             TextButton(onClick = view::redo, enabled = canRedo) { Text(stringResource(R.string.redo)) }
+            FilterChip(
+                selected = dark,
+                onClick = { onDark(!dark) },
+                label = { Text(stringResource(R.string.dark)) },
+            )
             Text(stringResource(R.string.not_saved), style = MaterialTheme.typography.labelMedium)
         }
         AndroidView(
@@ -108,6 +128,7 @@ private fun PenTest() {
             update = {
                 it.tool = tool
                 it.penColor = color.toArgb()
+                it.darkPaper = dark
             },
         )
     }

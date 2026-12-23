@@ -16,6 +16,8 @@
   and images on handwritten pages, and searching handwriting are required.
 - 2026-12-23: Pen notes are their own kind of note: a separate file in the same list as the `.md` text notes,
   holding handwriting, typed text, images and PDF pages.
+- 2026-12-23: Dark mode. The tablet app starts dark, a button switches to light. Dark ink is only *shown* light
+  on dark paper; the stroke keeps the colour picked.
 - 2026-12-23: Only one session works on Knowlify: "Knowlify mit Samsung-Notes-Import" (the owner's newest
   choice; it replaces "Rust Wissens-Notizbuch Projekt-Setup").
 - 2026-12-23: A pen note is one single file, not a folder: easy to copy and send. Accepted price: every save
@@ -61,6 +63,9 @@
   review, confirmed in `Vault::look`; low risk, open).
 
 ## History
+- 2026-12-23: pen test: dark mode, and five findings of the review fixed (crash at some window widths, resting
+  palm, Samsung's pen button, turning while writing, undo of quick strokes). The pen button is untested: only
+  a real Samsung tablet sends those events.
 - 2026-12-23: pen test for the tablet (`android/`), tried on a simulated Android 11 tablet; the feel of the
   real S Pen is for the owner to judge. Lesson: call `eagerInit()` on ink's drawing view, or a quick first
   stroke gets lost.

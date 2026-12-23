@@ -9,6 +9,7 @@ app ("Knowlify pen test").
 | File | Content |
 |---|---|
 | `PenInput.kt` | Rules: only the pen writes, fingers move the page, the pen's button erases |
+| `PaperColor.kt` | How ink looks on dark paper (black is shown white, but kept as black) |
 | `Sheet.kt` | The strokes of a page with undo and redo |
 | `PenView.kt` | Turns touches into strokes and draws the page |
 | `MainActivity.kt` | Toolbar and window |

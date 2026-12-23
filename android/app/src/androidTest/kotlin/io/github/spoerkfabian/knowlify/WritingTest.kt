@@ -83,6 +83,30 @@ class WritingTest {
     }
 
     @Test
+    fun everyWidthWorks() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val view = PenView(activity) {}
+                for (width in 300..2600) view.layout(0, 0, width, 1000)
+            }
+        }
+    }
+
+    @Test
+    fun turningTheTabletWhileWritingDropsTheStroke() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var pen: PenView
+            scenario.onActivity { pen = checkNotNull(find(it.window.decorView, PenView::class.java)) }
+            val stylus = MotionEvent.TOOL_TYPE_STYLUS
+            waitUntil { find(pen, SurfaceView::class.java)?.holder?.surface?.isValid == true }
+            drag(pen, stylus, 100f to 200f, 800f to 400f, end = MotionEvent.ACTION_MOVE)
+            instrumentation.runOnMainSync { pen.layout(0, 0, pen.width / 2, pen.height) }
+            drag(pen, stylus, 100f to 500f, 400f to 300f)
+            waitForStrokes(pen, 1)
+        }
+    }
+
+    @Test
     fun writeMarkEraseUndoAndMove() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var pen: PenView
@@ -98,6 +122,9 @@ class WritingTest {
             drag(pen, stylus, 100f to 200f, 800f to 400f)
             drag(pen, stylus, 100f to 500f, 800f to 300f)
             waitForStrokes(pen, 2)
+            instrumentation.runOnMainSync { pen.undo() }
+            assertEquals("one step back takes one stroke", 1, strokes(pen))
+            instrumentation.runOnMainSync { pen.redo() }
 
             // A touch the system takes back (a palm) leaves nothing behind.
             drag(pen, stylus, 100f to 700f, 800f to 700f, end = MotionEvent.ACTION_CANCEL)
@@ -117,6 +144,9 @@ class WritingTest {
             drag(pen, MotionEvent.TOOL_TYPE_FINGER, 400f to 700f, 400f to 550f)
             assertEquals(3, strokes(pen))
             picture("moved")
+            instrumentation.runOnMainSync { pen.darkPaper = false }
+            assertEquals("ink keeps the colour picked", 0xFF000000.toInt(), pen.sheet.items.first().stroke.brush.colorIntArgb)
+            picture("light")
             assertTrue(pen.sheet.canUndo)
         }
     }
