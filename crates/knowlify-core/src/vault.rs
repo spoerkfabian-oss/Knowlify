@@ -6,15 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::path::{NoteKind, NotePath};
+use crate::path::{is_markdown, NotePath};
 
-/// Notes of this kind that are larger (in bytes) are listed, but not opened or searched.
-pub fn max_size(kind: NoteKind) -> u64 {
-    match kind {
-        NoteKind::Text => 5 * 1024 * 1024,
-        NoteKind::Pen => 500 * 1024 * 1024,
-    }
-}
+/// Notes larger than this are listed, but not opened or searched.
+pub const MAX_NOTE: u64 = 5 * 1024 * 1024;
 
 /// Start of the names of temporary files. Hidden, so the scanner skips leftovers of a crash.
 const TEMP_PREFIX: &str = ".knowlify-";
@@ -54,8 +49,8 @@ pub enum ReadError {
     /// The vault folder itself is gone.
     #[error("The notes folder cannot be reached. Is its drive connected?")]
     NoVault,
-    /// Larger than [`max_size`].
-    #[error("The note is too large for Knowlify. Please open it in another program.")]
+    /// Larger than [`MAX_NOTE`].
+    #[error("The note is larger than 5 MB. Please open it in another program.")]
     TooLarge,
     /// A symbolic link, or inside one.
     #[error("The note is a link to another place. Please open the original file.")]
@@ -167,18 +162,17 @@ impl Vault {
             Place::Link => return Err(ReadError::Link),
             Place::File(meta) => FileStamp::of(&meta),
         };
-        let max = max_size(note.kind());
-        if stamp.len > max {
+        if stamp.len > MAX_NOTE {
             return Err(ReadError::TooLarge);
         }
         let mut bytes = Vec::new();
         fs::File::open(self.file(note))
-            .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
+            .and_then(|f| f.take(MAX_NOTE + 1).read_to_end(&mut bytes))
             .map_err(|e| match e.kind() {
                 io::ErrorKind::NotFound => ReadError::Missing,
                 _ => ReadError::Io(e),
             })?;
-        if bytes.len() as u64 > max {
+        if bytes.len() as u64 > MAX_NOTE {
             return Err(ReadError::TooLarge);
         }
         Ok((bytes.into(), stamp))
@@ -216,14 +210,13 @@ impl Vault {
         if let Some(folder) = target.parent() {
             fs::create_dir_all(folder).map_err(SaveError::Io)?;
         }
-        let temp = write_temp(&target, bytes, None).map_err(SaveError::Io)?;
-        match temp.persist_noclobber(&target) {
-            Ok(_) => {}
-            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
-                return Err(SaveError::Exists)
-            }
-            Err(e) => reserve_and_replace(e.file, &target)?,
-        }
+        write_temp(&target, bytes, None)
+            .map_err(SaveError::Io)?
+            .persist_noclobber(&target)
+            .map_err(|e| match e.error.kind() {
+                io::ErrorKind::AlreadyExists => SaveError::Exists,
+                _ => SaveError::Io(e.error),
+            })?;
         finish(&target)
     }
 
@@ -255,30 +248,10 @@ fn write_temp(
     let mut temp = builder.tempfile_in(folder)?;
     temp.write_all(bytes)?;
     if let Some(permissions) = permissions {
-        let copied = temp.as_file().set_permissions(permissions);
-        // Android's shared storage has no permissions of its own.
-        if !cfg!(target_os = "android") {
-            copied?;
-        }
+        temp.as_file().set_permissions(permissions)?;
     }
     temp.as_file().sync_all()?;
     Ok(temp)
-}
-
-/// For file systems that cannot rename without replacing (Android's shared storage, some network
-/// drives): takes the name with an empty file, which fails if it exists, and replaces that.
-fn reserve_and_replace(temp: tempfile::NamedTempFile, target: &Path) -> Result<(), SaveError> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)
-        .map_err(|e| match e.kind() {
-            io::ErrorKind::AlreadyExists => SaveError::Exists,
-            _ => SaveError::Io(e),
-        })?;
-    replace(temp, target, b"", || {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    })
 }
 
 /// Windows: sharing violation, lock violation or "access denied" because the file is open.
@@ -355,7 +328,7 @@ pub enum ScanItem {
     Note(NotePath, FileStamp),
     /// A folder (inside the vault, `/` separated) that could not be read completely.
     FolderFailed(String),
-    /// A note whose name is not valid text.
+    /// A Markdown file whose name is not valid text.
     BadName(PathBuf),
 }
 
@@ -398,7 +371,7 @@ impl Iterator for Scan {
             };
             let name = entry.file_name();
             let Some(name) = name.to_str() else {
-                if NoteKind::of(&name.to_string_lossy()).is_some() {
+                if is_markdown(&name.to_string_lossy()) {
                     return Some(ScanItem::BadName(entry.path()));
                 }
                 continue;
@@ -520,24 +493,10 @@ mod tests {
     }
 
     #[test]
-    fn creating_without_an_atomic_rename_never_overwrites() {
-        let (dir, _) = vault(&[("a.md", "old")]);
-        let temp = |name: &str| write_temp(&dir.path().join(name), b"new", None).unwrap();
-        assert!(matches!(
-            reserve_and_replace(temp("a.md"), &dir.path().join("a.md")),
-            Err(SaveError::Exists)
-        ));
-        assert_eq!(fs::read(dir.path().join("a.md")).unwrap(), b"old");
-        reserve_and_replace(temp("b.md"), &dir.path().join("b.md")).unwrap();
-        assert_eq!(fs::read(dir.path().join("b.md")).unwrap(), b"new");
-        assert_eq!(names(&dir), ["a.md", "b.md"]);
-    }
-
-    #[test]
     fn very_large_notes_are_not_read() {
         let (dir, vault) = vault(&[("a.md", "")]);
         let file = fs::File::create(dir.path().join("a.md")).unwrap();
-        file.set_len(max_size(NoteKind::Text) + 1).unwrap();
+        file.set_len(MAX_NOTE + 1).unwrap();
         assert!(matches!(
             vault.read(&note("a.md")),
             Err(ReadError::TooLarge)

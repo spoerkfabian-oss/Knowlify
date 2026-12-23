@@ -5,37 +5,7 @@ use std::fmt;
 /// Longest name of one file or folder in bytes; leaves room for ` (copy 99)` and the temp file.
 const MAX_PART: usize = 200;
 
-/// What a note's file holds. The file ending says which.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NoteKind {
-    /// Markdown text, `.md`.
-    Text,
-    /// Pages with handwriting, `.knote`.
-    Pen,
-}
-
-impl NoteKind {
-    /// The file ending with its dot.
-    pub fn ending(self) -> &'static str {
-        match self {
-            NoteKind::Text => ".md",
-            NoteKind::Pen => ".knote",
-        }
-    }
-
-    /// The kind of the file `name`, if it is a note (any case, with something before the ending).
-    pub(crate) fn of(name: &str) -> Option<Self> {
-        [NoteKind::Text, NoteKind::Pen].into_iter().find(|kind| {
-            let ending = kind.ending();
-            name.len() > ending.len()
-                && name
-                    .get(name.len() - ending.len()..)
-                    .is_some_and(|end| end.eq_ignore_ascii_case(ending))
-        })
-    }
-}
-
-/// A note's place inside the vault: relative, parts separated by `/`, ending in `.md` or `.knote`.
+/// A note's place inside the vault: relative, parts separated by `/`, ending in `.md`.
 /// It can never point outside the vault.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NotePath(String);
@@ -49,9 +19,9 @@ pub enum PathError {
     /// The path leaves the vault or is not relative.
     #[error("The note must be inside the vault folder.")]
     Outside,
-    /// Neither a text note nor a pen note.
-    #[error("Only files ending in .md or .knote are notes.")]
-    NotANote,
+    /// Not a Markdown file.
+    #[error("Only files ending in .md are notes.")]
+    NotMarkdown,
     /// A character that Windows, Linux or links cannot handle.
     #[error("The name must not contain {0:?}.")]
     BadCharacter(char),
@@ -82,6 +52,14 @@ fn is_reserved(part: &str) -> bool {
     )
 }
 
+/// Whether `name` ends in `.md` (any case) and has something before it.
+pub(crate) fn is_markdown(name: &str) -> bool {
+    name.len() > 3
+        && name
+            .get(name.len() - 3..)
+            .is_some_and(|end| end.eq_ignore_ascii_case(".md"))
+}
+
 impl NotePath {
     /// The path of a file that may already exist, e.g. found on disk or given with `--open`.
     /// Only refuses what could leave the vault or is no note.
@@ -102,18 +80,18 @@ impl NotePath {
                 return Err(PathError::Outside);
             }
         }
-        if NoteKind::of(&path).is_none() {
-            return Err(PathError::NotANote);
+        if !is_markdown(&path) {
+            return Err(PathError::NotMarkdown);
         }
         Ok(NotePath(path))
     }
 
-    /// The path for a new note called `name` (may contain `/` for folders; the ending is added).
-    /// Only accepts names that work on Windows, Linux and Android and in `[[links]]`.
-    pub fn for_new(name: &str, kind: NoteKind) -> Result<Self, PathError> {
+    /// The path for a new note called `name` (may contain `/` for folders; `.md` is added).
+    /// Only accepts names that work on Windows and Linux and in `[[links]]`.
+    pub fn for_new(name: &str) -> Result<Self, PathError> {
         let name = name.trim();
-        let name = if NoteKind::of(name) == Some(kind) {
-            &name[..name.len() - kind.ending().len()]
+        let name = if is_markdown(name) {
+            &name[..name.len() - 3]
         } else {
             name
         };
@@ -140,7 +118,7 @@ impl NotePath {
                 return Err(PathError::TooLong);
             }
         }
-        Ok(NotePath(format!("{name}{}", kind.ending())))
+        Ok(NotePath(format!("{name}.md")))
     }
 
     /// The path with `/` between folders.
@@ -148,20 +126,10 @@ impl NotePath {
         &self.0
     }
 
-    /// What the file holds.
-    pub fn kind(&self) -> NoteKind {
-        NoteKind::of(&self.0).unwrap_or(NoteKind::Text)
-    }
-
-    /// The path without the file ending.
-    pub fn stem(&self) -> &str {
-        &self.0[..self.0.len() - self.kind().ending().len()]
-    }
-
-    /// The file name without its ending.
+    /// The file name without `.md`.
     pub fn title(&self) -> &str {
-        let stem = self.stem();
-        stem.rsplit('/').next().unwrap_or(stem)
+        let name = self.0.rsplit('/').next().unwrap_or(&self.0);
+        &name[..name.len() - 3]
     }
 
     /// The folder inside the vault, empty for the vault folder itself.
@@ -171,11 +139,11 @@ impl NotePath {
 
     /// The name for copy number `n` (from 1): `Plan (copy).md`, `Plan (copy 2).md`, …
     pub fn copy(&self, n: u32) -> Self {
-        let (stem, ending) = (self.stem(), self.kind().ending());
+        let stem = &self.0[..self.0.len() - 3];
         NotePath(if n <= 1 {
-            format!("{stem} (copy){ending}")
+            format!("{stem} (copy).md")
         } else {
-            format!("{stem} (copy {n}){ending}")
+            format!("{stem} (copy {n}).md")
         })
     }
 }
@@ -190,25 +158,11 @@ impl fmt::Display for NotePath {
 mod tests {
     use super::*;
 
-    fn new(name: &str) -> Result<NotePath, PathError> {
-        NotePath::for_new(name, NoteKind::Text)
-    }
-
-    #[test]
-    fn pen_notes_have_their_own_ending() {
-        let pen = NotePath::for_new("Ideen/Skizze 1.5", NoteKind::Pen).unwrap();
-        assert_eq!(pen.as_str(), "Ideen/Skizze 1.5.knote");
-        assert_eq!((pen.kind(), pen.title()), (NoteKind::Pen, "Skizze 1.5"));
-        assert_eq!(pen.copy(1).as_str(), "Ideen/Skizze 1.5 (copy).knote");
-        assert_eq!(NotePath::existing("A.KNOTE").unwrap().kind(), NoteKind::Pen);
-        assert_eq!(new("a").unwrap().kind(), NoteKind::Text);
-    }
-
     #[test]
     fn paths_never_leave_the_vault() {
         for bad in ["../a.md", "a/../../b.md", "/etc/a.md", "a//b.md", "./a.md"] {
             assert_eq!(NotePath::existing(bad), Err(PathError::Outside), "{bad}");
-            assert_eq!(new(bad), Err(PathError::Outside), "{bad}");
+            assert_eq!(NotePath::for_new(bad), Err(PathError::Outside), "{bad}");
         }
         #[cfg(windows)]
         for bad in ["C:\\a.md", "..\\a.md", "C:a.md", "a.md:stream.md"] {
@@ -218,31 +172,34 @@ mod tests {
 
     #[test]
     fn only_markdown_files_are_notes() {
-        assert_eq!(NotePath::existing("a.txt"), Err(PathError::NotANote));
-        assert_eq!(NotePath::existing(".md"), Err(PathError::NotANote));
-        assert_eq!(NotePath::existing("ü"), Err(PathError::NotANote));
+        assert_eq!(NotePath::existing("a.txt"), Err(PathError::NotMarkdown));
+        assert_eq!(NotePath::existing(".md"), Err(PathError::NotMarkdown));
+        assert_eq!(NotePath::existing("ü"), Err(PathError::NotMarkdown));
         assert!(NotePath::existing("A.MD").is_ok());
     }
 
     #[test]
     fn new_names_work_everywhere() {
-        let ok = new(" Spiele/Idee 1.5 ").unwrap();
+        let ok = NotePath::for_new(" Spiele/Idee 1.5 ").unwrap();
         assert_eq!(ok.as_str(), "Spiele/Idee 1.5.md");
         assert_eq!((ok.title(), ok.folder()), ("Idee 1.5", "Spiele"));
-        assert_eq!(new("Plan.md").unwrap().as_str(), "Plan.md");
+        assert_eq!(NotePath::for_new("Plan.md").unwrap().as_str(), "Plan.md");
 
-        assert_eq!(new("  "), Err(PathError::Empty));
-        assert_eq!(new("a?"), Err(PathError::BadCharacter('?')));
-        assert_eq!(new("C:a"), Err(PathError::BadCharacter(':')));
-        assert_eq!(new("a#b"), Err(PathError::BadCharacter('#')));
-        assert_eq!(new(".git/a"), Err(PathError::DotOrSpace));
-        assert_eq!(new("a./b"), Err(PathError::DotOrSpace));
-        assert_eq!(new(&"x".repeat(201)), Err(PathError::TooLong));
+        assert_eq!(NotePath::for_new("  "), Err(PathError::Empty));
+        assert_eq!(NotePath::for_new("a?"), Err(PathError::BadCharacter('?')));
+        assert_eq!(NotePath::for_new("C:a"), Err(PathError::BadCharacter(':')));
+        assert_eq!(NotePath::for_new("a#b"), Err(PathError::BadCharacter('#')));
+        assert_eq!(NotePath::for_new(".git/a"), Err(PathError::DotOrSpace));
+        assert_eq!(NotePath::for_new("a./b"), Err(PathError::DotOrSpace));
+        assert_eq!(NotePath::for_new(&"x".repeat(201)), Err(PathError::TooLong));
         for bad in ["con", "NUL.txt", "a/Com1", "lpt9.md"] {
-            assert!(matches!(new(bad), Err(PathError::Reserved(_))), "{bad}");
+            assert!(
+                matches!(NotePath::for_new(bad), Err(PathError::Reserved(_))),
+                "{bad}"
+            );
         }
-        assert!(new("Console").is_ok());
-        assert!(new("COM10").is_ok());
+        assert!(NotePath::for_new("Console").is_ok());
+        assert!(NotePath::for_new("COM10").is_ok());
     }
 
     #[test]

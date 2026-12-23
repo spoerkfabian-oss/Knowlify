@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use knowlify_core::document::decode;
 use knowlify_core::index::{Index, Query};
-use knowlify_core::path::{NoteKind, NotePath};
+use knowlify_core::path::NotePath;
 use knowlify_core::vault::{FileStamp, ReadError, SaveError, Scan, ScanItem, Vault, VaultError};
 
 use crate::settings;
@@ -206,10 +206,7 @@ impl State {
     }
 
     fn put(&mut self, note: &NotePath, stamp: FileStamp, bytes: &[u8]) {
-        let text = match note.kind() {
-            NoteKind::Text => decode(bytes).unwrap_or_default(),
-            NoteKind::Pen => String::new(),
-        };
+        let text = decode(bytes).unwrap_or_default();
         self.index.upsert(note.clone(), stamp, &text);
     }
 
@@ -253,11 +250,6 @@ impl State {
                     return;
                 }
                 scan.changed += 1;
-                if note.kind() == NoteKind::Pen {
-                    // Found by its name; not read, because it can be large.
-                    self.index.upsert(note, stamp, "");
-                    return;
-                }
                 let refresh = scan.changed.is_multiple_of(REFRESH_EVERY);
                 match self.vault.read(&note) {
                     Ok((bytes, stamp)) => self.put(&note, stamp, &bytes),
