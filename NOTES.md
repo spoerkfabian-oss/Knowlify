@@ -16,7 +16,12 @@
   and images on handwritten pages, and searching handwriting are required.
 - 2026-12-23: Pen notes are their own kind of note: a separate file in the same list as the `.md` text notes,
   holding handwriting, typed text, images and PDF pages.
-- 2026-12-23: Only one session works on Knowlify ("Rust Wissens-Notizbuch Projekt-Setup").
+- 2026-12-23: Only one session works on Knowlify: "Knowlify mit Samsung-Notes-Import" (the owner's newest
+  choice; it replaces "Rust Wissens-Notizbuch Projekt-Setup").
+- 2026-12-23: A pen note is one single file, not a folder: easy to copy and send. Accepted price: every save
+  writes the whole file, and damage can hit the whole note.
+- 2026-12-23: On the tablet the notes lie visibly in `Documents/Knowlify` and survive uninstalling; the app
+  asks once for access to all files.
 
 ## Contracts with the other suite apps
 - Creative Hub (from its `NOTES.md` and catalog): program `Knowlify.exe` / `knowlify`; folders
