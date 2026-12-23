@@ -1,0 +1,28 @@
+# Knowlify
+
+A fast, local notebook for knowledge and projects. Your notes are ordinary Markdown files (`.md`) in a
+folder you choose. No account, no cloud, no lock-in.
+
+**Status:** early development, see [ROADMAP.md](ROADMAP.md). There are no installers yet.
+
+## Build and run
+
+Needs [Rust](https://rustup.rs); the right version is installed automatically.
+
+```sh
+cargo run --release                          # start, then choose a folder
+cargo run --release -- --demo                # try it with made-up notes
+cargo run --release -- --vault <folder> --open <note.md>
+```
+
+`--screenshot <file.png>` saves a picture of the window and quits.
+
+On Linux: `sudo apt install libxkbcommon-dev libwayland-dev`.
+
+## Development
+
+Rules: [CLAUDE.md](CLAUDE.md). Structure: [ARCHITECTURE.md](ARCHITECTURE.md). Decisions: [NOTES.md](NOTES.md).
+
+## Licence
+
+MIT or Apache-2.0, at your choice ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).

@@ -1,0 +1,561 @@
+//! The folder with the notes. The only code that reads and writes notes on disk.
+
+use std::fs;
+use std::io::{self, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use crate::path::{is_markdown, NotePath};
+
+/// Notes larger than this are listed, but not opened or searched.
+pub const MAX_NOTE: u64 = 5 * 1024 * 1024;
+
+/// Start of the names of temporary files. Hidden, so the scanner skips leftovers of a crash.
+const TEMP_PREFIX: &str = ".knowlify-";
+
+/// Time and size of a file; if both are unchanged, the file is taken as unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    /// Last change, if the file system knows it.
+    pub modified: Option<SystemTime>,
+    /// Size in bytes.
+    pub len: u64,
+}
+
+impl FileStamp {
+    fn of(meta: &fs::Metadata) -> Self {
+        FileStamp {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+        }
+    }
+}
+
+/// The folder cannot be used as a vault.
+#[derive(Debug, thiserror::Error)]
+#[error("The folder {} cannot be opened: {source}", .path.display())]
+pub struct VaultError {
+    path: PathBuf,
+    source: io::Error,
+}
+
+/// Why a note could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError {
+    /// There is no such file.
+    #[error("The note no longer exists.")]
+    Missing,
+    /// Larger than [`MAX_NOTE`].
+    #[error("The note is larger than 5 MB. Please open it in another program.")]
+    TooLarge,
+    /// A symbolic link, or inside one.
+    #[error("The note is a link to another place. Please open the original file.")]
+    Link,
+    /// Anything else.
+    #[error("The note could not be read: {0}")]
+    Io(io::Error),
+}
+
+/// Why a note could not be saved. The file on disk is unchanged in every case.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    /// Another program changed the file; its content now.
+    #[error("Another program changed this note.")]
+    ChangedOnDisk(Arc<[u8]>),
+    /// The file was deleted or moved.
+    #[error("The file of this note was deleted or moved.")]
+    Missing,
+    /// A new note would replace an existing file.
+    #[error("A note with this name already exists.")]
+    Exists,
+    /// The file is marked read-only.
+    #[error("The file is read-only. Remove the write protection, then try again.")]
+    ReadOnly,
+    /// Another program holds the file open.
+    #[error("Another program is using the file. Close it there, then try again.")]
+    Locked,
+    /// A symbolic link, or inside one.
+    #[error("The note is a link to another place and cannot be saved here.")]
+    Link,
+    /// Anything else, e.g. a full disk.
+    #[error("The note could not be saved: {0}")]
+    Io(io::Error),
+}
+
+/// An opened vault folder.
+#[derive(Debug, Clone)]
+pub struct Vault {
+    root: PathBuf,
+}
+
+/// Where a path stands with regard to symbolic links.
+enum Place {
+    Free,
+    File(fs::Metadata),
+    Link,
+}
+
+impl Vault {
+    /// Opens the folder `root`.
+    pub fn open(root: &Path) -> Result<Self, VaultError> {
+        let open = || {
+            let root = std::path::absolute(root)?;
+            fs::read_dir(&root)?;
+            Ok(root)
+        };
+        match open() {
+            Ok(root) => Ok(Vault { root }),
+            Err(source) => Err(VaultError {
+                path: root.to_owned(),
+                source,
+            }),
+        }
+    }
+
+    /// The folder.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Looks at the note's file and its folders without following links.
+    fn look(&self, note: &NotePath) -> io::Result<Place> {
+        let mut path = self.root.clone();
+        let mut last = None;
+        for part in note.as_str().split('/') {
+            path.push(part);
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_symlink() => return Ok(Place::Link),
+                Ok(meta) => last = Some(meta),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Place::Free),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(last.map_or(Place::Free, Place::File))
+    }
+
+    fn file(&self, note: &NotePath) -> PathBuf {
+        let mut path = self.root.clone();
+        path.extend(note.as_str().split('/'));
+        path
+    }
+
+    /// Reads a note.
+    pub fn read(&self, note: &NotePath) -> Result<(Arc<[u8]>, FileStamp), ReadError> {
+        let stamp = match self.look(note).map_err(ReadError::Io)? {
+            Place::Free => return Err(ReadError::Missing),
+            Place::Link => return Err(ReadError::Link),
+            Place::File(meta) => FileStamp::of(&meta),
+        };
+        if stamp.len > MAX_NOTE {
+            return Err(ReadError::TooLarge);
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(self.file(note))
+            .and_then(|f| f.take(MAX_NOTE + 1).read_to_end(&mut bytes))
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::NotFound => ReadError::Missing,
+                _ => ReadError::Io(e),
+            })?;
+        if bytes.len() as u64 > MAX_NOTE {
+            return Err(ReadError::TooLarge);
+        }
+        Ok((bytes.into(), stamp))
+    }
+
+    /// Replaces the note's file by `bytes`, but only if it still contains `base`.
+    /// The file is never half-written: it has either the old or the new content.
+    pub fn save(&self, note: &NotePath, bytes: &[u8], base: &[u8]) -> Result<FileStamp, SaveError> {
+        let meta = match self.look(note).map_err(SaveError::Io)? {
+            Place::Free => return Err(SaveError::Missing),
+            Place::Link => return Err(SaveError::Link),
+            Place::File(meta) => meta,
+        };
+        if meta.permissions().readonly() {
+            return Err(SaveError::ReadOnly);
+        }
+        let target = self.file(note);
+        let temp = write_temp(&target, bytes, Some(meta.permissions())).map_err(SaveError::Io)?;
+        // Compared as late as possible, so the gap before the rename is tiny.
+        let on_disk = fs::read(&target).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => SaveError::Missing,
+            _ => locked_or_io(e),
+        })?;
+        if on_disk != base {
+            return Err(SaveError::ChangedOnDisk(on_disk.into()));
+        }
+        replace(temp, &target)?;
+        finish(&target)
+    }
+
+    /// Writes a new note, with its folders. Never replaces an existing file.
+    pub fn create(&self, note: &NotePath, bytes: &[u8]) -> Result<FileStamp, SaveError> {
+        match self.look(note).map_err(SaveError::Io)? {
+            Place::Free => {}
+            Place::Link => return Err(SaveError::Link),
+            Place::File(_) => return Err(SaveError::Exists),
+        }
+        let target = self.file(note);
+        if let Some(folder) = target.parent() {
+            fs::create_dir_all(folder).map_err(SaveError::Io)?;
+        }
+        write_temp(&target, bytes, None)
+            .map_err(SaveError::Io)?
+            .persist_noclobber(&target)
+            .map_err(|e| match e.error.kind() {
+                io::ErrorKind::AlreadyExists => SaveError::Exists,
+                _ => SaveError::Io(e.error),
+            })?;
+        finish(&target)
+    }
+
+    /// Walks through the vault, one item at a time.
+    pub fn scan(&self) -> Scan {
+        Scan {
+            root: self.root.clone(),
+            folders: vec![String::new()],
+            current: None,
+        }
+    }
+}
+
+/// Writes `bytes` to a new temporary file beside `target` and makes sure they are on the disk.
+fn write_temp(
+    target: &Path,
+    bytes: &[u8],
+    permissions: Option<fs::Permissions>,
+) -> io::Result<tempfile::NamedTempFile> {
+    let folder = target.parent().unwrap_or(Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(TEMP_PREFIX).suffix(".tmp");
+    #[cfg(unix)]
+    {
+        // Like any new file: readable as the user's settings (umask) say.
+        use std::os::unix::fs::PermissionsExt as _;
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut temp = builder.tempfile_in(folder)?;
+    temp.write_all(bytes)?;
+    if let Some(permissions) = permissions {
+        temp.as_file().set_permissions(permissions)?;
+    }
+    temp.as_file().sync_all()?;
+    Ok(temp)
+}
+
+/// Windows: sharing violation, lock violation or "access denied" because the file is open.
+fn is_locked(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+fn locked_or_io(error: io::Error) -> SaveError {
+    if is_locked(&error) {
+        SaveError::Locked
+    } else {
+        SaveError::Io(error)
+    }
+}
+
+/// Moves `temp` over `target`. Virus scanners and sync programs often hold a file for a moment
+/// on Windows, so that is tried again for about a second.
+fn replace(mut temp: tempfile::NamedTempFile, target: &Path) -> Result<(), SaveError> {
+    let mut tries = 0;
+    loop {
+        match temp.persist(target) {
+            Ok(_) => return Ok(()),
+            Err(e) if is_locked(&e.error) && tries < 10 => {
+                tries += 1;
+                temp = e.file;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(e) => return Err(locked_or_io(e.error)),
+        }
+    }
+}
+
+/// Makes the rename itself permanent (Unix) and returns the new file's stamp.
+fn finish(target: &Path) -> Result<FileStamp, SaveError> {
+    #[cfg(unix)]
+    if let Some(folder) = target.parent() {
+        // The content is safe already; some network drives cannot sync folders.
+        let _ = fs::File::open(folder).and_then(|f| f.sync_all());
+    }
+    // The note is written. If its time cannot be read, the next scan simply reads it again.
+    Ok(fs::metadata(target).map_or(
+        FileStamp {
+            modified: None,
+            len: 0,
+        },
+        |m| FileStamp::of(&m),
+    ))
+}
+
+/// Something the scanner found.
+#[derive(Debug, PartialEq)]
+pub enum ScanItem {
+    /// A note.
+    Note(NotePath, FileStamp),
+    /// A folder (inside the vault, `/` separated) that could not be read completely.
+    FolderFailed(String),
+    /// A Markdown file whose name is not valid text.
+    BadName(PathBuf),
+}
+
+/// A walk through the vault. Skips hidden files and folders and symbolic links.
+pub struct Scan {
+    root: PathBuf,
+    /// Folders still to visit.
+    folders: Vec<String>,
+    current: Option<(String, fs::ReadDir)>,
+}
+
+impl Iterator for Scan {
+    type Item = ScanItem;
+
+    fn next(&mut self) -> Option<ScanItem> {
+        loop {
+            let Some((folder, entries)) = &mut self.current else {
+                let folder = self.folders.pop()?;
+                let mut path = self.root.clone();
+                path.extend(folder.split('/').filter(|p| !p.is_empty()));
+                match fs::read_dir(path) {
+                    Ok(entries) => self.current = Some((folder, entries)),
+                    // Deleted since it was listed.
+                    Err(e) if e.kind() == io::ErrorKind::NotFound && !folder.is_empty() => {}
+                    Err(_) => return Some(ScanItem::FolderFailed(folder)),
+                }
+                continue;
+            };
+            let entry = match entries.next() {
+                None => {
+                    self.current = None;
+                    continue;
+                }
+                Some(Err(_)) => {
+                    let folder = folder.clone();
+                    self.current = None;
+                    return Some(ScanItem::FolderFailed(folder));
+                }
+                Some(Ok(entry)) => entry,
+            };
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                if is_markdown(&name.to_string_lossy()) {
+                    return Some(ScanItem::BadName(entry.path()));
+                }
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let relative = if folder.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{folder}/{name}")
+            };
+            // Neither call follows links. A file deleted in between is simply left out.
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                self.folders.push(relative);
+            } else if kind.is_file() {
+                if let (Ok(note), Ok(meta)) = (NotePath::existing(&relative), entry.metadata()) {
+                    return Some(ScanItem::Note(note, FileStamp::of(&meta)));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(path: &str) -> NotePath {
+        NotePath::existing(path).unwrap()
+    }
+
+    fn vault(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let vault = Vault::open(dir.path()).unwrap();
+        (dir, vault)
+    }
+
+    /// All file names in the vault folder, to prove that no temporary file is left.
+    fn names(dir: &tempfile::TempDir) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn save_replaces_the_content() {
+        let (dir, vault) = vault(&[("a.md", "old")]);
+        let (base, _) = vault.read(&note("a.md")).unwrap();
+        let stamp = vault.save(&note("a.md"), b"new!", &base).unwrap();
+        assert_eq!(stamp.len, 4);
+        assert_eq!(fs::read(dir.path().join("a.md")).unwrap(), b"new!");
+        assert_eq!(names(&dir), ["a.md"]);
+        assert_eq!(vault.read(&note("a.md")).unwrap().1, stamp);
+    }
+
+    #[test]
+    fn changes_by_others_are_never_overwritten() {
+        let (dir, vault) = vault(&[("a.md", "theirs")]);
+        match vault.save(&note("a.md"), b"mine", b"old") {
+            Err(SaveError::ChangedOnDisk(now)) => assert_eq!(&now[..], b"theirs"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read(dir.path().join("a.md")).unwrap(), b"theirs");
+        assert_eq!(names(&dir), ["a.md"]);
+    }
+
+    #[test]
+    fn a_deleted_note_is_reported() {
+        let (dir, vault) = vault(&[]);
+        let missing = note("a.md");
+        assert!(matches!(
+            vault.save(&missing, b"x", b""),
+            Err(SaveError::Missing)
+        ));
+        assert!(matches!(vault.read(&missing), Err(ReadError::Missing)));
+        assert!(names(&dir).is_empty());
+    }
+
+    #[test]
+    fn read_only_files_are_left_alone() {
+        let (dir, vault) = vault(&[("a.md", "old")]);
+        let path = dir.path().join("a.md");
+        let writable = fs::metadata(&path).unwrap().permissions();
+        let mut locked = writable.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked).unwrap();
+        assert!(matches!(
+            vault.save(&note("a.md"), b"new", b"old"),
+            Err(SaveError::ReadOnly)
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(names(&dir), ["a.md"]);
+        fs::set_permissions(&path, writable).unwrap();
+    }
+
+    #[test]
+    fn create_makes_folders_and_never_overwrites() {
+        let (dir, vault) = vault(&[("a.md", "old")]);
+        vault.create(&note("x/y/b.md"), b"b").unwrap();
+        assert_eq!(fs::read(dir.path().join("x/y/b.md")).unwrap(), b"b");
+        assert!(matches!(
+            vault.create(&note("a.md"), b"new"),
+            Err(SaveError::Exists)
+        ));
+        assert_eq!(fs::read(dir.path().join("a.md")).unwrap(), b"old");
+        assert_eq!(names(&dir), ["a.md", "x"]);
+    }
+
+    #[test]
+    fn very_large_notes_are_not_read() {
+        let (dir, vault) = vault(&[("a.md", "")]);
+        let file = fs::File::create(dir.path().join("a.md")).unwrap();
+        file.set_len(MAX_NOTE + 1).unwrap();
+        assert!(matches!(
+            vault.read(&note("a.md")),
+            Err(ReadError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn scan_finds_notes_and_skips_the_rest() {
+        let (_dir, vault) = vault(&[
+            ("a.md", "1"),
+            ("Ordner/tief/B.MD", "22"),
+            ("bild.png", ""),
+            (".git/c.md", ""),
+            (".hidden.md", ""),
+        ]);
+        let mut found: Vec<(String, u64)> = vault
+            .scan()
+            .map(|item| match item {
+                ScanItem::Note(path, stamp) => (path.as_str().to_owned(), stamp.len),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [("Ordner/tief/B.MD".to_owned(), 2), ("a.md".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_vanished_vault_is_reported_not_shown_as_empty() {
+        let (dir, vault) = vault(&[("a.md", "")]);
+        dir.close().unwrap();
+        let items: Vec<ScanItem> = vault.scan().collect();
+        assert_eq!(items, [ScanItem::FolderFailed(String::new())]);
+        assert!(Vault::open(vault.root()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_not_followed() {
+        let (outside, _) = vault(&[("secret.md", "secret")]);
+        let (dir, vault) = vault(&[]);
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("folder")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret.md"), dir.path().join("l.md"))
+            .unwrap();
+        assert_eq!(vault.scan().count(), 0);
+        for path in ["folder/secret.md", "l.md"] {
+            assert!(matches!(vault.read(&note(path)), Err(ReadError::Link)));
+            assert!(matches!(
+                vault.save(&note(path), b"x", b"secret"),
+                Err(SaveError::Link)
+            ));
+        }
+        assert!(matches!(
+            vault.create(&note("folder/new.md"), b"x"),
+            Err(SaveError::Link)
+        ));
+        assert_eq!(names(&outside), ["secret.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permissions_survive_a_save() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (dir, vault) = vault(&[("a.md", "old")]);
+        let path = dir.path().join("a.md");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        vault.save(&note("a.md"), b"new", b"old").unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_open_elsewhere_is_locked() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let (dir, vault) = vault(&[("a.md", "old")]);
+        // 1 = others may read, but not replace it.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(dir.path().join("a.md"))
+            .unwrap();
+        assert!(matches!(
+            vault.save(&note("a.md"), b"new", b"old"),
+            Err(SaveError::Locked)
+        ));
+        drop(held);
+        assert_eq!(names(&dir), ["a.md"]);
+        vault.save(&note("a.md"), b"new", b"old").unwrap();
+    }
+}

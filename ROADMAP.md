@@ -1,0 +1,59 @@
+# Roadmap
+
+| Phase | Content | Status |
+|---|---|---|
+| 0 | Project setup | done |
+| 1 | Vault, search index, editing notes | in progress |
+| 1b | Shared knowledge of the coders | open |
+| 2 | Live preview, links, backlinks, tags | open |
+| 3 | Infinite canvas | open |
+| 4 | Suite links and comfort | open |
+| 5 | Installers and automatic updates | open |
+
+A phase starts only when every box of the phase before it is ticked.
+
+## Phase 0 – Project setup
+- [x] Pinned Rust version, Cargo workspace, project docs, agents and skills
+- [x] CI definition: formatter, clippy and tests on Windows and Linux
+
+## Phase 1 – Vault, search index, editing notes
+- [ ] The vault folder is scanned in the background; the window never freezes
+- [x] Full-text search (ignores case, handles umlauts) and `#tag` filter, tested
+- [x] Search in 10 000 notes takes under 50 ms (measured, see `NOTES.md`)
+- [ ] Open, edit and save a note; atomic save; undo and redo
+- [ ] Changes by other programs, failed saves and closing with unsaved text never lose a note (tested)
+- [x] Line endings and BOM survive; non-UTF-8 files are refused with a message
+- [ ] Simple window: note list, search box, editor, save status, new note, choose folder
+- [ ] `--demo` and `--screenshot` work; headless UI tests cover the buttons
+
+## Phase 1b – Shared knowledge of the coders
+- [x] Private repo `Knowledge` with rules, overview and one note per project
+- [ ] Knowlify fetches that repo into a local folder on request and about every 10 minutes while open
+- [ ] Own edits are never lost or overwritten by a fetch; no connection gives a plain message
+- [ ] The sign-in to GitHub is never stored in the vault, logs or settings in plain text
+
+## Phase 2 – Live preview, links, backlinks, tags
+- [ ] Rendered Markdown beside the editor: headings, lists, code blocks, tables
+- [ ] Checklists can be ticked in the preview
+- [ ] `[[Wiki links]]` open the note, or offer to create it; suggestions while typing
+- [ ] Backlinks list for the open note
+- [ ] Tag list with counts; a click filters
+- [ ] Tags in the header block (`tags:` between `---`) count too
+- [ ] Rename a note and update the links to it
+
+## Phase 3 – Infinite canvas
+- [ ] Versioned JSON format, decided with the owner; old files keep loading (stored sample file)
+- [ ] Pan and zoom; note cards, text boxes and groups can be created, moved and resized
+- [ ] Arrows between items
+- [ ] Undo and redo for every canvas change; atomic save
+- [ ] 1 000 items stay smooth
+
+## Phase 4 – Suite links and comfort
+- [ ] Links to project files of the other suite apps open the right app
+- [ ] Vault changes are noticed without pressing F5
+- [ ] Settings: font size, light and dark
+
+## Phase 5 – Installers and automatic updates
+- [ ] `Knowlify-setup.exe`, `Knowlify-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`
+- [ ] `build.txt` next to the program (contract with Creative Hub)
+- [ ] The program updates itself (guide, section 7)

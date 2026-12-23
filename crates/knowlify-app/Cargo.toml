@@ -1,0 +1,27 @@
+[package]
+name = "knowlify-app"
+description = "Knowlify: the window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "knowlify"
+path = "src/main.rs"
+
+[dependencies]
+knowlify-core.workspace = true
+anyhow.workspace = true
+egui.workspace = true
+eframe.workspace = true
+png = "0.18"
+rfd = "0.18"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.37", default-features = false }
+tempfile.workspace = true

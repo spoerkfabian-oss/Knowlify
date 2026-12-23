@@ -1,0 +1,34 @@
+# Notes
+
+## Owner decisions
+- 2026-12-23: Knowlify is written in Rust, Windows first, Linux too. Notes are plain `.md` files in a
+  folder the user picks (no lock-in). The canvas is saved as versioned JSON.
+- 2026-12-23: Licence MIT OR Apache-2.0 (like Musiton and Creative Hub).
+- 2026-12-23: Knowlify is also the shared knowledge base of all suite projects. Each project's coder
+  keeps one note in the private repo `spoerkfabian-oss/Knowledge`, about every 10 minutes while
+  working (never woken up for it). Knowlify shows that folder locally.
+
+## Contracts with the other suite apps
+- Creative Hub (from its `NOTES.md` and catalog): program `Knowlify.exe` / `knowlify`; folders
+  `%LOCALAPPDATA%\Knowlify` and `/opt/knowlify`; `build.txt` (build number and newline) next to the
+  program; releases `build-<n>`; files `Knowlify-setup.exe`, `Knowlify-portable.zip`,
+  `Knowlify-linux-amd64.deb`, `Knowlify-linux-x86_64.rpm`, `Knowlify-linux-x86_64.tar.gz`.
+- Command line for other apps: `knowlify --vault <folder> --open <note path inside the vault>`.
+
+## Technical decisions
+- Autosave 2 s after the last edit, on Ctrl+S, and when switching notes.
+- Search ignores case, treats `ß` as `ss` and matches both ways of storing an umlaut. `ö` is not `o`.
+- `#a` also finds `#a/b`. A tag needs at least one character that is not a digit.
+- The scanner skips symbolic links and hidden files and folders (`.git`, `.obsidian`).
+- Notes over 5 MiB are listed but not opened or searched.
+- Undo is our own (per note), not the text field's, so it can never mix up two notes.
+- egui 0.37 like Creative Hub, so both projects stay alike.
+- Measured 2026-12-23 (cloud machine, release build): 10 000 notes of 5 KB are indexed in 0.33 s; the
+  slowest search takes 8 ms.
+
+## Open issues
+- Between the last comparison and the rename, another program could still write the file. The gap is
+  tiny but cannot be closed completely.
+
+## History
+- 2026-12-23: phase 0 (workspace, CI, docs, agents).
