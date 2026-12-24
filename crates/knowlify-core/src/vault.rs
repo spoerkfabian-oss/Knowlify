@@ -12,8 +12,7 @@ use crate::path::{NoteKind, NotePath};
 const fn max_megabytes(kind: NoteKind) -> u64 {
     match kind {
         NoteKind::Text => 5,
-        // With pictures and PDFs.
-        NoteKind::Pen => 256,
+        NoteKind::Pen => crate::ink::MAX_FILE_MEGABYTES,
     }
 }
 

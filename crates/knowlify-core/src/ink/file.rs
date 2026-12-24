@@ -1,6 +1,6 @@
 //! Reading and writing the `.knowlify` file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read as _, Write as _};
 use std::sync::Arc;
 
@@ -16,8 +16,10 @@ const FORMAT: &str = "knowlify-note";
 const VERSION: u32 = 1;
 const NOTE: &str = "note.json";
 
+/// Largest file.
+pub(crate) const MAX_FILE_MEGABYTES: u64 = 256;
 /// Largest text part (the note or one page), unpacked.
-const MAX_JSON: u64 = 128 * 1024 * 1024;
+const MAX_JSON: u64 = if cfg!(test) { 16 } else { 128 } * 1024 * 1024; // tests stay quick
 /// Largest sum of all parts, unpacked. Stops files made to fill the memory.
 const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
 
@@ -31,7 +33,7 @@ pub enum InkError {
     #[error("This pen note is damaged and was not opened: {0}")]
     Damaged(String),
     /// More than fits into memory.
-    #[error("This pen note is too large to open.")]
+    #[error("This pen note is too large. Please continue in a new note.")]
     TooLarge,
     /// The page is not in the note.
     #[error("This page no longer exists.")]
@@ -127,9 +129,7 @@ impl Content {
             }
             read.map_err(|e| damaged(format!("{name}: {e}")))?;
             left -= data.len() as u64;
-            if parts.insert(name.clone(), data.into()).is_some() {
-                return Err(damaged(format!("{name} is there twice")));
-            }
+            parts.insert(name, data.into());
         }
         let note = parts.remove(NOTE).ok_or_else(|| damaged("no note.json"))?;
         // Looked at first: the rest of a newer note may not make sense to this version.
@@ -152,6 +152,10 @@ impl Content {
             if page.id != entry.id {
                 return Err(damaged(format!("{name} is another page")));
             }
+            let mut ids = HashSet::new();
+            if !page.items.iter().all(|i| ids.insert(&i.id)) {
+                return Err(damaged(format!("{name} has an item twice")));
+            }
             pages.insert(page.id.clone(), page);
         }
         Ok(Content {
@@ -161,13 +165,20 @@ impl Content {
         })
     }
 
+    /// Refuses what [`Self::from_bytes`] would refuse to read, so the old file stays.
     pub fn to_bytes(&self) -> Result<Vec<u8>, InkError> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         // No times inside: the same note always gives the same bytes.
         let packed = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         // Pictures and PDFs are packed already.
         let stored = packed.compression_method(CompressionMethod::Stored);
+        let mut left = MAX_TOTAL;
         let mut put = |name: &str, data: &[u8], options| {
+            let size = data.len() as u64;
+            if size > left || (name.ends_with(".json") && size > MAX_JSON) {
+                return Err(InkError::TooLarge);
+            }
+            left -= size;
             zip.start_file(name, options)
                 .map_err(std::io::Error::from)
                 .and_then(|()| zip.write_all(data))
@@ -185,6 +196,10 @@ impl Content {
         for (name, data) in &self.other {
             put(name, data, stored)?;
         }
-        Ok(zip.finish().map_err(damaged)?.into_inner())
+        let bytes = zip.finish().map_err(damaged)?.into_inner();
+        if bytes.len() as u64 > MAX_FILE_MEGABYTES * 1024 * 1024 {
+            return Err(InkError::TooLarge);
+        }
+        Ok(bytes)
     }
 }
