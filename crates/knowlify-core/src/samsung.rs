@@ -7,24 +7,30 @@
 //! that start with their size, so an unknown part can be skipped.
 
 mod bytes;
+mod flow;
 mod page;
+mod picture;
 mod typed;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek};
+use std::sync::Arc;
 
 use zip::result::ZipError;
 use zip::ZipArchive;
 
-use crate::ink::{Body, InkError, Notebook};
+use crate::ink::{media_name, Body, InkError, Notebook};
 use crate::path::{NoteKind, NotePath, PathError};
 use bytes::Bytes;
-use typed::Typed;
+use typed::{Typed, OBJECT};
 
 /// Largest part that is read, unpacked. Stops files made to fill the memory.
 const MAX_PART: u64 = 256 * 1024 * 1024;
 /// Most that is read of one file, unpacked.
 const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
+/// Most room for pictures and PDFs, so that the new note stays below the largest size of a file. The
+/// rest is reported as missing.
+const MAX_MEDIA: usize = 230 * 1024 * 1024;
 /// Most pages of one note.
 const MAX_PAGES: usize = 5000;
 /// Longest file name made from a title, in bytes.
@@ -122,66 +128,80 @@ pub struct Imported {
 /// Converts the Samsung Notes file `file` called `name` (without its ending) to a note in `folder`.
 /// Typed text alone becomes a text note, everything else a pen note.
 pub fn import(file: impl Read + Seek, name: &str, folder: &str) -> Result<Imported, ImportError> {
-    let mut zip = match ZipArchive::new(file) {
+    let zip = match ZipArchive::new(file) {
         Ok(zip) => zip,
         Err(ZipError::Io(e)) => return Err(e.into()),
         Err(_) => return Err(ImportError::NotSamsung),
     };
+    let mut source = Source {
+        zip,
+        left: MAX_TOTAL,
+        files: HashMap::new(),
+        loaded: HashMap::new(),
+        media: BTreeMap::new(),
+        media_left: MAX_MEDIA,
+    };
     let mut lost = Losses::new();
-    let note = part(&mut zip, "note.note")?.ok_or(ImportError::NotSamsung)?;
+    let note = source.part("note.note")?.ok_or(ImportError::NotSamsung)?;
     let head = Head::read(&note).map_err(|e| ImportError::Damaged(format!("note.note: {e}")))?;
     lose(&mut lost, Lost::Recordings, head.has_recordings.into());
-    let pictures = head.title.objects.saturating_add(head.body.objects);
-    lose(&mut lost, Lost::Pictures, pictures);
-    let order = part(&mut zip, "pageIdInfo.dat")?
+    for object in &head.title.objects {
+        lose(&mut lost, page::missing(object.kind), 1);
+    }
+    lose(&mut lost, Lost::Other, head.title.unread);
+    if let Some(list) = source.part("media/mediaInfo.dat")? {
+        // Without the list, every picture is reported as missing.
+        source.files = media_files(&list).unwrap_or_default();
+    }
+    let order = source
+        .part("pageIdInfo.dat")?
         .ok_or_else(|| ImportError::Damaged("no list of pages".to_owned()))?;
     let order =
         page_order(&order).map_err(|e| ImportError::Damaged(format!("list of pages: {e}")))?;
     let mut pages = Vec::new();
-    let mut total = 0;
     for (i, id) in order.iter().enumerate() {
         let broken =
             |e: &dyn std::fmt::Display| ImportError::Damaged(format!("page {}: {e}", i + 1));
-        let data = part(&mut zip, &format!("{id}.page"))?.ok_or_else(|| broken(&"missing"))?;
-        total += data.len() as u64;
-        if total > MAX_TOTAL {
-            return Err(broken(&"the note is too large"));
-        }
-        pages.push(page::read(&data, &head.strings, &mut lost).map_err(|e| broken(&e))?);
+        let data = source
+            .part(&format!("{id}.page"))?
+            .ok_or_else(|| broken(&"missing"))?;
+        let mut load = |file| source.load(file);
+        let page = page::read(&data, &head.strings, &mut lost, &mut load);
+        pages.push(page.map_err(|e| broken(&e))?);
     }
+
+    let title = one_line(&head.title.text.replace(OBJECT, ""));
+    let name = if title.is_empty() { name } else { &title };
+    let mut texts = vec![&head.body];
+    texts.extend(pages.iter().flat_map(|p| &p.typed));
+    if texts.iter().any(|t| t.styled) {
+        lose(&mut lost, Lost::TextStyles, 1);
+    }
+    let text: Vec<String> = texts
+        .iter()
+        .map(|t| t.markdown().replace(OBJECT, ""))
+        .filter(|t| !t.trim().is_empty())
+        .collect();
+    flow::put_body(&mut pages, &head.body, &mut lost, &mut |file| {
+        source.load(file)
+    });
     // Samsung Notes always keeps an empty page at the end.
     while pages.last().is_some_and(|p| p.items.is_empty()) {
         pages.pop();
     }
-
-    let title = head.title.text.trim();
-    let name = if title.is_empty() { name } else { title };
-    let handwriting = pages
-        .iter()
-        .flat_map(|p| &p.items)
-        .any(|i| matches!(i, Body::Stroke(_)));
-    let mut texts = vec![&head.body];
-    let boxes: Vec<&Typed> = pages.iter().flat_map(|p| &p.typed).collect();
-    texts.extend(&boxes);
-    if texts.iter().any(|t| t.styled) {
-        lose(&mut lost, Lost::TextStyles, 1);
-    }
-    let (kind, bytes) = if handwriting {
-        let width = pages.first().map_or(0, |p| p.width);
-        if let (Some(first), Some(body)) = (pages.first_mut(), head.body.on_page(width)) {
-            first.items.insert(0, body);
+    let only_text = |item: &Body| matches!(item, Body::Text(_));
+    let (kind, bytes) = if pages.iter().flat_map(|p| &p.items).all(only_text) {
+        let mut note = format!("# {}\n", one_line(name));
+        for text in text {
+            note.push('\n');
+            note.push_str(text.trim_end());
+            note.push('\n');
         }
-        let pages = pages.into_iter().map(page::Read::into_new).collect();
-        let note = Notebook::from_pages(pages, head.created)?;
-        (NoteKind::Pen, note.to_bytes()?)
+        (NoteKind::Text, note.into_bytes())
     } else {
-        let mut text = format!("# {}\n", one_line(name));
-        for typed in texts.iter().filter(|t| !t.text.trim().is_empty()) {
-            text.push('\n');
-            text.push_str(typed.markdown().trim_end());
-            text.push('\n');
-        }
-        (NoteKind::Text, text.into_bytes())
+        let pages = pages.into_iter().map(page::Read::into_new).collect();
+        let note = Notebook::from_pages(pages, source.media, head.created)?;
+        (NoteKind::Pen, note.to_bytes()?)
     };
     Ok(Imported {
         path: new_path(folder, name, kind)?,
@@ -213,27 +233,64 @@ fn new_path(folder: &str, title: &str, kind: NoteKind) -> Result<NotePath, PathE
         .or_else(|_| NotePath::for_new(&format!("{folder}/Note"), kind))
 }
 
-/// Unpacks the part `name`, if there is one.
-fn part(
-    zip: &mut ZipArchive<impl Read + Seek>,
-    name: &str,
-) -> Result<Option<Vec<u8>>, ImportError> {
-    let entry = match zip.by_name(name) {
-        Ok(entry) => entry,
-        Err(ZipError::FileNotFound) => return Ok(None),
-        Err(ZipError::Io(e)) => return Err(e.into()),
-        Err(ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED)) => {
-            return Err(ImportError::Locked)
+/// The opened file.
+struct Source<R> {
+    zip: ZipArchive<R>,
+    /// How much may still be unpacked.
+    left: u64,
+    /// Names of the pictures and PDFs by their number.
+    files: HashMap<u32, String>,
+    /// Those asked for already, with their names in the new note.
+    loaded: HashMap<u32, Option<String>>,
+    /// Pictures and PDFs for the new note.
+    media: BTreeMap<String, Arc<[u8]>>,
+    /// How much more of them fits into the note.
+    media_left: usize,
+}
+
+impl<R: Read + Seek> Source<R> {
+    /// Unpacks the part `name`, if there is one.
+    fn part(&mut self, name: &str) -> Result<Option<Vec<u8>>, ImportError> {
+        let entry = match self.zip.by_name(name) {
+            Ok(entry) => entry,
+            Err(ZipError::FileNotFound) => return Ok(None),
+            Err(ZipError::Io(e)) => return Err(e.into()),
+            Err(ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED)) => {
+                return Err(ImportError::Locked)
+            }
+            Err(e) => return Err(ImportError::Damaged(format!("{name}: {e}"))),
+        };
+        let limit = MAX_PART.min(self.left);
+        let mut data = Vec::new();
+        let read = entry.take(limit + 1).read_to_end(&mut data);
+        // Counts even if the part turns out to be useless: unpacking it took time.
+        self.left = self.left.saturating_sub(data.len() as u64);
+        read.map_err(|e| ImportError::Damaged(format!("{name}: {e}")))?;
+        if data.len() as u64 > limit {
+            return Err(ImportError::Damaged(format!("{name} is too large")));
         }
-        Err(e) => return Err(ImportError::Damaged(format!("{name}: {e}"))),
-    };
-    let mut data = Vec::new();
-    let read = entry.take(MAX_PART + 1).read_to_end(&mut data);
-    read.map_err(|e| ImportError::Damaged(format!("{name}: {e}")))?;
-    if data.len() as u64 > MAX_PART {
-        return Err(ImportError::Damaged(format!("{name} is too large")));
+        Ok(Some(data))
     }
-    Ok(Some(data))
+
+    /// Takes the picture or PDF with this number into the new note and returns its name there.
+    fn load(&mut self, file: u32) -> Option<String> {
+        if let Some(known) = self.loaded.get(&file) {
+            return known.clone();
+        }
+        let part = self.files.get(&file).map(|name| format!("media/{name}"));
+        // What cannot be read is reported as missing.
+        let data = part.and_then(|part| self.part(&part).ok().flatten());
+        let name = data.and_then(|data| {
+            let name = media_name(&data)?;
+            if !self.media.contains_key(&name) {
+                self.media_left = self.media_left.checked_sub(data.len())?;
+            }
+            self.media.insert(name.clone(), data.into());
+            Some(name)
+        });
+        self.loaded.insert(file, name.clone());
+        name
+    }
 }
 
 /// Something in the file is not as expected.
@@ -245,6 +302,30 @@ enum Broken {
     Text,
     #[error("unexpected {0}")]
     Unexpected(&'static str),
+}
+
+/// `mediaInfo.dat`: the names of the files in `media/` by their number.
+fn media_files(data: &[u8]) -> Result<HashMap<u32, String>, Broken> {
+    let mut b = Bytes::new(data);
+    // Newer files end with another sign, begin with a version, and tell the size of each entry.
+    let newer = data.ends_with(b"EOFX");
+    if newer {
+        b.skip(4)?;
+    }
+    let mut files = HashMap::new();
+    for _ in 0..b.u16()? {
+        let size = if newer { Some(b.u32()? as usize) } else { None };
+        let mut entry = b.clone();
+        files.insert(entry.u32()?, entry.text16()?);
+        match size {
+            Some(size) => b.skip(size)?,
+            None => {
+                entry.skip(64 + 2 + 8)?; // checksum, uses, time
+                b = entry;
+            }
+        }
+    }
+    Ok(files)
 }
 
 /// The ids of the pages in order.

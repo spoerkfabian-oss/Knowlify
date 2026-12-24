@@ -7,9 +7,11 @@ mod file;
 mod model;
 mod notebook;
 
-pub use file::InkError;
 pub(crate) use file::MAX_FILE_MEGABYTES;
-pub use model::{Background, Body, Id, Item, Page, Point, Stroke, TextBox, Tool, A4_WIDTH};
+pub use file::{media_name, InkError};
+pub use model::{
+    Background, Body, Id, Item, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
+};
 pub use notebook::{Changed, NewPage, Notebook};
 
 #[cfg(test)]

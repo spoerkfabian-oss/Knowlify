@@ -1,15 +1,19 @@
 //! Typed text.
 
 use super::bytes::Bytes;
+use super::picture::{Placed, PICTURE};
 use super::Broken;
 use crate::ink::{Body, TextBox, A4_WIDTH};
 
 /// The screen that text sizes and margins are meant for is always this wide.
-const TEXT_WIDTH: f64 = 360.0;
+pub(super) const TEXT_WIDTH: f64 = 360.0;
 /// Text size if none is given.
 const DEFAULT_SIZE: f32 = 17.0;
+/// Height of a line as a multiple of the text size, if none is given. Found by comparing a note's text
+/// with the handwriting around it.
+const DEFAULT_SPACING: f32 = 1.45;
 /// Distance of the text from the border of the page or box.
-const MARGIN: (f64, f64) = (16.0, 10.0);
+pub(super) const MARGIN: (f64, f64) = (16.0, 10.0);
 
 // Kinds of styles for a part of the text.
 const COLOR: u32 = 1;
@@ -19,8 +23,42 @@ const ITALIC: u32 = 6;
 const UNDERLINE: u32 = 7;
 const BACKGROUND: u32 = 17;
 const STRIKETHROUGH: u32 = 20;
-/// Kind of a paragraph's property: it is part of a list.
+// Kinds of properties of a paragraph.
+const SPACING: u32 = 4;
 const LIST: u32 = 5;
+
+/// Stands in the text for a thing between the words.
+pub(super) const OBJECT: char = '\u{fffc}';
+
+/// A thing between the words.
+#[derive(Debug)]
+pub(super) struct Between {
+    /// Place in the text.
+    at: u32,
+    pub kind: u8,
+    /// Only for a picture that could be read.
+    pub picture: Option<Placed>,
+}
+
+impl Between {
+    fn read(b: &mut Bytes) -> Result<Self, Broken> {
+        let size = b.u32()? as usize;
+        let mut entry = Bytes::new(b.take(size)?);
+        let size = entry.u32()? as usize;
+        let kind = u8::try_from(entry.u32()?).map_err(|_| Broken::Unexpected("kind"))?;
+        let object = Bytes::new(entry.take(size)?);
+        let picture = if kind == PICTURE {
+            Placed::read(object).ok()
+        } else {
+            None
+        };
+        Ok(Between {
+            at: entry.u32()?,
+            kind,
+            picture,
+        })
+    }
+}
 
 /// What stands before a line.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,14 +72,18 @@ enum List {
 #[derive(Debug)]
 pub(super) struct Typed {
     pub text: String,
-    size: f32,
+    pub size: f32,
     color: [u8; 4],
     /// By number of the line.
     lists: Vec<(usize, List)>,
+    /// Heights of lines by number of the line.
+    spacings: Vec<(usize, f32)>,
     /// Has colours or styles that are not taken over.
     pub styled: bool,
-    /// Pictures and other things between the words.
-    pub objects: u32,
+    /// Pictures and other things between the words, in the order of the text.
+    pub objects: Vec<Between>,
+    /// How many more of them could not be read.
+    pub unread: u32,
 }
 
 impl Typed {
@@ -61,8 +103,10 @@ impl Typed {
             size: DEFAULT_SIZE,
             color: [0, 0, 0, 255],
             lists: Vec::new(),
+            spacings: Vec::new(),
             styled: false,
-            objects: 0,
+            objects: Vec::new(),
+            unread: 0,
         };
         if shape.optional()? & 1 != 0 {
             let size = shape.bytes.u32()? as usize;
@@ -74,8 +118,7 @@ impl Typed {
     fn read(&mut self, b: &mut Bytes) -> Result<(), Broken> {
         let count = b.u32()? as usize;
         let units = b.utf16(count)?;
-        // Pictures between the words leave this sign.
-        self.text = String::from_utf16_lossy(&units).replace('\u{fffc}', "");
+        self.text = String::from_utf16_lossy(&units);
         let (mut size, mut color) = (None, None);
         for _ in 0..b.u32()? {
             let mut style = Bytes::new(b.take_short()?);
@@ -105,6 +148,13 @@ impl Typed {
             let kind = property.u32()?;
             let line = property.u32()? as usize;
             property.skip(4)?;
+            if kind == SPACING {
+                property.skip(4)?; // unit
+                let spacing = property.f32()?;
+                if (0.5..=5.0).contains(&spacing) {
+                    self.spacings.push((line, spacing));
+                }
+            }
             if kind == LIST {
                 let list = match (property.u32()?, property.u32()?) {
                     (0, _) => continue,
@@ -121,12 +171,20 @@ impl Typed {
         // Missing in old files.
         if b.u32().is_ok_and(|flags| flags & 1 != 0) {
             b.skip(4)?;
-            self.objects = b.u32()?;
+            let count = b.u32()?;
+            for i in 0..count {
+                let Ok(object) = Between::read(b) else {
+                    self.unread = count - i;
+                    break;
+                };
+                self.objects.push(object);
+            }
+            self.objects.sort_by_key(|o| o.at);
         }
         Ok(())
     }
 
-    /// The text with Markdown lists.
+    /// The text with Markdown lists. Each thing between the words is an [`OBJECT`].
     pub fn markdown(&self) -> String {
         let mut number = 0;
         let lines = self.text.split('\n').enumerate().map(|(i, line)| {
@@ -147,15 +205,24 @@ impl Typed {
         lines.collect::<Vec<_>>().join("\n")
     }
 
-    /// The text of the whole note on a page that is `width` wide.
-    pub fn on_page(&self, width: u32) -> Option<Body> {
-        self.in_box([0.0, 0.0, f64::from(width)], width)
+    /// Height of this line as a multiple of the text size.
+    pub fn spacing(&self, line: usize) -> f64 {
+        let own = self.spacings.iter().find(|(at, _)| *at == line);
+        own.map_or(DEFAULT_SPACING, |(_, spacing)| *spacing).into()
     }
 
-    /// The text in a box (`left`, `top`, `right`) on a page that is `page_width` wide. All in
-    /// Samsung's units. `None` if there is no text.
-    pub fn in_box(&self, [left, top, right]: [f64; 3], page_width: u32) -> Option<Body> {
-        if self.text.trim().is_empty() {
+    /// `text` in the style of this one, in a box (`left`, `top`, `right`) on a page that is
+    /// `page_width` wide. All in Samsung's units. `None` if there is no text.
+    pub fn in_box(
+        &self,
+        text: &str,
+        [left, top, right]: [f64; 3],
+        page_width: u32,
+        spacing: f64,
+    ) -> Option<Body> {
+        let text = text.replace(OBJECT, "");
+        let text = text.trim_end();
+        if text.trim().is_empty() {
             return None;
         }
         let scale = f64::from(A4_WIDTH) / f64::from(page_width.max(1));
@@ -166,12 +233,15 @@ impl Typed {
         );
         let width = right * scale - MARGIN.0 * unit - x;
         // Numbers out of range become the nearest possible one.
-        Some(Body::Text(TextBox::new(
+        let size = f64::from(self.size) * unit;
+        let mut text_box = TextBox::new(
             [x.round() as i32, y.round() as i32],
             width.max(unit).round() as u32,
-            (f64::from(self.size) * unit).round() as u32,
+            size.round() as u32,
             self.color,
-            self.markdown(),
-        )))
+            text.to_owned(),
+        );
+        text_box.line = Some((size * spacing).round() as u32);
+        Some(Body::Text(text_box))
     }
 }

@@ -76,14 +76,15 @@ edits the same notes. Both use `knowlify-core`.
 - [x] Versioned file format for pen notes, one file per note: strokes with pressure, pages, undo and redo,
       merging two versions; old files keep loading (stored sample file)
 - [x] The format holds typed text
-- [ ] The format holds images and PDF pages too
+- [x] The format holds images and PDF pages too
 - [x] The vault lists, creates and saves pen notes beside the `.md` files, as safely as those
 - [x] Desktop shows handwritten notes
 - [ ] Desktop can write and erase with mouse or pen
 
 ### T2 – Samsung Notes import
 - [x] Reads exported `.sdocx` files (many at once): handwriting, typed text
-- [ ] Pictures, PDF pages, shapes, tape, groups, colours in typed text (needs the format first, see T1)
+- [x] Pictures and PDF pages
+- [ ] Shapes, tape, groups, colours in typed text, pictures in Samsung's own format (SPI)
 - [x] What cannot be read is listed; the original file is never changed
 - [x] Only MIT/Apache-licensed sources are used (`sdocx2pdf`, `samsung-notes-format`), not the GPL `sdocx` crate
 

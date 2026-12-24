@@ -2,12 +2,19 @@
 
 use std::sync::Arc;
 
+use egui::emath::Rot2;
 use egui::{pos2, vec2, Color32, Galley, Pos2, Rect, Shape, Stroke as Line, Ui, Vec2};
-use knowlify_core::ink::{Body, Notebook, Page, Point, Stroke, TextBox, Tool, A4_WIDTH};
+use knowlify_core::ink::{
+    Body, Item, Notebook, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
+};
 use knowlify_core::path::NotePath;
+
+use crate::pictures::{self, Pictures};
 
 /// Widest page on the screen.
 const MAX_WIDTH: f32 = 900.0;
+/// Thinnest line on the screen.
+const MIN_WIDTH: f32 = 1.0;
 /// Gap between two pages.
 const GAP: f32 = 12.0;
 /// Space below the last line of an endless page, in 1/100 mm.
@@ -20,7 +27,8 @@ const MAX_HEIGHT: f32 = 500.0;
 const MAX_LIGHT: f32 = 0.93;
 
 /// Draws the pages of `note` below each other. `path` keeps the places of the notes apart.
-pub fn show(ui: &mut Ui, path: &NotePath, note: &Notebook) {
+pub fn show(ui: &mut Ui, path: &NotePath, note: &Notebook, pictures: &mut Pictures) {
+    pictures.begin(ui.ctx(), path);
     egui::ScrollArea::vertical()
         .id_salt(path.as_str())
         .auto_shrink(false)
@@ -34,7 +42,7 @@ pub fn show(ui: &mut Ui, path: &NotePath, note: &Notebook) {
                 let size = vec2(width, page_height(ui, page, scale));
                 if top < visible.max.y && top + size.y > visible.min.y {
                     let place = Rect::from_min_size(corner + vec2(0.0, top), size);
-                    draw_page(ui, page, place, scale);
+                    draw_page(ui, note, page, place, scale, pictures);
                 }
                 top += size.y + GAP;
             }
@@ -46,6 +54,14 @@ pub fn show(ui: &mut Ui, path: &NotePath, note: &Notebook) {
 fn page_height(ui: &Ui, page: &Page, scale: f32) -> f32 {
     let longest = page.width as f32 * scale * MAX_HEIGHT;
     let texts = page.items().filter_map(|item| match &item.body {
+        Body::Picture(p) => {
+            let bottom = i64::from(p.y) + i64::from(p.height);
+            Some(if page.height.is_none() {
+                bottom as f32 * scale
+            } else {
+                0.0
+            })
+        }
         Body::Text(text) => {
             let height = text_layout(ui.painter(), text, scale, false).size().y;
             Some(text.y.saturating_add(TEXT_REST) as f32 * scale + height)
@@ -66,8 +82,17 @@ fn page_height(ui: &Ui, page: &Page, scale: f32) -> f32 {
         .min(longest)
 }
 
-fn draw_page(ui: &Ui, page: &Page, place: Rect, scale: f32) {
-    let dark = ui.visuals().dark_mode;
+fn draw_page(
+    ui: &Ui,
+    note: &Notebook,
+    page: &Page,
+    place: Rect,
+    scale: f32,
+    pictures: &mut Pictures,
+) {
+    // A PDF stays white, and dark ink on it must stay dark.
+    let pdf = |i: &Item| matches!(&i.body, Body::Picture(p) if p.page.is_some());
+    let dark = ui.visuals().dark_mode && !page.items().any(pdf);
     let painter = ui.painter_at(place.intersect(ui.clip_rect()));
     painter.rect_filled(
         place,
@@ -80,6 +105,13 @@ fn draw_page(ui: &Ui, page: &Page, place: Rect, scale: f32) {
     );
     draw_paper(&painter, page, place, scale, dark);
     let visible = painter.clip_rect();
+    for item in page.items() {
+        if let Body::Picture(picture) = &item.body {
+            draw_picture(&painter, picture, place.min, scale, |media, page| {
+                pictures.get(ui.ctx(), note, media, page)
+            });
+        }
+    }
     // The marker lies below the ink.
     for tool in [Tool::Marker, Tool::Pen] {
         for item in page.items() {
@@ -130,9 +162,9 @@ fn draw_paper(painter: &egui::Painter, page: &Page, place: Rect, scale: f32, dar
     }
 }
 
-/// How wide a pen writes, as a part of its full width.
-fn pressure_width(point: &Point) -> f32 {
-    (point.pressure as f32 / 1000.0).clamp(0.4, 1.0)
+/// How wide a pen writes that is `full` wide at full pressure. Thinner lines would look faded.
+fn pressure_width(point: &Point, full: f32) -> f32 {
+    (full * (point.pressure as f32 / 1000.0).clamp(0.4, 1.0)).max(MIN_WIDTH)
 }
 
 fn draw_stroke(
@@ -143,7 +175,7 @@ fn draw_stroke(
     visible: Rect,
     dark: bool,
 ) {
-    let full = (stroke.width as f32 * scale).max(0.7);
+    let full = (stroke.width as f32 * scale).max(MIN_WIDTH);
     let at = |p: &Point| corner + vec2(p.x as f32, p.y as f32) * scale;
     // Points that fall on the same spot of the screen only cost time.
     let mut points: Vec<(Pos2, f32)> = Vec::new();
@@ -155,7 +187,7 @@ fn draw_stroke(
                 .last()
                 .is_none_or(|(p, _)| p.distance_sq(place) > 0.5)
         {
-            points.push((place, full * pressure_width(point)));
+            points.push((place, pressure_width(point, full)));
         }
     }
     let Some(&(first, first_width)) = points.first() else {
@@ -186,14 +218,82 @@ fn draw_stroke(
     }
 }
 
+fn draw_picture(
+    painter: &egui::Painter,
+    picture: &Picture,
+    corner: Pos2,
+    scale: f32,
+    get: impl FnOnce(&str, Option<u32>) -> pictures::Picture,
+) {
+    let left_top = corner + vec2(picture.x as f32, picture.y as f32) * scale;
+    let size = vec2(picture.width as f32, picture.height as f32) * scale;
+    let place = Rect::from_min_size(left_top, size);
+    let turn = Rot2::from_angle((picture.angle as f32 / 100.0).to_radians());
+    let corners = [
+        place.left_top(),
+        place.right_top(),
+        place.right_bottom(),
+        place.left_bottom(),
+    ]
+    .map(|p| place.center() + turn * (p - place.center()));
+    if !Rect::from_points(&corners).intersects(painter.clip_rect()) {
+        return;
+    }
+    let (texture, [width, height]) = match get(&picture.media, picture.page) {
+        pictures::Picture::Shown(texture, size) => (texture, size),
+        state => {
+            let gray = Color32::from_gray(128);
+            painter.add(Shape::closed_line(corners.into(), Line::new(1.0, gray)));
+            if matches!(state, pictures::Picture::Failed) {
+                let font = egui::FontId::proportional(14.0);
+                let text = "This picture cannot be shown";
+                painter.text(
+                    place.center(),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    font,
+                    gray,
+                );
+            }
+            return;
+        }
+    };
+    let [left, top, right, bottom] = picture.crop.unwrap_or([0, 0, width, height]);
+    let part = |x: u32, y: u32| {
+        let (x, y) = (x as f32 / width as f32, y as f32 / height as f32);
+        pos2(x.min(1.0), y.min(1.0))
+    };
+    let parts = [
+        part(left, top),
+        part(right, top),
+        part(right, bottom),
+        part(left, bottom),
+    ];
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    for (pos, uv) in corners.into_iter().zip(parts) {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos,
+            uv,
+            color: Color32::WHITE,
+        });
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(Shape::mesh(mesh));
+}
+
 fn text_layout(painter: &egui::Painter, text: &TextBox, scale: f32, dark: bool) -> Arc<Galley> {
     let size = (text.size as f32 * scale).clamp(1.0, 500.0);
-    painter.layout(
+    let mut job = egui::text::LayoutJob::simple(
         text.text.clone(),
         egui::FontId::proportional(size),
         ink_on_paper(text.color, dark),
         text.width as f32 * scale,
-    )
+    );
+    if let (Some(line), Some(section)) = (text.line, job.sections.first_mut()) {
+        section.format.line_height = Some((line as f32 * scale).clamp(1.0, 1000.0));
+    }
+    painter.layout_job(job)
 }
 
 fn draw_text(painter: &egui::Painter, text: &TextBox, corner: Pos2, scale: f32, dark: bool) {
@@ -241,7 +341,7 @@ mod tests {
             background: Background::blank(),
             items: vec![Body::Text(text)],
         };
-        let note = Notebook::from_pages(vec![page], 0).unwrap();
+        let note = Notebook::from_pages(vec![page], Default::default(), 0).unwrap();
         egui::__run_test_ui(|ui| {
             assert!(page_height(ui, note.pages()[0], 0.04) > 100.0 * 40.0);
         });

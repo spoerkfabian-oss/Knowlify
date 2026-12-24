@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::io::{Cursor, Write as _};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
@@ -318,13 +320,39 @@ fn typed_text_and_new_pages_survive() {
         background: Background::new("ruled", 800),
         items: vec![Body::Text(text), Body::Stroke(line(0, 900).into())],
     };
-    let note = Notebook::from_pages(vec![page.clone(), page], 77).unwrap();
+    let note = Notebook::from_pages(vec![page.clone(), page], BTreeMap::new(), 77).unwrap();
     let again = reopen(&note);
     assert_eq!(again.pages(), note.pages());
     assert_eq!(again.pages().len(), 2);
     let items: Vec<_> = again.pages()[0].items().collect();
     assert!(matches!(&items[0].body, Body::Text(t) if t.text.starts_with("Hé")));
     assert_eq!(items[0].at, 77);
+}
+
+#[test]
+fn pictures_survive_and_come_along_when_merging() {
+    let data: Arc<[u8]> = b"%PDF-".to_vec().into();
+    let name = media_name(&data).unwrap();
+    assert!(name.starts_with("media/") && name.ends_with(".pdf"));
+    assert_eq!(media_name(b"text"), None);
+    let mut picture = Picture::new([1, -2], [300, 400], name.clone());
+    picture.page = Some(2);
+    picture.angle = -9000;
+    picture.crop = Some([0, 1, 2, 3]);
+    let page = NewPage {
+        width: A4_WIDTH,
+        height: None,
+        background: Background::blank(),
+        items: vec![Body::Picture(picture)],
+    };
+    let media = BTreeMap::from([(name.clone(), data.clone())]);
+    let note = Notebook::from_pages(vec![page], media, 0).unwrap();
+    let again = reopen(&note);
+    assert_eq!(again.pages(), note.pages());
+    assert_eq!(again.media(&name), Some(&data));
+    let mut merged = again.clone();
+    merged.merge(note);
+    assert_eq!(merged.media(&name), Some(&data));
 }
 
 #[test]
@@ -342,6 +370,7 @@ fn text_of_another_version_is_kept() {
                 "abc".to_owned(),
             ))],
         }],
+        BTreeMap::new(),
         0,
     );
     let mut page = serde_json::to_value(note.unwrap().pages()[0]).unwrap();

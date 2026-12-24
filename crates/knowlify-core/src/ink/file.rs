@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest as _, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -95,6 +96,24 @@ pub(super) struct Content {
     pub pages: BTreeMap<Id, Page>,
     /// Pictures, PDFs and whatever a newer version put in, by name.
     pub other: BTreeMap<String, Arc<[u8]>>,
+}
+
+/// The name of a picture or PDF in the note, made from its content: the same file from two devices is
+/// kept once. `None` for a kind of file that is not supported.
+pub fn media_name(data: &[u8]) -> Option<String> {
+    let ending = match data {
+        [0xff, 0xd8, 0xff, ..] => "jpg",
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [b'G', b'I', b'F', b'8', ..] => "gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        [b'%', b'P', b'D', b'F', ..] => "pdf",
+        _ => return None,
+    };
+    let hash: String = Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Some(format!("media/{hash}.{ending}"))
 }
 
 fn page_name(id: &Id) -> String {

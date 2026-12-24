@@ -48,7 +48,7 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
                         });
                     });
                     ui.separator();
-                    pen_view::show(ui, path, note);
+                    pen_view::show(ui, path, note, &mut app.pictures.borrow_mut());
                 }
             }
             (Some(_), None) => {

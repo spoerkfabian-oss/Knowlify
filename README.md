@@ -23,8 +23,8 @@ Knowlify does not update itself yet: install the newer version over the old one.
    them to the computer.
 2. In Knowlify, click "Import…" at the top left and choose all of them at once.
 
-They end up in the folder `Samsung Notes`. Handwriting and typed text come over; a report lists what does
-not (pictures, PDF pages, shapes, recordings). Keep the originals until you have checked the result.
+They end up in the folder `Samsung Notes`. Handwriting, typed text, pictures and PDF pages come over; a
+report lists what does not (such as shapes and recordings). Keep the originals until you have checked the result.
 
 ## Build and run
 

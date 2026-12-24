@@ -57,8 +57,13 @@ pub struct NewPage {
 }
 
 impl Notebook {
-    /// A new note with these pages, made at the time `at` (milliseconds since 1970).
-    pub fn from_pages(pages: Vec<NewPage>, at: i64) -> Result<Self, InkError> {
+    /// A new note with these pages, made at the time `at` (milliseconds since 1970). `media` are the
+    /// pictures and PDFs by their [`super::media_name`].
+    pub fn from_pages(
+        pages: Vec<NewPage>,
+        media: BTreeMap<String, Arc<[u8]>>,
+        at: i64,
+    ) -> Result<Self, InkError> {
         let mut head = Head::new(Id::random()?);
         let mut made = BTreeMap::new();
         for (pos, new) in (0..).zip(pages) {
@@ -87,7 +92,7 @@ impl Notebook {
             content: Content {
                 head,
                 pages: made,
-                other: BTreeMap::new(),
+                other: media,
             },
             undo: Vec::new(),
             redo: Vec::new(),
@@ -224,6 +229,11 @@ impl Notebook {
         let changed = back.changed();
         self.undo.push(back);
         Some(changed)
+    }
+
+    /// The picture or PDF file called `name`.
+    pub fn media(&self, name: &str) -> Option<&Arc<[u8]>> {
+        self.content.other.get(name)
     }
 
     /// Whether there is something to undo.

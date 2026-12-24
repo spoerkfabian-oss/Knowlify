@@ -21,7 +21,7 @@ pub(super) struct Block<'a> {
     extra: usize,
 }
 
-impl Block<'_> {
+impl<'a> Block<'a> {
     /// Goes to the optional fields. Returns which ones there are.
     pub fn optional(&mut self) -> Result<u32, Broken> {
         if self.extra == 0 {
@@ -29,6 +29,11 @@ impl Block<'_> {
         }
         self.bytes.seek(self.extra)?;
         Ok(self.fields)
+    }
+
+    /// The optional fields: which ones there are, and their content.
+    pub fn optional_bytes(mut self) -> Result<(u32, Bytes<'a>), Broken> {
+        Ok((self.optional()?, self.bytes))
     }
 }
 
@@ -83,6 +88,11 @@ impl<'a> Bytes<'a> {
 
     pub fn f64(&mut self) -> Result<f64, Broken> {
         self.array().map(f64::from_le_bytes)
+    }
+
+    /// Left, top, right, bottom.
+    pub fn rect(&mut self) -> Result<[f64; 4], Broken> {
+        Ok([self.f64()?, self.f64()?, self.f64()?, self.f64()?])
     }
 
     /// A colour, stored as blue, green, red, opacity; returned as red, green, blue, opacity.

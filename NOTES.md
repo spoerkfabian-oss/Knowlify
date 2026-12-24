@@ -64,18 +64,22 @@
   2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
   The tablet is slower, so saving must not happen on its UI thread.
 
-- Samsung Notes import: checked against three notes of the owner (Tab S6 Lite) and five public examples. None
-  has a picture, PDF, shape, recording or group, so reporting those is only tested with made-up files. The
-  owner's notes are private: never put them or their text into this repo.
-- Typed text in an imported pen note stands on the first page, which grows if it is too long. Samsung spreads
-  it over the pages, so text and handwriting of later pages can stand apart.
+- Samsung Notes import: checked against five notes of the owner (Tab S6 Lite; two with a turned and cropped
+  photo) and five public examples. None has a PDF, shape, recording or group, so those are only tested with
+  made-up files. The owner's notes are private: never put them or their text into this repo.
+- Typed text in an imported pen note: line height 1.45 times the text size, found by fitting a real note whose
+  text stands between handwriting. It can be off by a line.
+- Pictures in Samsung's own format (`.spi`) are reported as missing: the only known decoder is not on crates.io.
+- PDF pages are drawn with `hayro` (pure Rust, MIT/Apache). A page with a PDF stays white in dark mode, or dark
+  ink on it would become invisible.
 - Pen width: 40 to 100 % of the full width, by pressure. Exported notes of the owner have full pressure only.
 
 - Creating a note where the file system cannot rename without replacing (probably Android's shared storage):
   the name is first taken with an empty file, then replaced. A crash in between leaves an empty file.
 
 ## Open issues
-- The tablet app shows only the first page of a pen note and no typed text. Nothing is lost, but imported
+- A PDF page that takes very long to draw keeps the other pictures of that note waiting. There is no time limit.
+- The tablet app shows only the first page of a pen note, no typed text and no pictures. Nothing is lost, but imported
   notes look incomplete there.
 - The installers are not signed: Windows warns before the first start. Uninstalling leaves the entry
   `knowlify` in Claude Code (`claude mcp remove --scope user knowlify` takes it out).
@@ -90,6 +94,7 @@
   review, confirmed in `Vault::look`; low risk, open).
 
 ## History
+- 2026-12-24: pictures and PDF pages in pen notes: format, import, shown on the desktop.
 - 2026-12-24: Samsung Notes import and pen notes shown on the desktop. Lesson of the review: everything that is
   dropped must be counted, or the report says "completely" although pictures are missing.
 - 2026-12-24: Musiton's look, the button for Claude Code, installers (`installer.yml`). Lesson: an update

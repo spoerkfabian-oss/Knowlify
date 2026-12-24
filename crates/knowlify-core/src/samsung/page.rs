@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::bytes::{Block, Bytes};
+use super::picture::{Placed, PICTURE};
 use super::typed::Typed;
 use super::{lose, Broken, Losses, Lost};
 use crate::ink::{Background, Body, NewPage, Point, Stroke, Tool, A4_WIDTH};
@@ -14,9 +15,11 @@ const FULL_PRESSURE: f64 = 1000.0;
 pub(super) struct Read {
     /// In Samsung's units.
     pub width: u32,
-    height: u32,
+    pub height: u32,
     background: Background,
     pub items: Vec<Body>,
+    /// Top and bottom of the pictures that push text away.
+    pub walls: Vec<[f64; 2]>,
     /// The boxes in `items` once more, for a note without handwriting.
     pub typed: Vec<Typed>,
 }
@@ -33,11 +36,13 @@ impl Read {
     }
 }
 
-/// Reads a `.page` file. `strings` are the names from `note.note`.
+/// Reads a `.page` file. `strings` are the names from `note.note`. `load` puts the picture or PDF of
+/// this number into the new note and returns its name there.
 pub(super) fn read(
     data: &[u8],
     strings: &HashMap<u32, String>,
     lost: &mut Losses,
+    load: &mut dyn FnMut(u32) -> Option<String>,
 ) -> Result<Read, Broken> {
     let mut b = Bytes::new(data);
     let layers = b.u32()? as usize;
@@ -54,14 +59,18 @@ pub(super) fn read(
     b.skip(8)?; // last change
     let version = b.u32()?;
     b.seek(extra)?;
-    let background = paper(&mut b, fields, version, lost)?;
+    let (background, pdf_pages) = paper(&mut b, fields, version, lost)?;
     let mut page = Read {
         width,
         height,
         background,
         items: Vec::new(),
+        walls: Vec::new(),
         typed: Vec::new(),
     };
+    for pdf_page in pdf_pages {
+        page.place(pdf_page, Lost::PdfPages, lost, load);
+    }
     b.seek(layers)?;
     let count = b.u16()?;
     b.skip(2)?; // the layer in use
@@ -77,7 +86,7 @@ pub(super) fn read(
             let size = b.u32()? as usize;
             let object = Bytes::new(b.take(size)?);
             // An item that is not understood is reported, and the rest still imported.
-            if hidden || page.add(kind, object, strings, lost).is_err() {
+            if hidden || page.add(kind, object, strings, lost, load).is_err() {
                 lose(lost, Lost::Other, 1);
             }
         }
@@ -89,13 +98,14 @@ pub(super) fn read(
 /// The colours of ordinary paper.
 const PLAIN: [[u8; 3]; 2] = [[252; 3], [255; 3]];
 
-/// Reads the optional fields up to the template, which say what the paper looks like.
+/// Reads the optional fields up to the template, which say what the paper looks like. Returns the PDF
+/// pages on it, too.
 pub(super) fn paper(
     b: &mut Bytes,
     fields: u32,
     version: u32,
     lost: &mut Losses,
-) -> Result<Background, Broken> {
+) -> Result<(Background, Vec<Placed>), Broken> {
     let has = |bit: u32| fields & (1 << bit) != 0;
     let mut special = false;
     if has(0) {
@@ -125,12 +135,18 @@ pub(super) fn paper(
             b.skip(4)?; // width, rotation
         }
     }
-    let mut pdf_pages = 0;
+    let mut pdf_pages = Vec::new();
     if has(8) {
-        pdf_pages = b.u16()?;
-        let place = if version < 2034 { 4 * 8 } else { 4 * 4 };
-        b.skip(usize::from(pdf_pages) * (4 + 4 + place))?; // file, page and place
-        lose(lost, Lost::PdfPages, pdf_pages.into());
+        for _ in 0..b.u16()? {
+            let (file, number) = (b.u32()?, b.u32()?);
+            let place = if version < 2034 {
+                b.rect()?
+            } else {
+                // Whole numbers with a sign.
+                [b.u32()?, b.u32()?, b.u32()?, b.u32()?].map(|n| f64::from(n as i32))
+            };
+            pdf_pages.push(Placed::pdf(file, number, place));
+        }
     }
     let template = if has(9) { b.u32()? } else { 0 };
     let background = match template {
@@ -139,21 +155,37 @@ pub(super) fn paper(
             Background::new(kind, [600, 840, 1080][(template as usize - 1) % 3])
         }
         _ => {
-            special |= template != 0 && pdf_pages == 0;
+            special |= template != 0 && pdf_pages.is_empty();
             Background::blank()
         }
     };
     lose(lost, Lost::Paper, special.into());
-    Ok(background)
+    Ok((background, pdf_pages))
 }
 
 impl Read {
+    /// Puts a picture or PDF page on the page, or counts it as `what` if that is not possible.
+    pub fn place(
+        &mut self,
+        placed: Placed,
+        what: Lost,
+        lost: &mut Losses,
+        load: &mut dyn FnMut(u32) -> Option<String>,
+    ) {
+        let body = load(placed.file).and_then(|media| placed.into_body(media, self.width));
+        match body {
+            Some(body) => self.items.push(body),
+            None => lose(lost, what, 1),
+        }
+    }
+
     fn add(
         &mut self,
         kind: u8,
         mut object: Bytes,
         strings: &HashMap<u32, String>,
         lost: &mut Losses,
+        load: &mut dyn FnMut(u32) -> Option<String>,
     ) -> Result<(), Broken> {
         match kind {
             1 => {
@@ -169,18 +201,41 @@ impl Read {
                 let id = base.u16()?.into();
                 base.skip(id)?;
                 base.skip(8)?; // last change
-                let place = [base.f64()?, base.f64()?, base.f64()?];
+                let [left, top, right, _] = base.rect()?;
                 let typed = Typed::of_shape(&mut object)?;
-                lose(lost, Lost::Pictures, typed.objects);
-                self.items.extend(typed.in_box(place, self.width));
+                for object in &typed.objects {
+                    lose(lost, missing(object.kind), 1);
+                }
+                lose(lost, Lost::Other, typed.unread);
+                let text = typed.markdown();
+                self.items.extend(typed.in_box(
+                    &text,
+                    [left, top, right],
+                    self.width,
+                    typed.spacing(0),
+                ));
                 self.typed.push(typed);
             }
-            3 | 14 => lose(lost, Lost::Pictures, 1),
-            7 | 8 => lose(lost, Lost::Shapes, 1),
-            10 => lose(lost, Lost::Recordings, 1),
-            _ => lose(lost, Lost::Other, 1),
+            PICTURE => match Placed::read(object) {
+                Ok(placed) => {
+                    self.walls.extend(placed.wall);
+                    self.place(placed, Lost::Pictures, lost, load);
+                }
+                Err(_) => lose(lost, Lost::Pictures, 1),
+            },
+            _ => lose(lost, missing(kind), 1),
         }
         Ok(())
+    }
+}
+
+/// How an object of this kind is reported if it cannot be taken over.
+pub(super) fn missing(kind: u8) -> Lost {
+    match kind {
+        PICTURE | 14 => Lost::Pictures,
+        7 | 8 => Lost::Shapes,
+        10 => Lost::Recordings,
+        _ => Lost::Other,
     }
 }
 

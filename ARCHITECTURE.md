@@ -10,7 +10,7 @@ crates/
 │  ├─ parse.rs      # finds #tags and [[links]] in Markdown
 │  ├─ index.rs      # Index: search by words and tags; Query
 │  ├─ ink.rs        # Notebook: an open pen note (ink/model.rs, ink/file.rs, ink/notebook.rs)
-│  ├─ samsung.rs    # turns a Samsung Notes file into a note (samsung/bytes.rs, page.rs, typed.rs)
+│  ├─ samsung.rs    # turns a Samsung Notes file into a note (files in samsung/)
 │  ├─ document.rs   # Document: text, undo/redo, line endings, saved state
 │  ├─ settings.rs   # remembers the last vault
 │  └─ vault.rs      # Vault: scan, read, create, atomic save. The only code that touches notes on disk
@@ -24,6 +24,7 @@ crates/
    ├─ app.rs        # App (tests in app/tests.rs): open documents, takes in answers, execute(Action)
    ├─ view.rs       # drawing; returns Actions
    ├─ pen_view.rs   # shows a pen note
+   ├─ pictures.rs   # makes pictures and PDF pages ready on a thread of its own
    ├─ look.rs       # fonts, colours, spacing (the same look as Musiton)
    ├─ claude.rs     # connects Claude Code by running knowlify-cli beside the program
    ├─ demo.rs       # --demo: a made-up vault in a private cache folder
@@ -50,11 +51,14 @@ One ZIP file per note, version 1:
 |---|---|
 | `note.json` | `format` (`knowlify-note`), `version`, `needs`, the note's `id`, the list of pages (`id`, `pos`, `rev`, `deleted`) |
 | `pages/<id>.json` | `width`, `height` (none = endless), `background`, `items` |
-| `media/…` | pictures and PDFs (planned) |
+| `media/<SHA-256>.<ending>` | pictures (`jpg`, `png`, `gif`, `webp`) and PDFs |
 
 - Lengths are in 1/100 mm. A stroke holds what the pen reported (`x`, `y`, `p` pressure 0–1000, `t`
   milliseconds), each as the difference to the number before; how it is drawn is up to the program.
-- Typed text is an item of type `text`: `x`, `y`, `width`, `size` of the letters, `color`, `text`.
+- Typed text is an item of type `text`: `x`, `y`, `width`, `size` of the letters, `line` (height of a line),
+  `color`, `text`.
+- A picture or the page of a PDF is an item of type `picture`: `x`, `y`, `width`, `height`, `angle` (1/100
+  degrees), `media`, `page` (PDF only, from 0), `crop` (pixels: left, top, right, bottom).
 - Every item has a random `id` and a `rev` that grows with each change. Erased items stay as
   `{"type": "erased"}`, so another device does not bring them back.
 - Merging two versions of a note keeps the items of both. For the same item the higher `rev` wins; if
@@ -69,8 +73,10 @@ One ZIP file per note, version 1:
 - `App` queues the files and hands them to the worker one by one, so saves never wait for a whole import. The
   worker converts each with `samsung::import` and creates a new note in `Samsung Notes/`; if the name is
   taken, a copy. The original is only read.
-- Only typed text: a `.md` note, with check boxes and lists. Any handwriting: a pen note, with typed text on
-  the page.
+- Only typed text: a `.md` note, with check boxes and lists. With handwriting, pictures or PDF pages: a pen
+  note, with typed text on the pages.
+- `samsung/flow.rs` computes where each typed line stands, because the file does not say it: empty lines count,
+  and pictures push text down.
 - What cannot be taken over is counted (`Lost`) and shown in the report. A file with a group of items or an
   unknown structure is refused as a whole, with the reason.
 - `crates/knowlify-app/src/app/example.sdocx` is made by the ignored test `write_example`, not a real note.

@@ -1,5 +1,6 @@
 //! The window's state: open notes, search results, and everything an [`Action`] does.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, TryRecvError};
@@ -13,6 +14,7 @@ use knowlify_core::samsung::Losses;
 use knowlify_core::vault::{ReadError, SaveError};
 
 use crate::claude::{self, Claude};
+use crate::pictures::Pictures;
 use crate::view;
 use crate::worker::{Command, Reply, Worker};
 
@@ -177,6 +179,8 @@ pub struct App {
     pub(crate) current: Option<NotePath>,
     /// The pen note shown while there is no `current`.
     pub(crate) pen: Option<(NotePath, Box<Notebook>)>,
+    /// Its pictures. The view asks for those it draws.
+    pub(crate) pictures: RefCell<Pictures>,
     /// The note that will be shown once it is read.
     loading: Option<NotePath>,
     pub(crate) search: String,
@@ -212,6 +216,7 @@ impl App {
             notes: HashMap::new(),
             current: None,
             pen: None,
+            pictures: RefCell::default(),
             loading: None,
             search: String::new(),
             found: Vec::new(),
@@ -944,7 +949,9 @@ impl App {
     }
 
     fn maybe_screenshot(&mut self, ctx: &egui::Context) {
-        let loaded = self.vault.is_none() || (self.scanned.is_some() && self.loading.is_none());
+        let pictures = self.pictures.borrow().waiting() == 0;
+        let loaded = self.scanned.is_some() && self.loading.is_none() && pictures;
+        let loaded = loaded || self.vault.is_none();
         let Some(shot) = &mut self.screenshot else {
             return;
         };

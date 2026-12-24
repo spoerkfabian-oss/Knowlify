@@ -150,6 +150,8 @@ pub enum Body {
     Stroke(Arc<Stroke>),
     /// Typed text.
     Text(TextBox),
+    /// A picture or the page of a PDF.
+    Picture(Picture),
     /// It was erased. Remembered, so it does not come back from another device. Holds
     /// what a newer version added.
     Erased(Map<String, Value>),
@@ -174,6 +176,9 @@ pub struct TextBox {
     pub width: u32,
     /// Size of the letters.
     pub size: u32,
+    /// Height of a line. `None` = as the font wants it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
     /// Red, green, blue and opacity, written as `rrggbbaa`.
     #[serde(serialize_with = "write_color", deserialize_with = "read_color")]
     pub color: [u8; 4],
@@ -191,8 +196,56 @@ impl TextBox {
             y: place[1],
             width,
             size,
+            line: None,
             color,
             text,
+            extra: Extra::new(),
+        }
+    }
+}
+
+/// A picture or the page of a PDF. The file itself is part of the note.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    /// Left border, before turning.
+    pub x: i32,
+    /// Top border, before turning.
+    pub y: i32,
+    /// Width.
+    pub width: u32,
+    /// Height.
+    pub height: u32,
+    /// Turned clockwise around its middle, in 1/100 degrees.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub angle: i32,
+    /// Name of the file in the note, see [`super::media_name`].
+    pub media: String,
+    /// Which page of a PDF, from 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    /// The visible part in pixels of the picture: left, top, right, bottom. `None` = all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<[u32; 4]>,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+fn is_zero(n: &i32) -> bool {
+    *n == 0
+}
+
+impl Picture {
+    /// A whole, upright picture. `place` is left, top; `size` is width, height.
+    pub fn new(place: [i32; 2], size: [u32; 2], media: String) -> Self {
+        Picture {
+            x: place[0],
+            y: place[1],
+            width: size[0],
+            height: size[1],
+            angle: 0,
+            media,
+            page: None,
+            crop: None,
             extra: Extra::new(),
         }
     }
@@ -394,6 +447,14 @@ impl TryFrom<Box<RawValue>> for Item {
                     .retain(|key, _| key != "type" && !HEAD_KEYS.contains(&key.as_str()));
                 Body::Stroke(Arc::new(stroke))
             }
+            Some("picture") => {
+                let mut fields = rest()?;
+                fields.remove("type");
+                match serde_json::from_value(Value::Object(fields)) {
+                    Ok(picture) => Body::Picture(picture),
+                    Err(_) => Body::Unknown(rest()?),
+                }
+            }
             Some("text") => {
                 let mut fields = rest()?;
                 fields.remove("type");
@@ -424,6 +485,12 @@ impl From<Item> for Map<String, Value> {
             Body::Erased(extra) => {
                 map = extra;
                 Some("erased")
+            }
+            Body::Picture(picture) => {
+                if let Ok(Value::Object(fields)) = serde_json::to_value(picture) {
+                    map = fields;
+                }
+                Some("picture")
             }
             Body::Text(text) => {
                 if let Ok(Value::Object(fields)) = serde_json::to_value(text) {

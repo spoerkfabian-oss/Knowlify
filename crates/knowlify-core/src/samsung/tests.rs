@@ -3,7 +3,7 @@
 use std::io::{Cursor, Write as _};
 
 use super::*;
-use crate::ink::{Stroke, Tool};
+use crate::ink::{Picture, Stroke, Tool};
 
 /// Writes numbers as Samsung Notes does.
 #[derive(Default, Clone)]
@@ -61,16 +61,29 @@ impl Out {
 }
 
 fn base(left: f64, top: f64, right: f64) -> Out {
+    base_on(left, top, right, None)
+}
+
+/// With the number of the page it is on.
+fn base_on(left: f64, top: f64, right: f64, page: Option<u32>) -> Out {
     let fixed = Out::default().u32(4000).u16(2).raw(b"id").i64(0);
     let fixed = fixed.f64(left).f64(top).f64(right).f64(top + 50.0);
-    Out::default().block(0, 8, 0, fixed, Out::default())
+    let (fields, optional) = match page {
+        // Some fields before it, which must be skipped.
+        Some(page) => (
+            1 | 1 << 14 | 1 << 20,
+            Out::default().f32(0.0).zeros(8).u32(page),
+        ),
+        None => (0, Out::default()),
+    };
+    Out::default().block(0, 8, fields, fixed, optional)
 }
 
 /// (kind, line, first value, second value)
 type Property = (u32, u32, u32, u32);
 
 fn typed(place: Out, text: &str, styles: &[(u32, [u8; 4])], lists: &[Property]) -> Out {
-    typed_with(place, text, styles, lists, 0)
+    typed_with(place, text, styles, lists, &[])
 }
 
 fn typed_with(
@@ -78,7 +91,7 @@ fn typed_with(
     text: &str,
     styles: &[(u32, [u8; 4])],
     lists: &[Property],
-    pictures: u32,
+    between: &[(u32, u32, Out)],
 ) -> Out {
     let units: Vec<u16> = text.encode_utf16().collect();
     let mut common = Out::default().u32(units.len() as u32);
@@ -94,7 +107,13 @@ fn typed_with(
         common = common.u32(*a).u32(*b);
     }
     common = common.zeros(4 * 4 + 1).u16(0);
-    common = common.i64((pictures > 0).into()).u32(pictures);
+    common = common.i64((!between.is_empty()).into());
+    common = common.u32(between.len() as u32);
+    for (at, kind, object) in between {
+        let entry = Out::default().u32(object.0.len() as u32).u32(*kind);
+        let entry = entry.raw(&object.0).u32(*at);
+        common = common.u32(entry.0.len() as u32).raw(&entry.0);
+    }
     let common = Out::default().u32(common.0.len() as u32).raw(&common.0);
     place.block(6, 0, 0, Out::default(), Out::default()).block(
         7,
@@ -103,6 +122,19 @@ fn typed_with(
         Out::default().u32(4),
         common,
     )
+}
+
+/// A picture 200 wide and 100 high, turned by 90 degrees, of which only a part is visible.
+fn picture(place: Out, left: f64, top: f64, file: u32) -> Out {
+    let shape = Out::default().u32(4);
+    let shape = shape.f64(left).f64(top).f64(left + 200.0).f64(top + 100.0);
+    let shape = shape.f32(90.0).u32(0).u8(0);
+    let filling = Out::default().u32(0).u8(2).u8(0).u32(file).zeros(50);
+    let crop = Out::default().u32(1).u32(2).u32(30).u32(40);
+    place
+        .block(6, 0, 0, Out::default(), Out::default())
+        .block(7, 0, 1 << 5, shape, filling)
+        .block(3, 0, 1 << 1, Out::default(), crop)
 }
 
 /// A stroke in blue, 10 wide, from (100, 200) to the right and up.
@@ -154,7 +186,10 @@ fn page(objects: &[(u8, Out)]) -> Out {
 }
 
 fn note(title: &str, body: Out) -> Out {
-    let title = typed(base(0.0, 0.0, 0.0), title, &[], &[]);
+    note_with(typed(base(0.0, 0.0, 0.0), title, &[], &[]), body)
+}
+
+fn note_with(title: Out, body: Out) -> Out {
     let mut out = Out::default().u32(0).flags(0).flags(1 << 10).u32(4000);
     out = out
         .text16("n")
@@ -179,6 +214,11 @@ fn no_text() -> Out {
 }
 
 fn file(note: Out, pages: &[Out]) -> Vec<u8> {
+    file_with(note, pages, &[])
+}
+
+/// With these pictures, numbered from 0.
+fn file_with(note: Out, pages: &[Out], media: &[&[u8]]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let mut add = |name: &str, bytes: &[u8]| {
         let options = zip::write::SimpleFileOptions::default();
@@ -194,6 +234,14 @@ fn file(note: Out, pages: &[Out]) -> Vec<u8> {
     }
     add("pageIdInfo.dat", &order.0);
     add("note.note", &note.0);
+    let mut list = Out::default().u32(4000).u16(media.len() as u16);
+    for (id, data) in (0..).zip(media) {
+        add(&format!("media/{id}@x"), data);
+        let entry = Out::default().u32(id).text16(&format!("{id}@x"));
+        let entry = entry.zeros(64 + 2 + 8 + 1);
+        list = list.u32(entry.0.len() as u32).raw(&entry.0);
+    }
+    add("media/mediaInfo.dat", &list.raw(b"EOFX").0);
     zip.finish().unwrap().into_inner()
 }
 
@@ -322,14 +370,144 @@ fn what_is_missing_is_reported() {
     assert_eq!(strokes(&note, 0).len(), 1, "the rest is there");
 }
 
+const PNG: &[u8] = b"\x89PNG and so on";
+const PDF: &[u8] = b"%PDF-1.7 and so on";
+
+fn pictures(page: &crate::ink::Page) -> Vec<Picture> {
+    let items = page.items();
+    items
+        .filter_map(|i| match &i.body {
+            Body::Picture(p) => Some(p.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
-fn pictures_between_the_words_are_reported() {
+fn pictures_and_pdf_pages_come_over() {
     let place = || base(0.0, 0.0, 9.0);
-    let body = typed_with(place(), "a\u{fffc}b", &[], &[], 3);
-    let text_box = typed_with(place(), "c", &[], &[], u32::MAX);
-    let new = run(file(note("t", body), &[page(&[(2, text_box)])])).unwrap();
-    assert_eq!(String::from_utf8(new.bytes).unwrap(), "# t\n\nab\n\nc\n");
-    assert_eq!(new.lost[&Lost::Pictures], u32::MAX as usize + 3);
+    let mut with_pdf = page(&[
+        (3, picture(place(), 100.0, 200.0, 0)),
+        (3, picture(place(), 100.0, 200.0, 2)), // an unknown kind of file
+        (3, picture(place(), 100.0, 200.0, 9)), // not there
+        (3, picture(place(), 100.0, 200.0, 1)), // a PDF is no picture
+    ]);
+    // Puts one PDF page before the template: file 1, page 4, on the whole page.
+    let extra = u32::from_le_bytes(with_pdf.0[4..8].try_into().unwrap()) as usize;
+    let pdf = Out::default().u16(1).u32(1).u32(4);
+    let pdf = pdf.u32(0).u32(0).u32(1000).u32(2000);
+    with_pdf.0.splice(extra..extra, pdf.0.iter().copied());
+    let layers = extra as u32 + 4 + pdf.0.len() as u32;
+    with_pdf.0[..4].copy_from_slice(&layers.to_le_bytes());
+    with_pdf.0[15] |= 1; // field 8
+
+    let new = file_with(note("t", no_text()), &[with_pdf], &[PNG, PDF, b"SPI?"]);
+    let new = run(new).unwrap();
+    assert_eq!(new.lost, Losses::from([(Lost::Pictures, 3)]));
+    assert_eq!(new.path.as_str(), "Samsung Notes/t.knowlify");
+    let note = Notebook::from_bytes(&new.bytes).unwrap();
+    let found = pictures(note.pages()[0]);
+    let [pdf, png] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!((pdf.page, pdf.width, pdf.height), (Some(4), 21_000, 42_000));
+    assert_eq!(&note.media(&pdf.media).unwrap()[..], PDF);
+    assert_eq!((png.x, png.y, png.angle), (2100, 4200, 9000));
+    assert_eq!((png.width, png.height, png.page), (4200, 2100, None));
+    assert_eq!(png.crop, Some([1, 2, 30, 40]));
+    assert_eq!(&note.media(&png.media).unwrap()[..], PNG);
+}
+
+#[test]
+fn text_goes_on_below_a_picture_between_the_words() {
+    let on = |page| base_on(0.0, 0.0, 9.0, Some(page));
+    let between = [
+        (8, 3, picture(on(7), 0.0, 300.0, 0)), // no such page
+        (2, 3, picture(on(1), 0.0, 300.0, 0)),
+        (5, 10, on(0)),
+    ];
+    let text = "a\n\u{fffc}\nb\u{fffc}c\u{fffc}d";
+    let body = typed_with(base(0.0, 0.0, 0.0), text, &[], &[], &between);
+    let new = file_with(note("t", body), &[page(&[]), page(&[])], &[PNG]);
+    let new = run(new).unwrap();
+    let lost = [(Lost::Pictures, 1), (Lost::Recordings, 1)];
+    assert_eq!(new.lost, Losses::from(lost));
+    let note = Notebook::from_bytes(&new.bytes).unwrap();
+    let texts: Vec<Vec<_>> = note
+        .pages()
+        .iter()
+        .map(|page| {
+            let texts = page.items().filter_map(|i| match &i.body {
+                Body::Text(t) => Some((t.text.clone(), t.y / 1000)),
+                _ => None,
+            });
+            texts.collect()
+        })
+        .collect();
+    let text = |t: &str, y| (t.to_owned(), y);
+    // The picture ends at 400, which is 8400 here.
+    assert_eq!(texts[0], [text("a", 0)]);
+    assert_eq!(texts[1], [text("b\nc\nd", 8)]);
+    assert_eq!(pictures(note.pages()[1]).len(), 1);
+}
+
+#[test]
+fn text_makes_room_for_pictures_and_goes_on_on_the_next_page() {
+    // Until 500 the text makes room.
+    let fixed = Out::default().u32(4000).u16(0).i64(0);
+    let fixed = fixed.f64(0.0).f64(0.0).f64(200.0).f64(500.0);
+    let wall = Out::default().block(0, 8, 1 << 15, fixed, Out::default().u8(2));
+    let first = page(&[(1, stroke(true, 0)), (3, picture(wall, 0.0, 0.0, 0))]);
+    // A line is 17 * 1.45 * 1000 / 360 = 68.5 high. From 500, 21 lines fit on the page.
+    let text = format!("a\nb{}c", "\n".repeat(21));
+    let body = typed(base(0.0, 0.0, 0.0), &text, &[], &[]);
+    let new = file_with(note("t", body), &[first, page(&[])], &[PNG]);
+    let new = run(new).unwrap();
+    assert!(new.lost.is_empty());
+    let note = Notebook::from_bytes(&new.bytes).unwrap();
+    let text = |page: usize| match &note.pages()[page].items().next().unwrap().body {
+        Body::Text(t) => (t.text.clone(), t.y, t.line),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(text(0), ("a\nb".to_owned(), 10_500, Some(1438)));
+    assert_eq!(text(1), ("c".to_owned(), 1438, Some(1438)));
+}
+
+#[test]
+fn pictures_that_cannot_be_read_are_reported() {
+    let broken = (0, 3, Out::default().zeros(3));
+    let body = typed_with(base(0.0, 0.0, 0.0), "a\u{fffc}b", &[], &[], &[broken]);
+    let new = run(file(note("t", body), &[page(&[])])).unwrap();
+    assert_eq!(String::from_utf8(new.bytes).unwrap(), "# t\n\nab\n");
+    assert_eq!(new.lost, Losses::from([(Lost::Pictures, 1)]));
+
+    // Text after a sign without an entry stays, beside handwriting too.
+    let body = typed(base(0.0, 0.0, 0.0), "a\n\u{fffc}b", &[], &[]);
+    let ink = page(&[(1, stroke(true, 0))]);
+    let new = run(file(note("t", body), &[ink])).unwrap();
+    let note = Notebook::from_bytes(&new.bytes).unwrap();
+    let first = &note.pages()[0].items().next().unwrap().body;
+    assert!(matches!(first, Body::Text(t) if t.text == "a\nb"));
+}
+
+#[test]
+fn a_title_with_a_picture_is_reported() {
+    let between = [(1, 3, Out::default().zeros(3))];
+    let title = typed_with(base(0.0, 0.0, 0.0), "t\u{fffc}", &[], &[], &between);
+    let new = run(file(note_with(title, no_text()), &[page(&[])])).unwrap();
+    assert_eq!(new.path.as_str(), "Samsung Notes/t.md");
+    assert_eq!(new.lost, Losses::from([(Lost::Pictures, 1)]));
+}
+
+#[test]
+fn an_endless_picture_does_not_stop_the_import() {
+    let fixed = Out::default().u32(4000).u16(0).i64(0);
+    let fixed = fixed.f64(0.0).f64(0.0).f64(200.0).f64(f64::INFINITY);
+    let wall = Out::default().block(0, 8, 1 << 15, fixed, Out::default().u8(2));
+    let body = typed(base(0.0, 0.0, 0.0), "a", &[], &[]);
+    let pages = [page(&[(3, picture(wall, 0.0, 0.0, 0))])];
+    let new = run(file_with(note("t", body), &pages, &[PNG])).unwrap();
+    assert!(new.lost.is_empty());
 }
 
 #[test]
@@ -349,8 +527,7 @@ fn special_paper_is_reported() {
     let picture = Losses::from([(Lost::Pictures, 1)]);
     assert_eq!(read(1 << 3, Out::default().u32(7)), picture);
     let pdf = Out::default().u16(1).zeros(24).u32(16);
-    let pdf_page = Losses::from([(Lost::PdfPages, 1)]);
-    assert_eq!(read(1 << 8 | 1 << 9, pdf), pdf_page);
+    assert!(read(1 << 8 | 1 << 9, pdf).is_empty());
 }
 
 #[test]
