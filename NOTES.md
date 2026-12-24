@@ -29,7 +29,12 @@
 - 2026-12-24: The window takes over the basic idea of Musiton's look (flat, square, one blue; dark and
   light follow the system). A button connects Claude Code; Knowlify gets an installer with a window.
 
+- 2026-12-24: Timesaver is built into Knowlify and on by default, but only on Windows and Linux, not on the
+  tablet.
+
 ## Contracts with the other suite apps
+- Timesaver: the crate `trace-client`, pinned to a tag. Its session tells when to change something, such as a
+  field for the program's name. Timesaver shows one program at a time, the first that connects.
 - Creative Hub (from its `NOTES.md` and catalog): program `Knowlify.exe` / `knowlify`; folders
   `%LOCALAPPDATA%\Knowlify` and `/opt/knowlify`; `build.txt` (build number and newline) next to the
   program; releases `build-<n>`; files `Knowlify-setup.exe`, `Knowlify-portable.zip`,
@@ -64,12 +69,14 @@
   2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
   The tablet is slower, so saving must not happen on its UI thread.
 
-- Samsung Notes import: checked against five notes of the owner (Tab S6 Lite; two with a turned and cropped
-  photo) and five public examples. None has a PDF, shape, recording or group, so those are only tested with
-  made-up files. The owner's notes are private: never put them or their text into this repo.
+- Samsung Notes import: checked against eight notes of the owner (Tab S6 Lite; with photos, a PDF and a table)
+  and five public examples. None has a shape, recording or group, so those are only tested with made-up
+  files. The owner's notes are private: never put them or their text into this repo.
 - Typed text in an imported pen note: line height 1.45 times the text size, found by fitting a real note whose
   text stands between handwriting. It can be off by a line.
 - Pictures in Samsung's own format (`.spi`) are reported as missing: the only known decoder is not on crates.io.
+- Measured 2026-12-24 (cloud machine, debug build): with Timesaver not open, measuring costs about 0.1 % of one
+  processor core and 3 MB of memory.
 - PDF pages are drawn with `hayro` (pure Rust, MIT/Apache). A page with a PDF stays white in dark mode, or dark
   ink on it would become invisible.
 - Pen width: 40 to 100 % of the full width, by pressure. Exported notes of the owner have full pressure only.
@@ -94,6 +101,7 @@
   review, confirmed in `Vault::look`; low risk, open).
 
 ## History
+- 2026-12-24: Timesaver built in, with a switch in the new settings; tables in the import.
 - 2026-12-24: pictures and PDF pages in pen notes: format, import, shown on the desktop.
 - 2026-12-24: Samsung Notes import and pen notes shown on the desktop. Lesson of the review: everything that is
   dropped must be counted, or the report says "completely" although pictures are missing.

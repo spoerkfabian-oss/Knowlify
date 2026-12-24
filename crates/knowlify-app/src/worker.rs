@@ -17,6 +17,9 @@ use knowlify_core::samsung::{self, Losses};
 use knowlify_core::vault::{FileStamp, ReadError, SaveError, Scan, ScanItem, Vault, VaultError};
 
 use knowlify_core::settings;
+use trace_client::zone;
+
+use crate::monitor;
 
 /// While scanning, the visible list is refreshed after this many files.
 const REFRESH_EVERY: usize = 500;
@@ -53,6 +56,8 @@ pub enum Command {
     Import(PathBuf),
     /// Remember the vault in this settings folder for the next start.
     Remember(PathBuf),
+    /// Remember in this settings folder whether Timesaver may watch.
+    RememberMonitor(PathBuf, bool),
     /// Show the notes matching this search from now on.
     Search(String),
 }
@@ -64,6 +69,8 @@ pub enum Reply {
     NoVault(VaultError),
     /// The notes matching the search text (also sent again when the vault changed).
     Found(String, Vec<NotePath>),
+    /// Result of [`Command::RememberMonitor`]; or the reason why it failed.
+    MonitorRemembered(Result<(), String>),
     /// [`Command::Remember`] failed; the reason.
     NotRemembered(String),
     /// A scan is through; so many files or folders could not be read.
@@ -146,6 +153,7 @@ impl State {
     fn run(mut self, commands: &mpsc::Receiver<Command>) {
         self.start_scan();
         loop {
+            monitor::thread("Notes");
             let command = if self.scan.is_some() {
                 match commands.try_recv() {
                     Ok(command) => Some(command),
@@ -175,24 +183,29 @@ impl State {
                 }
             }
             Command::Read(note) => {
+                zone!("Read note");
                 let result = self.vault.read(&note).map(|(bytes, _)| bytes);
                 (self.reply)(Reply::Read(note, result));
             }
             Command::Save { note, bytes, base } => {
+                zone!("Save note");
                 let result = self.vault.save(&note, &bytes, &base);
                 let result = self.written(&note, bytes, result);
                 (self.reply)(Reply::Saved(note, result));
             }
             Command::Create(note, bytes) => {
+                zone!("Save new note");
                 let result = self.vault.create(&note, &bytes);
                 let result = self.written(&note, bytes, result);
                 (self.reply)(Reply::Created(note, result));
             }
             Command::SaveCopy(note, bytes) => {
+                zone!("Save copy");
                 let result = self.save_copy(&note, &bytes);
                 (self.reply)(Reply::Copied(note, bytes, result));
             }
             Command::ReadPen(note) => {
+                zone!("Read pen note");
                 let result = self.vault.read(&note).map_err(|e| e.to_string());
                 let result = result.and_then(|(bytes, _)| {
                     let notebook = Notebook::from_bytes(&bytes).map_err(|e| e.to_string())?;
@@ -201,6 +214,7 @@ impl State {
                 (self.reply)(Reply::ReadPen(note, result));
             }
             Command::Import(file) => {
+                zone!("Import");
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
                 let result = self.import(&file);
                 (self.reply)(Reply::Imported(name.into_owned(), result));
@@ -209,6 +223,10 @@ impl State {
                 if let Err(e) = settings::remember_vault(&settings, self.vault.root()) {
                     (self.reply)(Reply::NotRemembered(e.to_string()));
                 }
+            }
+            Command::RememberMonitor(settings, on) => {
+                let result = settings::remember_monitor(&settings, on);
+                (self.reply)(Reply::MonitorRemembered(result.map_err(|e| e.to_string())));
             }
             Command::Search(search) => {
                 self.search = search;
@@ -267,6 +285,7 @@ impl State {
     }
 
     fn send_found(&self) {
+        zone!("Search");
         let found = self.index.search(&Query::parse(&self.search));
         (self.reply)(Reply::Found(self.search.clone(), found));
     }
@@ -283,6 +302,7 @@ impl State {
     }
 
     fn scan_step(&mut self) {
+        zone!("Scan a file");
         let Some(scan) = &mut self.scan else {
             return;
         };

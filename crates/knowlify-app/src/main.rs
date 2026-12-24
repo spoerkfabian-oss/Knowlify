@@ -11,7 +11,7 @@ use std::sync::mpsc;
 
 use anyhow::{bail, Context as _};
 use knowlify_app::app::{Action, App};
-use knowlify_app::{demo, look};
+use knowlify_app::{demo, look, monitor};
 use knowlify_core::path::NotePath;
 use knowlify_core::settings;
 
@@ -83,6 +83,7 @@ fn run() -> anyhow::Result<()> {
     // Deleted when the program ends.
     let demo = args.demo.then(demo::create).transpose()?;
     let mut settings = settings::default_folder();
+    monitor::set(settings.as_deref().is_none_or(settings::monitor));
     if let Some(demo) = &demo {
         settings = None;
         args.vault = Some(demo.path().to_owned());

@@ -11,6 +11,9 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use knowlify_core::ink::Notebook;
 use knowlify_core::path::NotePath;
+use trace_client::zone;
+
+use crate::monitor;
 
 /// Longest side on the screen, in pixels.
 const MAX_SIDE: u32 = 2048;
@@ -144,6 +147,7 @@ fn start(ctx: egui::Context) -> Thread {
         // Pages of the same PDF usually come one after the other.
         let mut open: Option<(Arc<[u8]>, Pdf)> = None;
         for job in waiting {
+            monitor::thread("Pictures");
             // A broken file must not end the program.
             let ready = catch_unwind(AssertUnwindSafe(|| match job.key.1 {
                 None => picture(&job.data),
@@ -170,6 +174,7 @@ fn start(ctx: egui::Context) -> Thread {
 }
 
 fn picture(data: &[u8]) -> Option<Ready> {
+    zone!("Picture");
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data));
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SOURCE_SIDE);
@@ -190,6 +195,7 @@ fn picture(data: &[u8]) -> Option<Ready> {
 }
 
 fn pdf_page(pdf: &Pdf, page: u32) -> Option<Ready> {
+    zone!("PDF page");
     let page = pdf.pages().get(page as usize)?;
     let (width, height) = page.render_dimensions();
     let scale = MAX_SIDE as f32 / width.max(height);

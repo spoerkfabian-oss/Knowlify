@@ -10,6 +10,7 @@ mod bytes;
 mod flow;
 mod page;
 mod picture;
+mod table;
 mod typed;
 
 use std::collections::{BTreeMap, HashMap, HashSet};

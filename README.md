@@ -23,7 +23,7 @@ Knowlify does not update itself yet: install the newer version over the old one.
    them to the computer.
 2. In Knowlify, click "Import…" at the top left and choose all of them at once.
 
-They end up in the folder `Samsung Notes`. Handwriting, typed text, pictures and PDF pages come over; a
+They end up in the folder `Samsung Notes`. Handwriting, typed text, tables, pictures and PDF pages come over; a
 report lists what does not (such as shapes and recordings). Keep the originals until you have checked the result.
 
 ## Build and run
@@ -41,6 +41,13 @@ cargo run --release -- --vault <folder> --open <note.md>
 On Linux: `sudo apt install libxkbcommon-dev libwayland-dev`.
 
 The tablet app (so far a pen test that saves nothing) is in [android/](android/README.md).
+
+## Timesaver
+Knowlify for Windows and Linux can be measured by [Timesaver](https://github.com/spoerkfabian-oss/Timesaver),
+to find out why something is slow. This is on by default: Knowlify looks once a second for Timesaver on the
+same computer (`127.0.0.1:47800`) and records nothing until it is open. Only names of tasks such as "Search"
+and how long they take are passed on, never titles, texts or folders. To turn it off, click "Settings…" at the
+bottom right. The tablet app does not have it.
 
 ## Claude Code and the command line
 

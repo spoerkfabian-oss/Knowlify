@@ -25,6 +25,7 @@ crates/
    ├─ view.rs       # drawing; returns Actions
    ├─ pen_view.rs   # shows a pen note
    ├─ pictures.rs   # makes pictures and PDF pages ready on a thread of its own
+   ├─ monitor.rs    # lets Timesaver measure the window and the threads; on/off in the settings
    ├─ look.rs       # fonts, colours, spacing (the same look as Musiton)
    ├─ claude.rs     # connects Claude Code by running knowlify-cli beside the program
    ├─ demo.rs       # --demo: a made-up vault in a private cache folder
@@ -75,6 +76,7 @@ One ZIP file per note, version 1:
   taken, a copy. The original is only read.
 - Only typed text: a `.md` note, with check boxes and lists. With handwriting, pictures or PDF pages: a pen
   note, with typed text on the pages.
+- A table between the words becomes a Markdown table; its first row becomes the head.
 - `samsung/flow.rs` computes where each typed line stands, because the file does not say it: empty lines count,
   and pictures push text down.
 - What cannot be taken over is counted (`Lost`) and shown in the report. A file with a group of items or an

@@ -149,6 +149,17 @@ impl<'a> Bytes<'a> {
         if bytes.u16()? != kind {
             return Err(Broken::Unexpected("kind of block"));
         }
+        bytes.head()
+    }
+
+    /// The part that follows after its size (which does not count itself), a block without a kind.
+    pub fn part(&mut self) -> Result<Block<'a>, Broken> {
+        let size = self.u32()? as usize;
+        Bytes::new(self.take(size)?).head()
+    }
+
+    fn head(self) -> Result<Block<'a>, Broken> {
+        let mut bytes = self;
         let extra = bytes.u32()? as usize;
         let properties = bytes.flags()?;
         let fields = bytes.flags()?;

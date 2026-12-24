@@ -490,6 +490,80 @@ fn pictures_that_cannot_be_read_are_reported() {
     assert!(matches!(first, Body::Text(t) if t.text == "a\nb"));
 }
 
+/// A table; each cell has its column and its text.
+fn table(rows: &[&[(u32, &str)]]) -> Out {
+    // Size without itself, then flags and content.
+    let part = |content: Out| {
+        let part = Out::default().u32(0).flags(0).flags(0).raw(&content.0);
+        Out::default().u32(part.0.len() as u32).raw(&part.0)
+    };
+    let mut fields = Out::default().f32(10.0).u32(1).f32(50.0);
+    fields = fields.u32(rows.len() as u32);
+    for (i, row) in (0..).zip(rows) {
+        let mut cells = Out::default().f32(20.0).u32(i).u32(row.len() as u32);
+        for (column, text) in *row {
+            let text = typed(base(0.0, 0.0, 0.0), text, &[], &[]);
+            let cell = Out::default().u32(*column).u32(1).u32(1).zeros(4 + 32 + 1);
+            let cell = cell.u32(text.0.len() as u32).raw(&text.0);
+            cells = cells.raw(&part(cell).0);
+        }
+        fields = fields.raw(&part(cells).0);
+    }
+    let empty = Out::default;
+    base(0.0, 0.0, 100.0)
+        .block(6, 0, 0, empty(), empty())
+        .block(7, 0, 0, empty(), empty())
+        .block(22, 0, 1 | 1 << 2 | 1 << 3, empty(), fields)
+}
+
+#[test]
+fn tables_become_markdown() {
+    let rows: [&[(u32, &str)]; 3] = [&[(0, "a|b")], &[(0, "c\nd"), (1, "e")], &[(1, "f")]];
+    let text = "x\n\u{fffc}\ny";
+    let expected = "| a\\|b |  |\n| --- | --- |\n| c<br>d | e |\n|  | f |";
+    let body = || {
+        typed_with(
+            base(0.0, 0.0, 0.0),
+            text,
+            &[],
+            &[],
+            &[(2, 22, table(&rows))],
+        )
+    };
+    let new = run(file(note("t", body()), &[page(&[])])).unwrap();
+    assert!(new.lost.is_empty());
+    let all = String::from_utf8(new.bytes).unwrap();
+    assert_eq!(all, format!("# t\n\nx\n\n\n{expected}\n\n\ny\n"));
+
+    let ink = page(&[(1, stroke(true, 0))]);
+    let new = run(file(note("t", body()), &[ink])).unwrap();
+    assert!(new.lost.is_empty());
+    let pen_note = Notebook::from_bytes(&new.bytes).unwrap();
+    let mut items = pen_note.pages()[0].items();
+    assert!(items.any(|i| matches!(&i.body, Body::Text(t) if t.text.contains(expected))));
+
+    // One that cannot be read, has no rows, uses a column twice, or has no sign is reported.
+    let twice: &[(u32, &str)] = &[(0, "a"), (0, "b")];
+    let bad = [
+        (2, base(0.0, 0.0, 100.0)),
+        (2, table(&[])),
+        (2, table(&[twice])),
+        (0, table(&rows)),
+    ];
+    for (at, table) in bad {
+        let body = typed_with(base(0.0, 0.0, 0.0), text, &[], &[], &[(at, 22, table)]);
+        let new = run(file(note("t", body), &[page(&[])])).unwrap();
+        assert_eq!(new.lost, Losses::from([(Lost::Other, 1)]));
+    }
+
+    // A picture without a sign does not take the table's place.
+    let mixed = [(0, 3, base(0.0, 0.0, 9.0)), (2, 22, table(&rows))];
+    let body = typed_with(base(0.0, 0.0, 0.0), text, &[], &[], &mixed);
+    let new = run(file(note("t", body), &[page(&[])])).unwrap();
+    assert_eq!(new.lost, Losses::from([(Lost::Pictures, 1)]));
+    assert!(String::from_utf8(new.bytes).unwrap().contains(expected));
+}
+
 #[test]
 fn a_title_with_a_picture_is_reported() {
     let between = [(1, 3, Out::default().zeros(3))];

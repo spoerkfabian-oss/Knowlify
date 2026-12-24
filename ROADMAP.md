@@ -84,6 +84,7 @@ edits the same notes. Both use `knowlify-core`.
 ### T2 – Samsung Notes import
 - [x] Reads exported `.sdocx` files (many at once): handwriting, typed text
 - [x] Pictures and PDF pages
+- [x] Tables (as Markdown)
 - [ ] Shapes, tape, groups, colours in typed text, pictures in Samsung's own format (SPI)
 - [x] What cannot be read is listed; the original file is never changed
 - [x] Only MIT/Apache-licensed sources are used (`sdocx2pdf`, `samsung-notes-format`), not the GPL `sdocx` crate

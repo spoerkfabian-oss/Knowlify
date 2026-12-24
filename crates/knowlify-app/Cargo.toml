@@ -21,6 +21,8 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 png = "0.18"
 rfd = "0.18"
 tempfile.workspace = true
+# Timesaver's recorder. Only here: the tablet app does not have it.
+trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", tag = "build-11" }
 
 [lints]
 workspace = true

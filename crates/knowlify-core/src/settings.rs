@@ -7,6 +7,11 @@ use std::path::{Path, PathBuf};
 /// Name of the file that holds the last vault's path.
 const LAST_VAULT: &str = "last-vault.txt";
 
+/// Name of the file that says whether Timesaver may watch.
+const MONITOR: &str = "timesaver.txt";
+/// Its content if so.
+const ON: &str = "on";
+
 /// The user's folder for Knowlify's settings.
 pub fn default_folder() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -35,9 +40,37 @@ pub fn remember_vault(folder: &Path, vault: &Path) -> io::Result<()> {
     fs::write(folder.join(LAST_VAULT), format!("{path}\n"))
 }
 
+/// Whether Timesaver may watch how fast Knowlify works. Yes, unless the user turned it off; no if
+/// the answer cannot be read.
+pub fn monitor(folder: &Path) -> bool {
+    match fs::read_to_string(folder.join(MONITOR)) {
+        Ok(text) => text.trim() == ON,
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// Remembers whether Timesaver may watch.
+pub fn remember_monitor(folder: &Path, on: bool) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    fs::write(folder.join(MONITOR), if on { ON } else { "off" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timesaver_may_watch_until_it_is_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings");
+        assert!(monitor(&settings));
+        remember_monitor(&settings, false).unwrap();
+        assert!(!monitor(&settings));
+        fs::write(settings.join(MONITOR), "").unwrap();
+        assert!(!monitor(&settings), "half written");
+        remember_monitor(&settings, true).unwrap();
+        assert!(monitor(&settings));
+    }
 
     #[test]
     fn the_last_vault_is_remembered() {

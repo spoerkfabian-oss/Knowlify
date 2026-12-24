@@ -8,7 +8,7 @@ use knowlify_core::path::{NoteKind, NotePath};
 
 use crate::app::{Action, App, Import, NewNote, OpenNote, Problem};
 use crate::claude::Claude;
-use crate::{look, pen_view};
+use crate::{look, monitor, pen_view};
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -66,6 +66,9 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
     if let Some(claude) = &app.claude {
         claude_dialog(ui.ctx(), claude, &mut actions);
     }
+    if app.show_settings {
+        settings_dialog(ui.ctx(), &mut actions);
+    }
     if let Some(import) = &app.import {
         import_dialog(ui.ctx(), import, &mut actions);
     }
@@ -122,10 +125,10 @@ fn welcome(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
 }
 
 fn status(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
-    /// Kept free for the button, so that a long message wraps before it.
-    const BUTTON: f32 = 120.0;
+    /// Kept free for the buttons, so that a long message wraps before it.
+    const BUTTONS: f32 = 200.0;
     ui.horizontal_top(|ui| {
-        let width = (ui.available_width() - BUTTON).max(0.0);
+        let width = (ui.available_width() - BUTTONS).max(0.0);
         ui.vertical(|ui| {
             ui.set_width(width);
             ui.horizontal_wrapped(|ui| status_text(ui, app));
@@ -137,6 +140,10 @@ fn status(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
                 .clicked()
             {
                 actions.push(Action::ShowClaude);
+            }
+            // Without a folder there is no thread that could remember them.
+            if app.vault.is_some() && ui.button("Settings…").clicked() {
+                actions.push(Action::ShowSettings);
             }
         });
     });
@@ -425,6 +432,28 @@ fn claude_dialog(ctx: &egui::Context, claude: &Claude, actions: &mut Vec<Action>
     });
     if modal.should_close() {
         actions.push(Action::CloseClaude);
+    }
+}
+
+fn settings_dialog(ctx: &egui::Context, actions: &mut Vec<Action>) {
+    let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        ui.heading("Settings");
+        let mut on = monitor::is_on();
+        if ui.checkbox(&mut on, "Let Timesaver measure Knowlify").changed() {
+            actions.push(Action::Monitor(on));
+        }
+        ui.weak(
+            "Helps to find out why something is slow. It measures only while Timesaver is open on this \
+             computer. Your notes are not passed on, only how long the work takes.",
+        );
+        ui.add_space(4.0);
+        if ui.button("Close").clicked() {
+            actions.push(Action::CloseSettings);
+        }
+    });
+    if modal.should_close() {
+        actions.push(Action::CloseSettings);
     }
 }
 

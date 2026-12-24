@@ -2,6 +2,7 @@
 
 use super::bytes::Bytes;
 use super::picture::{Placed, PICTURE};
+use super::table::{Table, TABLE};
 use super::Broken;
 use crate::ink::{Body, TextBox, A4_WIDTH};
 
@@ -38,24 +39,30 @@ pub(super) struct Between {
     pub kind: u8,
     /// Only for a picture that could be read.
     pub picture: Option<Placed>,
+    /// Only for a table that could be read.
+    table: Option<Table>,
 }
 
 impl Between {
-    fn read(b: &mut Bytes) -> Result<Self, Broken> {
+    /// Tables in the cells of a table (`in_cell`) are not read, so that a file cannot nest them without
+    /// end.
+    fn read(b: &mut Bytes, in_cell: bool) -> Result<Self, Broken> {
         let size = b.u32()? as usize;
         let mut entry = Bytes::new(b.take(size)?);
         let size = entry.u32()? as usize;
         let kind = u8::try_from(entry.u32()?).map_err(|_| Broken::Unexpected("kind"))?;
         let object = Bytes::new(entry.take(size)?);
-        let picture = if kind == PICTURE {
-            Placed::read(object).ok()
-        } else {
-            None
-        };
+        let (mut picture, mut table) = (None, None);
+        match kind {
+            PICTURE => picture = Placed::read(object).ok(),
+            TABLE if !in_cell => table = Table::read(object).ok(),
+            _ => {}
+        }
         Ok(Between {
             at: entry.u32()?,
             kind,
             picture,
+            table,
         })
     }
 }
@@ -80,8 +87,11 @@ pub(super) struct Typed {
     spacings: Vec<(usize, f32)>,
     /// Has colours or styles that are not taken over.
     pub styled: bool,
-    /// Pictures and other things between the words, in the order of the text.
+    /// Pictures and other things between the words, in the order of the text. Tables become text; those
+    /// here could not be read.
     pub objects: Vec<Between>,
+    /// For each [`OBJECT`] in the text the number of the table that belongs there.
+    tables: Vec<Option<usize>>,
     /// How many more of them could not be read.
     pub unread: u32,
 }
@@ -94,11 +104,31 @@ impl Typed {
         Self::of_shape(&mut b)
     }
 
+    /// The text in the cell of a table.
+    pub fn of_cell(object: &[u8]) -> Result<Self, Broken> {
+        let mut b = Bytes::new(object);
+        b.block(0)?;
+        Self::shape(&mut b, true)
+    }
+
     /// The text in a shape; `b` is at the shape's first own block.
     pub fn of_shape(b: &mut Bytes) -> Result<Self, Broken> {
+        Self::shape(b, false)
+    }
+
+    fn shape(b: &mut Bytes, in_cell: bool) -> Result<Self, Broken> {
         b.block(6)?;
         let mut shape = b.block(7)?;
-        let mut typed = Typed {
+        let mut typed = Typed::empty();
+        if shape.optional()? & 1 != 0 {
+            let size = shape.bytes.u32()? as usize;
+            typed.read(&mut Bytes::new(shape.bytes.take(size)?), in_cell)?;
+        }
+        Ok(typed)
+    }
+
+    fn empty() -> Self {
+        Typed {
             text: String::new(),
             size: DEFAULT_SIZE,
             color: [0, 0, 0, 255],
@@ -106,16 +136,12 @@ impl Typed {
             spacings: Vec::new(),
             styled: false,
             objects: Vec::new(),
+            tables: Vec::new(),
             unread: 0,
-        };
-        if shape.optional()? & 1 != 0 {
-            let size = shape.bytes.u32()? as usize;
-            typed.read(&mut Bytes::new(shape.bytes.take(size)?))?;
         }
-        Ok(typed)
     }
 
-    fn read(&mut self, b: &mut Bytes) -> Result<(), Broken> {
+    fn read(&mut self, b: &mut Bytes, in_cell: bool) -> Result<(), Broken> {
         let count = b.u32()? as usize;
         let units = b.utf16(count)?;
         self.text = String::from_utf16_lossy(&units);
@@ -173,21 +199,86 @@ impl Typed {
             b.skip(4)?;
             let count = b.u32()?;
             for i in 0..count {
-                let Ok(object) = Between::read(b) else {
+                let Ok(object) = Between::read(b, in_cell) else {
                     self.unread = count - i;
                     break;
                 };
                 self.objects.push(object);
             }
             self.objects.sort_by_key(|o| o.at);
+            self.place_tables(&units);
+            for table in self.objects.iter().filter_map(|o| o.table.as_ref()) {
+                self.unread = self.unread.saturating_add(table.unread);
+                self.styled |= table.styled;
+            }
         }
         Ok(())
     }
 
-    /// The text with Markdown lists. Each thing between the words is an [`OBJECT`].
+    /// Finds the sign of each table. One without a sign counts as not read.
+    fn place_tables(&mut self, units: &[u16]) {
+        let signs = (0..).zip(units).filter(|(_, unit)| **unit == OBJECT as u16);
+        let signs: Vec<u32> = signs.map(|(at, _)| at).collect();
+        self.tables = vec![None; signs.len()];
+        for (i, object) in self.objects.iter_mut().enumerate() {
+            if object.table.is_none() {
+                continue;
+            }
+            let sign = signs.binary_search(&object.at).ok();
+            match sign.map(|sign| &mut self.tables[sign]) {
+                Some(place @ None) => *place = Some(i),
+                _ => object.table = None,
+            }
+        }
+    }
+
+    /// The text with Markdown lists and tables. Each other thing between the words is an [`OBJECT`].
     pub fn markdown(&self) -> String {
+        self.lines().join("\n")
+    }
+
+    /// The things between the words that did not become text.
+    pub fn others(&self) -> impl Iterator<Item = &Between> {
+        self.objects.iter().filter(|o| o.table.is_none())
+    }
+
+    /// Kinds of what is missing in the tables.
+    pub fn lost_in_tables(&self) -> impl Iterator<Item = u8> + '_ {
+        let tables = self.objects.iter().filter_map(|o| o.table.as_ref());
+        tables.flat_map(|t| t.objects.iter().copied())
+    }
+
+    /// The lines of [`Self::markdown`]. One with a table is several.
+    pub fn lines(&self) -> Vec<String> {
+        let mut signs = self.tables.iter();
+        self.marked()
+            .map(|line| {
+                let mut out = String::new();
+                for (i, piece) in line.split(OBJECT).enumerate() {
+                    if i > 0 {
+                        match signs
+                            .next()
+                            .and_then(|t| self.objects.get((*t)?)?.table.as_ref())
+                        {
+                            // Without empty lines around it, the next line would be a row.
+                            Some(table) => {
+                                out.push_str("\n\n");
+                                out.push_str(&table.markdown);
+                                out.push_str("\n\n");
+                            }
+                            None => out.push(OBJECT),
+                        }
+                    }
+                    out.push_str(piece);
+                }
+                out
+            })
+            .collect()
+    }
+
+    fn marked(&self) -> impl Iterator<Item = String> + '_ {
         let mut number = 0;
-        let lines = self.text.split('\n').enumerate().map(|(i, line)| {
+        self.text.split('\n').enumerate().map(move |(i, line)| {
             let list = self.lists.iter().find(|(at, _)| *at == i).map(|(_, l)| l);
             number = if list == Some(&List::Number) {
                 number + 1
@@ -201,8 +292,7 @@ impl Typed {
                 Some(List::Number) => format!("{number}. {line}"),
                 Some(List::Dot) => format!("- {line}"),
             }
-        });
-        lines.collect::<Vec<_>>().join("\n")
+        })
     }
 
     /// Height of this line as a multiple of the text size.

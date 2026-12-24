@@ -37,8 +37,11 @@ pub(super) fn put_body(
     load: &mut dyn FnMut(u32) -> Option<String>,
 ) {
     lose(lost, Lost::Other, body.unread);
+    for kind in body.lost_in_tables() {
+        lose(lost, missing(kind), 1);
+    }
     let mut pictures: Vec<(usize, Placed)> = Vec::new();
-    let mut objects = body.objects.iter();
+    let mut objects = body.others();
     let mut flow = Flow {
         pages,
         page: 0,
@@ -47,7 +50,10 @@ pub(super) fn put_body(
         joined: false,
     };
     flow.y = MARGIN.1 * flow.unit();
-    for (i, line) in body.markdown().split('\n').enumerate() {
+    let lines = body.lines();
+    // A line with a table is several.
+    let lines = lines.iter().enumerate();
+    for (i, line) in lines.flat_map(|(i, l)| l.split('\n').map(move |l| (i, l))) {
         for (piece, text) in line.split(OBJECT).enumerate() {
             // An entry can be missing; the text goes on all the same.
             if let Some(object) = (piece > 0).then(|| objects.next()).flatten() {

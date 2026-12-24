@@ -203,8 +203,9 @@ impl Read {
                 base.skip(8)?; // last change
                 let [left, top, right, _] = base.rect()?;
                 let typed = Typed::of_shape(&mut object)?;
-                for object in &typed.objects {
-                    lose(lost, missing(object.kind), 1);
+                let others = typed.others().map(|o| o.kind);
+                for kind in others.chain(typed.lost_in_tables()) {
+                    lose(lost, missing(kind), 1);
                 }
                 lose(lost, Lost::Other, typed.unread);
                 let text = typed.markdown();

@@ -426,6 +426,22 @@ fn a_copy_does_not_undo_a_save_that_is_on_its_way() {
 }
 
 #[test]
+fn the_choice_about_timesaver_is_remembered() {
+    // Turning it on would look for Timesaver on this computer, so only the way off is tested.
+    let (_dir, mut w) = window(&[("a.md", "x")]);
+    let settings = tempfile::tempdir().unwrap();
+    w.state_mut().settings = Some(settings.path().to_owned());
+    click(&mut w, "Settings…");
+    assert!(w.query_by_label("Let Timesaver measure Knowlify").is_some());
+    w.state_mut().execute(Action::Monitor(false), 0.0);
+    wait(&mut w, |_| {
+        !knowlify_core::settings::monitor(settings.path())
+    });
+    click(&mut w, "Close");
+    assert!(!w.state().show_settings);
+}
+
+#[test]
 fn the_vault_is_remembered_with_its_full_path() {
     let mut app = App::new(egui::Context::default(), None);
     app.open_vault(PathBuf::from("notes"));

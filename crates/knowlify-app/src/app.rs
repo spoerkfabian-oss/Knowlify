@@ -12,8 +12,10 @@ use knowlify_core::ink::Notebook;
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::samsung::Losses;
 use knowlify_core::vault::{ReadError, SaveError};
+use trace_client::{frame_mark, zone};
 
 use crate::claude::{self, Claude};
+use crate::monitor;
 use crate::pictures::Pictures;
 use crate::view;
 use crate::worker::{Command, Reply, Worker};
@@ -81,6 +83,12 @@ pub enum Action {
     ConnectClaude,
     /// Close the window about Claude Code.
     CloseClaude,
+    /// Show the settings.
+    ShowSettings,
+    /// Close the settings.
+    CloseSettings,
+    /// Whether Timesaver may watch how fast Knowlify works.
+    Monitor(bool),
     /// Choose Samsung Notes files to import.
     PickImport,
     /// Import these files.
@@ -197,6 +205,8 @@ pub struct App {
     pub(crate) cursor: Option<usize>,
     /// The window about Claude Code.
     pub(crate) claude: Option<Claude>,
+    /// The settings are shown.
+    pub(crate) show_settings: bool,
     connecting: Option<mpsc::Receiver<Result<(), String>>>,
     pub(crate) import: Option<Import>,
     import_picker: Option<mpsc::Receiver<Vec<PathBuf>>>,
@@ -228,6 +238,7 @@ impl App {
             may_quit: false,
             cursor: None,
             claude: None,
+            show_settings: false,
             connecting: None,
             import: None,
             import_picker: None,
@@ -415,6 +426,14 @@ impl App {
             Action::ShowClaude => self.claude = Some(Claude::Ask),
             Action::ConnectClaude => self.connect_claude(),
             Action::CloseClaude => self.claude = None,
+            Action::ShowSettings => self.show_settings = true,
+            Action::CloseSettings => self.show_settings = false,
+            Action::Monitor(on) => {
+                monitor::set(on);
+                if let Some(settings) = self.settings.clone() {
+                    self.send(Command::RememberMonitor(settings, on));
+                }
+            }
             Action::PickImport => self.pick_import(),
             Action::Import(files) => {
                 if self.vault.is_some() && !files.is_empty() {
@@ -662,6 +681,10 @@ impl App {
                     self.found = found;
                 }
             }
+            Reply::MonitorRemembered(Ok(())) => {}
+            Reply::MonitorRemembered(Err(e)) => {
+                self.notice = Some(format!("Knowlify cannot remember this setting: {e}"));
+            }
             Reply::NotRemembered(e) => {
                 self.notice = Some(format!(
                     "Knowlify cannot remember this folder for the next start: {e}"
@@ -884,7 +907,6 @@ impl App {
         next
     }
 
-    /// Goes on with closing or changing the vault once every note is saved.
     /// Hands the next file to the worker, unless it is still busy with one.
     fn import_next(&mut self) {
         let Some(import) = self.import.as_mut().filter(|i| !i.running) else {
@@ -896,6 +918,7 @@ impl App {
         }
     }
 
+    /// Goes on with closing or changing the vault once every note is saved.
     fn try_leave(&mut self) {
         if self.import.as_ref().is_some_and(|i| i.waiting() > 0) {
             // The rest would be missing without a word. The dialog shows how far it is.
@@ -920,6 +943,10 @@ impl App {
 
     /// Draws one frame and does what the user asked for in it.
     pub fn frame(&mut self, ui: &mut egui::Ui) {
+        monitor::thread("Window");
+        // The time between two frames is mostly waiting for the user, so the work has its own bar.
+        frame_mark!();
+        zone!("Frame");
         let ctx = ui.ctx().clone();
         self.drain();
         let (now, focused, close) = ctx.input(|i| {
