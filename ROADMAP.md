@@ -68,7 +68,7 @@ edits the same notes. Both use `knowlify-core`.
 - [x] Versioned file format for pen notes, one file per note: strokes with pressure, pages, undo and redo,
       merging two versions; old files keep loading (stored sample file)
 - [ ] The format holds typed text, images and PDF pages too
-- [ ] The vault lists, creates and saves pen notes beside the `.md` files, as safely as those
+- [x] The vault lists, creates and saves pen notes beside the `.md` files, as safely as those
 - [ ] Desktop shows handwritten notes, and can write and erase with mouse or pen
 
 ### T2 – Samsung Notes import

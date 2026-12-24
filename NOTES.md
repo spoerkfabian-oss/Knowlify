@@ -42,7 +42,7 @@
 - Search ignores case, treats `ß` as `ss` and matches both ways of storing an umlaut. `ö` is not `o`.
 - `#a` also finds `#a/b`. A tag needs at least one character that is not a digit.
 - The scanner skips symbolic links and hidden files and folders (`.git`, `.obsidian`).
-- Notes over 5 MiB are listed but not opened or searched.
+- Text notes over 5 MiB and pen notes over 256 MiB are listed but not opened or searched.
 - Undo is our own (per note), not the text field's, so it can never mix up two notes.
 - Characters the built-in font lacks (emoji, other scripts) come from the system's fonts.
 - Backlinks and `[[links]]` are not parsed yet; that starts with phase 2.
@@ -56,6 +56,9 @@
 - Pen notes: format in `ARCHITECTURE.md`. A finished stroke is never changed, only erased. Measured
   2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
   The tablet is slower, so saving must not happen on its UI thread.
+
+- Creating a note where the file system cannot rename without replacing (probably Android's shared storage):
+  the name is first taken with an empty file, then replaced. A crash in between leaves an empty file.
 
 ## Open issues
 - Between the last comparison and the rename, another program could still write the file. The gap is

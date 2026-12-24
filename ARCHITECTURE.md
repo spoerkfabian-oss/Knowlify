@@ -5,7 +5,7 @@
 ```
 crates/
 ├─ knowlify-core/   # data and rules, no window, no network
-│  ├─ path.rs       # NotePath: the only way to name a note; rules for new names
+│  ├─ path.rs       # NotePath: the only way to name a note (`.md` or `.knowlify`); rules for new names
 │  ├─ text.rs       # fold(): makes text comparable (case, umlauts)
 │  ├─ parse.rs      # finds #tags in Markdown
 │  ├─ index.rs      # Index: search by words and tags; Query
