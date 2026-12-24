@@ -7,21 +7,26 @@ crates/
 ├─ knowlify-core/   # data and rules, no window, no network
 │  ├─ path.rs       # NotePath: the only way to name a note; rules for new names
 │  ├─ text.rs       # fold(): makes text comparable (case, umlauts)
-│  ├─ parse.rs      # finds #tags in Markdown
+│  ├─ parse.rs      # finds #tags and [[links]] in Markdown
 │  ├─ index.rs      # Index: search by words and tags; Query
 │  ├─ ink.rs        # Notebook: an open pen note (ink/model.rs, ink/file.rs, ink/notebook.rs)
 │  ├─ document.rs   # Document: text, undo/redo, line endings, saved state
+│  ├─ settings.rs   # remembers the last vault
 │  └─ vault.rs      # Vault: scan, read, create, atomic save. The only code that touches notes on disk
+├─ knowlify-cli/    # binary `knowlify-cli`: command line and MCP server for Claude Code
+│  ├─ notes.rs      # Notes: the vault with its texts; search, links, safe changes
+│  ├─ tools.rs      # the tools, one table for both ways in
+│  ├─ mcp.rs        # JSON-RPC over standard input and output
+│  └─ main.rs       # command line, connect-claude
 └─ knowlify-app/    # the window (egui/eframe), binary `knowlify`
    ├─ worker.rs     # one thread that owns Vault and Index; commands in, answers out
    ├─ app.rs        # App (tests in app/tests.rs): open documents, takes in answers, execute(Action)
    ├─ view.rs       # drawing; returns Actions
-   ├─ settings.rs   # remembers the last vault
    ├─ demo.rs       # --demo: a made-up vault in a private cache folder
    └─ main.rs       # command line, window, screenshot
 ```
 
-Dependencies point one way: `knowlify-app` → `knowlify-core`.
+Dependencies point one way: `knowlify-app` → `knowlify-core` ← `knowlify-cli`.
 
 ## Data flow
 
@@ -49,6 +54,13 @@ One ZIP file per note, version 1:
   equal, kept beats erased. Both devices get the same bytes.
 - Unknown fields, items and parts are kept. A higher `version`, or anything in `needs`, means that the
   file is not opened, so an old program can never damage it.
+
+## Command line and MCP
+
+`knowlify-cli` works on the files, whether the window is open or not. It writes only through
+`Vault::save` and `Vault::create`, so a change by another program is never overwritten. If the window
+has unsaved text in the same note, it notices on its next save and asks. An assistant can replace a
+whole note only with the `version` it got by reading all of it. There is no tool to delete or rename.
 
 ## Rules
 

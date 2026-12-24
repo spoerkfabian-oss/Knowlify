@@ -21,6 +21,19 @@ On Linux: `sudo apt install libxkbcommon-dev libwayland-dev`.
 
 The tablet app (so far a pen test that saves nothing) is in [android/](android/README.md).
 
+## Claude Code and the command line
+
+`knowlify-cli` lets Claude Code (or another assistant that speaks MCP) search, read, create and edit
+your notes. Once per computer, after opening your notes folder in Knowlify:
+
+```sh
+cargo run --release -p knowlify-cli -- connect-claude
+```
+
+Then start a new Claude Code session and ask it about your notes. What Claude reads is sent to
+Anthropic like the rest of the conversation. The same tools work by hand; `knowlify-cli help` lists
+them. Notes cannot be deleted or renamed this way.
+
 ## Development
 
 Rules: [CLAUDE.md](CLAUDE.md). Structure: [ARCHITECTURE.md](ARCHITECTURE.md). Decisions: [NOTES.md](NOTES.md).

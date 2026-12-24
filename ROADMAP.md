@@ -8,6 +8,7 @@
 | 2 | Live preview, links, backlinks, tags | open |
 | 3 | Infinite canvas | open |
 | 4 | Suite links and comfort | open |
+| 4b | Command line and Claude Code (MCP) | in progress, by the owner's wish ahead of its turn |
 | 5 | Installers and automatic updates | open |
 | T1–T4 | Tablet, handwriting, Samsung Notes import, sync | next, before 1b–5; first try-out: writing with the pen on the tablet |
 
@@ -53,6 +54,13 @@ A phase starts only when every box of the phase before it is ticked.
 - [ ] Links to project files of the other suite apps open the right app
 - [ ] Vault changes are noticed without pressing F5
 - [ ] Settings: font size, light and dark
+
+## Phase 4b – Command line and Claude Code (MCP)
+- [x] `knowlify-cli`: search, read, tags, links, create, append, edit, replace; the same tools over MCP
+- [x] A note changed by others is never overwritten; line endings survive (tested)
+- [x] `connect-claude` adds it to Claude Code
+- [ ] A button in the window does the same; the installers contain `knowlify-cli`
+- [ ] Pen notes: list them and read their typed text
 
 ## Phase 5 – Installers and automatic updates
 - [ ] `Knowlify-setup.exe`, `Knowlify-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`

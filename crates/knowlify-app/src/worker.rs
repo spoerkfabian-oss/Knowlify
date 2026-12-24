@@ -13,7 +13,7 @@ use knowlify_core::index::{Index, Query};
 use knowlify_core::path::NotePath;
 use knowlify_core::vault::{FileStamp, ReadError, SaveError, Scan, ScanItem, Vault, VaultError};
 
-use crate::settings;
+use knowlify_core::settings;
 
 /// While scanning, the visible list is refreshed after this many files.
 const REFRESH_EVERY: usize = 500;

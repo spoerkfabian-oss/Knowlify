@@ -1,0 +1,20 @@
+[package]
+name = "knowlify-cli"
+description = "Knowlify: notes from the command line, and the MCP server for Claude Code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+knowlify-core.workspace = true
+anyhow.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

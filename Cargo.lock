@@ -1500,6 +1500,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "knowlify-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "knowlify-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "knowlify-core"
 version = "0.1.0"
 dependencies = [

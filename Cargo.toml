@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/knowlify-core", "crates/knowlify-app"]
+members = ["crates/knowlify-core", "crates/knowlify-app", "crates/knowlify-cli"]
 
 [workspace.package]
 version = "0.1.0"

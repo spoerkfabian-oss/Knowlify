@@ -1,19 +1,53 @@
-//! Finding `#tags` in Markdown.
+//! Finding `#tags` and `[[links]]` in Markdown.
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_normalization::char::is_combining_mark;
+
+fn options() -> Options {
+    Options::ENABLE_WIKILINKS
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+}
+
+/// The notes a note names in `[[links]]`, in order of appearance, each once: `Plan` for
+/// `[[Plan#Goals|the plan]]`. Links in code do not count.
+pub fn links(markdown: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for event in Parser::new_ext(markdown, options()) {
+        let Event::Start(
+            Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }
+            | Tag::Image {
+                link_type,
+                dest_url,
+                ..
+            },
+        ) = event
+        else {
+            continue;
+        };
+        if !matches!(link_type, LinkType::WikiLink { .. }) {
+            continue;
+        }
+        let name = dest_url.split('#').next().unwrap_or_default().trim();
+        if !name.is_empty() && !found.iter().any(|f| f == name) {
+            found.push(name.to_owned());
+        }
+    }
+    found
+}
 
 /// The tags of a note without `#`, in order of appearance, each spelling once.
 /// `#` inside code, links, headings' own marks or words does not count.
 pub fn tags(markdown: &str) -> Vec<String> {
-    let options = Options::ENABLE_WIKILINKS
-        | Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
     let mut found: Vec<String> = Vec::new();
     let mut skip = 0_u32;
-    for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
+    for (event, range) in Parser::new_ext(markdown, options()).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(_) | Tag::MetadataBlock(_)) => skip += 1,
             Event::End(TagEnd::CodeBlock | TagEnd::MetadataBlock(_)) => skip -= 1,
@@ -54,6 +88,13 @@ fn tag_at(source: &str, at: usize) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_name_notes() {
+        let text =
+            "[[Plan]] [[Games/Idea#Goals|the idea]] ![[Plan]] `[[code]]` [web](x.md) [[#here]]";
+        assert_eq!(links(text), ["Plan", "Games/Idea"]);
+    }
 
     #[test]
     fn tags_in_text_lists_and_headings() {

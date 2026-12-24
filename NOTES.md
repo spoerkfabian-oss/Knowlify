@@ -24,6 +24,8 @@
   writes the whole file, and damage can hit the whole note.
 - 2026-12-23: On the tablet the notes lie visibly in `Documents/Knowlify` and survive uninstalling; the app
   asks once for access to all files.
+- 2026-12-23: Every suite session builds the MCP server for its own program. This one was built by "Rust
+  Wissens-Notizbuch Projekt-Setup"; everything else stays with "Knowlify mit Samsung-Notes-Import".
 
 ## Contracts with the other suite apps
 - Creative Hub (from its `NOTES.md` and catalog): program `Knowlify.exe` / `knowlify`; folders
@@ -38,6 +40,9 @@
 - Command line for other apps: `knowlify --vault <folder> --open <note path inside the vault>`.
 
 ## Technical decisions
+- `knowlify-cli` works on the files instead of talking to the window: it needs no running program, and the
+  window already handles changes by others. The window shows them after F5 (phase 4 makes that automatic).
+- `knowlify-cli` cannot see pen notes yet, because the vault does not list them (T1).
 - Autosave 2 s after the last edit, on Ctrl+S, and when switching notes.
 - Search ignores case, treats `ß` as `ss` and matches both ways of storing an umlaut. `ö` is not `o`.
 - `#a` also finds `#a/b`. A tag needs at least one character that is not a digit.

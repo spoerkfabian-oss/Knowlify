@@ -9,8 +9,9 @@ use std::sync::mpsc;
 
 use anyhow::{bail, Context as _};
 use knowlify_app::app::{Action, App};
-use knowlify_app::{demo, settings};
+use knowlify_app::demo;
 use knowlify_core::path::NotePath;
+use knowlify_core::settings;
 
 /// The command line.
 #[derive(Debug, Default)]
