@@ -59,12 +59,12 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] `knowlify-cli`: search, read, tags, links, create, append, edit, replace; the same tools over MCP
 - [x] A note changed by others is never overwritten; line endings survive (tested)
 - [x] `connect-claude` adds it to Claude Code
-- [ ] A button in the window does the same; the installers contain `knowlify-cli`
+- [x] A button in the window does the same; the installers contain `knowlify-cli`
 - [ ] Pen notes: read their typed text (they are listed already)
 
 ## Phase 5 – Installers and automatic updates
-- [ ] `Knowlify-setup.exe`, `Knowlify-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`
-- [ ] `build.txt` next to the program (contract with Creative Hub)
+- [x] `Knowlify-setup.exe`, `Knowlify-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`
+- [x] `build.txt` next to the program (contract with Creative Hub)
 - [ ] The program updates itself (guide, section 7)
 
 ## Tablet track (owner's wish of 2026-12-23: like Samsung Notes, on Tab S6 Lite, Zorin and Windows)

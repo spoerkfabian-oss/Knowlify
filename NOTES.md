@@ -68,6 +68,10 @@
   the name is first taken with an empty file, then replaced. A crash in between leaves an empty file.
 
 ## Open issues
+- The installers are not signed: Windows warns before the first start. Uninstalling leaves the entry
+  `knowlify` in Claude Code (`claude mcp remove --scope user knowlify` takes it out).
+- The installer's window was never looked at on a real Windows computer; CI installs, updates and
+  uninstalls it silently.
 - Between the last comparison and the rename, another program could still write the file. The gap is
   tiny but cannot be closed completely.
 - A drive that is unplugged but leaves its empty mount folder behind looks like an emptied vault. "Save it
@@ -77,6 +81,8 @@
   review, confirmed in `Vault::look`; low risk, open).
 
 ## History
+- 2026-12-24: Musiton's look, the button for Claude Code, installers (`installer.yml`). Lesson: an update
+  must end `knowlify-cli.exe` first, because Claude Code keeps it running and Windows locks it.
 - 2026-12-23: pen test: dark mode, and five findings of the review fixed (crash at some window widths, resting
   palm, Samsung's pen button, turning while writing, undo of quick strokes). The pen button is untested: only
   a real Samsung tablet sends those events.

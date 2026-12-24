@@ -4,6 +4,7 @@ on:
   push:
     # The default branch: what is published there reaches the owner.
     branches: [claude/bold-franklin-ac2ko0]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 concurrency:
