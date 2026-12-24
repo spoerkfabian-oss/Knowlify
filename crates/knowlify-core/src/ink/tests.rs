@@ -308,3 +308,45 @@ fn measure_a_long_note() {
     Notebook::from_bytes(&bytes).unwrap();
     println!("read: {:?}", start.elapsed());
 }
+
+#[test]
+fn typed_text_and_new_pages_survive() {
+    let text = TextBox::new([10, -5], 900, 400, [1, 2, 3, 255], "Hé\n\"x\"".to_owned());
+    let page = NewPage {
+        width: A4_WIDTH,
+        height: Some(29_700),
+        background: Background::new("ruled", 800),
+        items: vec![Body::Text(text), Body::Stroke(line(0, 900).into())],
+    };
+    let note = Notebook::from_pages(vec![page.clone(), page], 77).unwrap();
+    let again = reopen(&note);
+    assert_eq!(again.pages(), note.pages());
+    assert_eq!(again.pages().len(), 2);
+    let items: Vec<_> = again.pages()[0].items().collect();
+    assert!(matches!(&items[0].body, Body::Text(t) if t.text.starts_with("Hé")));
+    assert_eq!(items[0].at, 77);
+}
+
+#[test]
+fn text_of_another_version_is_kept() {
+    let note = Notebook::from_pages(
+        vec![NewPage {
+            width: A4_WIDTH,
+            height: None,
+            background: Background::blank(),
+            items: vec![Body::Text(TextBox::new(
+                [1, 2],
+                3,
+                4,
+                [0; 4],
+                "abc".to_owned(),
+            ))],
+        }],
+        0,
+    );
+    let mut page = serde_json::to_value(note.unwrap().pages()[0]).unwrap();
+    page["items"][0]["size"] = json!("huge");
+    page["items"][0]["font"] = json!("new");
+    let read: Page = serde_json::from_value(page.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), page);
+}

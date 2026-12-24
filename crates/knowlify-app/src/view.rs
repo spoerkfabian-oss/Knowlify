@@ -6,9 +6,9 @@ use egui::text::{CCursor, CCursorRange};
 use egui::{Align, Color32, Key, KeyboardShortcut, Layout, Modifiers, RichText, TextEdit};
 use knowlify_core::path::{NoteKind, NotePath};
 
-use crate::app::{Action, App, NewNote, OpenNote, Problem};
+use crate::app::{Action, App, Import, NewNote, OpenNote, Problem};
 use crate::claude::Claude;
-use crate::look;
+use crate::{look, pen_view};
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -39,6 +39,18 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
                     editor(ui, app, path, note, &mut actions);
                 }
             }
+            (Some(_), None) if app.pen.is_some() => {
+                if let Some((path, note)) = &app.pen {
+                    ui.horizontal(|ui| {
+                        ui.heading(path.title());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.weak("Pen note, only to look at here");
+                        });
+                    });
+                    ui.separator();
+                    pen_view::show(ui, path, note);
+                }
+            }
             (Some(_), None) => {
                 ui.centered_and_justified(|ui| {
                     ui.weak("Click a note on the left, or create one with “New note”.");
@@ -53,6 +65,9 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
     }
     if let Some(claude) = &app.claude {
         claude_dialog(ui.ctx(), claude, &mut actions);
+    }
+    if let Some(import) = &app.import {
+        import_dialog(ui.ctx(), import, &mut actions);
     }
     if let Some(unsaved) = app.blocking_leave() {
         leave_dialog(ui.ctx(), app, &unsaved, &mut actions);
@@ -158,6 +173,13 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
         if ui.button("Open folder…").clicked() {
             actions.push(Action::PickFolder);
         }
+        let import = ui.button("Import…");
+        if import
+            .on_hover_text("Bring in notes from Samsung Notes")
+            .clicked()
+        {
+            actions.push(Action::PickImport);
+        }
     });
     let mut search = app.search.clone();
     let field = TextEdit::singleline(&mut search)
@@ -204,7 +226,9 @@ fn list_row(ui: &mut egui::Ui, app: &App, path: &NotePath, height: f32, actions:
         let folder = format!("  {}", path.folder());
         add(&mut label, &folder, ui.visuals().weak_text_color());
     }
-    let selected = app.current.as_ref() == Some(path);
+    let shown = app.current.as_ref();
+    let shown = shown.or(app.pen.as_ref().map(|(pen, _)| pen));
+    let selected = shown == Some(path);
     let row = egui::Button::selectable(selected, label)
         .truncate()
         .min_size(egui::vec2(ui.available_width(), height));
@@ -401,6 +425,49 @@ fn claude_dialog(ctx: &egui::Context, claude: &Claude, actions: &mut Vec<Action>
     });
     if modal.should_close() {
         actions.push(Action::CloseClaude);
+    }
+}
+
+fn import_dialog(ctx: &egui::Context, import: &Import, actions: &mut Vec<Action>) {
+    let modal = egui::Modal::new(egui::Id::unique("import")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        ui.heading("Import from Samsung Notes");
+        if import.waiting() > 0 {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(format!("{} files to go, please wait…", import.waiting()));
+            });
+        }
+        let complete = import.done.iter().filter(|(_, lost)| lost.is_empty());
+        match (import.done.len(), complete.count()) {
+            (0, _) => {}
+            (all, complete) => {
+                ui.label(format!(
+                    "{all} imported into the folder “Samsung Notes”, {complete} of them completely."
+                ));
+            }
+        }
+        let list = egui::ScrollArea::vertical().max_height(300.0);
+        list.show(ui, |ui| {
+            for (file, reason) in &import.failed {
+                let text = format!("{file}: {reason}");
+                ui.colored_label(ui.visuals().warn_fg_color, text);
+            }
+            for (path, lost) in import.done.iter().filter(|(_, lost)| !lost.is_empty()) {
+                let lost: Vec<String> = lost.iter().map(|(what, n)| what.describe(*n)).collect();
+                ui.label(format!("{}: without {}", path.title(), lost.join(", ")));
+            }
+        });
+        if import.waiting() == 0 {
+            ui.label("Keep the notes in Samsung Notes until you have checked them here.");
+            ui.add_space(4.0);
+            if ui.button("Close").clicked() {
+                actions.push(Action::CloseImport);
+            }
+        }
+    });
+    if modal.should_close() {
+        actions.push(Action::CloseImport);
     }
 }
 

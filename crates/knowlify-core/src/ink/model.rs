@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
@@ -64,6 +65,24 @@ impl Background {
         Background {
             kind: "ruled".to_owned(),
             spacing: Some(840),
+            extra: Extra::new(),
+        }
+    }
+
+    /// Paper with nothing on it.
+    pub fn blank() -> Self {
+        Background {
+            kind: "blank".to_owned(),
+            spacing: None,
+            extra: Extra::new(),
+        }
+    }
+
+    /// Paper of this kind with this distance between lines or dots.
+    pub fn new(kind: &str, spacing: u32) -> Self {
+        Background {
+            kind: kind.to_owned(),
+            spacing: Some(spacing),
             extra: Extra::new(),
         }
     }
@@ -129,6 +148,8 @@ pub struct Item {
 pub enum Body {
     /// Handwriting. Shared, so copying a whole note to save it in the background is quick.
     Stroke(Arc<Stroke>),
+    /// Typed text.
+    Text(TextBox),
     /// It was erased. Remembered, so it does not come back from another device. Holds
     /// what a newer version added.
     Erased(Map<String, Value>),
@@ -140,6 +161,61 @@ impl Body {
     pub(super) fn is_erased(&self) -> bool {
         matches!(self, Body::Erased(_))
     }
+}
+
+/// Typed text on a page. Lines are broken to fit the width; `\n` starts a new one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextBox {
+    /// Left border.
+    pub x: i32,
+    /// Top border.
+    pub y: i32,
+    /// Width.
+    pub width: u32,
+    /// Size of the letters.
+    pub size: u32,
+    /// Red, green, blue and opacity, written as `rrggbbaa`.
+    #[serde(serialize_with = "write_color", deserialize_with = "read_color")]
+    pub color: [u8; 4],
+    /// The text.
+    pub text: String,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+impl TextBox {
+    /// A new one with its top left corner at `place`.
+    pub fn new(place: [i32; 2], width: u32, size: u32, color: [u8; 4], text: String) -> Self {
+        TextBox {
+            x: place[0],
+            y: place[1],
+            width,
+            size,
+            color,
+            text,
+            extra: Extra::new(),
+        }
+    }
+}
+
+fn color_text(color: [u8; 4]) -> String {
+    color.iter().map(|c| format!("{c:02x}")).collect()
+}
+
+fn parse_color(text: &str) -> Result<[u8; 4], &'static str> {
+    (text.len() == 8)
+        .then(|| u32::from_str_radix(text, 16).ok())
+        .flatten()
+        .map(u32::to_be_bytes)
+        .ok_or("not a valid colour")
+}
+
+fn write_color<S: Serializer>(color: &[u8; 4], to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(&color_text(*color))
+}
+
+fn read_color<'de, D: Deserializer<'de>>(from: D) -> Result<[u8; 4], D::Error> {
+    parse_color(&String::deserialize(from)?).map_err(D::Error::custom)
 }
 
 /// What a stroke was written with.
@@ -233,7 +309,7 @@ impl From<Stroke> for StrokeFile {
     fn from(s: Stroke) -> Self {
         StrokeFile {
             tool: s.tool,
-            color: s.color.iter().map(|c| format!("{c:02x}")).collect(),
+            color: color_text(s.color),
             width: s.width,
             x: differences(&s.points, |p| p.x),
             y: differences(&s.points, |p| p.y),
@@ -248,10 +324,7 @@ impl TryFrom<StrokeFile> for Stroke {
     type Error = &'static str;
 
     fn try_from(f: StrokeFile) -> Result<Self, Self::Error> {
-        let color = (f.color.len() == 8)
-            .then(|| u32::from_str_radix(&f.color, 16).ok())
-            .flatten()
-            .ok_or("not a valid colour")?;
+        let color = parse_color(&f.color)?;
         if [f.y.len(), f.p.len(), f.t.len()] != [f.x.len(); 3] {
             return Err("a stroke's lists differ in length");
         }
@@ -267,7 +340,7 @@ impl TryFrom<StrokeFile> for Stroke {
             .collect();
         Ok(Stroke {
             tool: f.tool,
-            color: color.to_be_bytes(),
+            color,
             width: f.width,
             points,
             extra: f.extra,
@@ -321,6 +394,14 @@ impl TryFrom<Box<RawValue>> for Item {
                     .retain(|key, _| key != "type" && !HEAD_KEYS.contains(&key.as_str()));
                 Body::Stroke(Arc::new(stroke))
             }
+            Some("text") => {
+                let mut fields = rest()?;
+                fields.remove("type");
+                match serde_json::from_value(Value::Object(fields)) {
+                    Ok(text) => Body::Text(text),
+                    Err(_) => Body::Unknown(rest()?),
+                }
+            }
             _ => Body::Unknown(rest()?),
         };
         Ok(Item {
@@ -343,6 +424,12 @@ impl From<Item> for Map<String, Value> {
             Body::Erased(extra) => {
                 map = extra;
                 Some("erased")
+            }
+            Body::Text(text) => {
+                if let Ok(Value::Object(fields)) = serde_json::to_value(text) {
+                    map = fields;
+                }
+                Some("text")
             }
             Body::Stroke(stroke) => {
                 // A stroke is made of numbers and texts only, which always fit into JSON.

@@ -75,14 +75,17 @@ edits the same notes. Both use `knowlify-core`.
 ### T1 – Handwriting in the core and on the desktop
 - [x] Versioned file format for pen notes, one file per note: strokes with pressure, pages, undo and redo,
       merging two versions; old files keep loading (stored sample file)
-- [ ] The format holds typed text, images and PDF pages too
+- [x] The format holds typed text
+- [ ] The format holds images and PDF pages too
 - [x] The vault lists, creates and saves pen notes beside the `.md` files, as safely as those
-- [ ] Desktop shows handwritten notes, and can write and erase with mouse or pen
+- [x] Desktop shows handwritten notes
+- [ ] Desktop can write and erase with mouse or pen
 
 ### T2 – Samsung Notes import
-- [ ] Reads exported `.sdocx` files (many at once): handwriting, typed text, images
-- [ ] What cannot be read is listed; the original file is never changed
-- [ ] Only MIT/Apache-licensed sources are used (`sdocx2pdf`, `samsung-notes-format`), not the GPL `sdocx` crate
+- [x] Reads exported `.sdocx` files (many at once): handwriting, typed text
+- [ ] Pictures, PDF pages, shapes, tape, groups, colours in typed text (needs the format first, see T1)
+- [x] What cannot be read is listed; the original file is never changed
+- [x] Only MIT/Apache-licensed sources are used (`sdocx2pdf`, `samsung-notes-format`), not the GPL `sdocx` crate
 
 ### T3 – Android app for the Tab S6 Lite
 - [ ] Pen with pressure and little delay; palm on the screen does not write; eraser, colours, marker

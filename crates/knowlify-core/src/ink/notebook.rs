@@ -43,7 +43,57 @@ pub struct Notebook {
     redo: Vec<Step>,
 }
 
+/// A page for [`Notebook::from_pages`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewPage {
+    /// Width.
+    pub width: u32,
+    /// Height; `None` = endless.
+    pub height: Option<u32>,
+    /// The paper.
+    pub background: Background,
+    /// What is on it, from bottom to top.
+    pub items: Vec<Body>,
+}
+
 impl Notebook {
+    /// A new note with these pages, made at the time `at` (milliseconds since 1970).
+    pub fn from_pages(pages: Vec<NewPage>, at: i64) -> Result<Self, InkError> {
+        let mut head = Head::new(Id::random()?);
+        let mut made = BTreeMap::new();
+        for (pos, new) in (0..).zip(pages) {
+            let mut page = Page::endless(Id::random()?);
+            page.width = new.width;
+            page.height = new.height;
+            page.background = new.background;
+            for (above, body) in (0..).zip(new.items) {
+                page.items.push(Item {
+                    id: Id::random()?,
+                    rev: 1,
+                    at: at.saturating_add(above),
+                    body,
+                });
+            }
+            head.pages.push(PageEntry {
+                id: page.id.clone(),
+                pos,
+                rev: 1,
+                deleted: false,
+                extra: serde_json::Map::new(),
+            });
+            made.insert(page.id.clone(), page);
+        }
+        Ok(Notebook {
+            content: Content {
+                head,
+                pages: made,
+                other: BTreeMap::new(),
+            },
+            undo: Vec::new(),
+            redo: Vec::new(),
+        })
+    }
+
     /// A new note with one empty endless page.
     pub fn new() -> Result<Self, InkError> {
         let page = Page::endless(Id::random()?);

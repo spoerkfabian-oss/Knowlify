@@ -4,13 +4,16 @@
 //! window never waits for a scan and a scan never puts an old text over a newer save.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::Arc;
 
 use knowlify_core::document::decode;
 use knowlify_core::index::{Index, Query};
+use knowlify_core::ink::Notebook;
 use knowlify_core::path::{NoteKind, NotePath};
+use knowlify_core::samsung::{self, Losses};
 use knowlify_core::vault::{FileStamp, ReadError, SaveError, Scan, ScanItem, Vault, VaultError};
 
 use knowlify_core::settings;
@@ -20,6 +23,9 @@ const REFRESH_EVERY: usize = 500;
 
 /// Highest number tried for `Plan (copy 7).md`.
 const MAX_COPIES: u32 = 99;
+
+/// The folder in the vault for notes from Samsung Notes.
+const SAMSUNG_FOLDER: &str = "Samsung Notes";
 
 /// What the window asks for.
 #[derive(Debug)]
@@ -41,6 +47,10 @@ pub enum Command {
     Create(NotePath, Arc<[u8]>),
     /// Write `bytes` beside the note under a free name.
     SaveCopy(NotePath, Arc<[u8]>),
+    /// Read a pen note.
+    ReadPen(NotePath),
+    /// Add this Samsung Notes file to the vault. The file itself stays as it is.
+    Import(PathBuf),
     /// Remember the vault in this settings folder for the next start.
     Remember(PathBuf),
     /// Show the notes matching this search from now on.
@@ -64,6 +74,11 @@ pub enum Reply {
     Saved(NotePath, Result<Arc<[u8]>, SaveError>),
     /// Result of [`Command::Create`]; the bytes now in the file.
     Created(NotePath, Result<Arc<[u8]>, SaveError>),
+    /// Result of [`Command::ReadPen`]; or what to tell the user.
+    ReadPen(NotePath, Result<Box<Notebook>, String>),
+    /// Result of [`Command::Import`]: the file's name; the new note and what is missing in it, or
+    /// why it did not work.
+    Imported(String, Result<(NotePath, Losses), String>),
     /// Result of [`Command::SaveCopy`]: the original note, the bytes, and the copy's name.
     Copied(NotePath, Arc<[u8]>, Result<NotePath, SaveError>),
 }
@@ -177,6 +192,19 @@ impl State {
                 let result = self.save_copy(&note, &bytes);
                 (self.reply)(Reply::Copied(note, bytes, result));
             }
+            Command::ReadPen(note) => {
+                let result = self.vault.read(&note).map_err(|e| e.to_string());
+                let result = result.and_then(|(bytes, _)| {
+                    let notebook = Notebook::from_bytes(&bytes).map_err(|e| e.to_string())?;
+                    Ok(Box::new(notebook))
+                });
+                (self.reply)(Reply::ReadPen(note, result));
+            }
+            Command::Import(file) => {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                let result = self.import(&file);
+                (self.reply)(Reply::Imported(name.into_owned(), result));
+            }
             Command::Remember(settings) => {
                 if let Err(e) = settings::remember_vault(&settings, self.vault.root()) {
                     (self.reply)(Reply::NotRemembered(e.to_string()));
@@ -211,6 +239,20 @@ impl State {
             NoteKind::Pen => String::new(),
         };
         self.index.upsert(note.clone(), stamp, &text);
+    }
+
+    fn import(&mut self, file: &Path) -> Result<(NotePath, Losses), String> {
+        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        let open = File::open(file).map_err(|e| e.to_string())?;
+        let new = samsung::import(open, &name, SAMSUNG_FOLDER).map_err(|e| e.to_string())?;
+        let bytes: Arc<[u8]> = new.bytes.into();
+        let path = match self.vault.create(&new.path, &bytes) {
+            Err(SaveError::Exists) => self.save_copy(&new.path, &bytes),
+            result => self
+                .written(&new.path, bytes.clone(), result)
+                .map(|_| new.path),
+        };
+        path.map(|path| (path, new.lost)).map_err(|e| e.to_string())
     }
 
     fn save_copy(&mut self, note: &NotePath, bytes: &Arc<[u8]>) -> Result<NotePath, SaveError> {

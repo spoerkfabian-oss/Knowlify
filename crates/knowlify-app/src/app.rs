@@ -1,13 +1,15 @@
 //! The window's state: open notes, search results, and everything an [`Action`] does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
 
 use knowlify_core::document::Document;
+use knowlify_core::ink::Notebook;
 use knowlify_core::path::{NoteKind, NotePath};
+use knowlify_core::samsung::Losses;
 use knowlify_core::vault::{ReadError, SaveError};
 
 use crate::claude::{self, Claude};
@@ -77,6 +79,12 @@ pub enum Action {
     ConnectClaude,
     /// Close the window about Claude Code.
     CloseClaude,
+    /// Choose Samsung Notes files to import.
+    PickImport,
+    /// Import these files.
+    Import(Vec<PathBuf>),
+    /// Close the report about the import.
+    CloseImport,
 }
 
 /// Why a note is not saved by itself at the moment. The user decides.
@@ -126,6 +134,27 @@ pub struct NewNote {
     pub error: Option<String>,
 }
 
+/// An import from Samsung Notes.
+#[derive(Debug, Default)]
+pub struct Import {
+    /// Files whose turn is still to come. Only one at a time goes to the worker, so that saving a
+    /// note never waits for all of them.
+    queue: VecDeque<PathBuf>,
+    /// The worker is busy with a file.
+    running: bool,
+    /// The new notes, with what is missing in each.
+    pub done: Vec<(NotePath, Losses)>,
+    /// Files that could not be imported, with the reason.
+    pub failed: Vec<(String, String)>,
+}
+
+impl Import {
+    /// How many files are not done yet.
+    pub fn waiting(&self) -> usize {
+        self.queue.len() + usize::from(self.running)
+    }
+}
+
 /// What happens once every note is saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Leaving {
@@ -146,6 +175,8 @@ pub struct App {
     pub(crate) notes: HashMap<NotePath, OpenNote>,
     /// The shown note; always in `notes`.
     pub(crate) current: Option<NotePath>,
+    /// The pen note shown while there is no `current`.
+    pub(crate) pen: Option<(NotePath, Box<Notebook>)>,
     /// The note that will be shown once it is read.
     loading: Option<NotePath>,
     pub(crate) search: String,
@@ -163,6 +194,8 @@ pub struct App {
     /// The window about Claude Code.
     pub(crate) claude: Option<Claude>,
     connecting: Option<mpsc::Receiver<Result<(), String>>>,
+    pub(crate) import: Option<Import>,
+    import_picker: Option<mpsc::Receiver<Vec<PathBuf>>>,
     picker: Option<mpsc::Receiver<Option<PathBuf>>>,
     /// Folder for settings; `None` = remember nothing.
     settings: Option<PathBuf>,
@@ -178,6 +211,7 @@ impl App {
             worker: None,
             notes: HashMap::new(),
             current: None,
+            pen: None,
             loading: None,
             search: String::new(),
             found: Vec::new(),
@@ -190,6 +224,8 @@ impl App {
             cursor: None,
             claude: None,
             connecting: None,
+            import: None,
+            import_picker: None,
             picker: None,
             settings,
             screenshot: None,
@@ -207,6 +243,8 @@ impl App {
     pub fn open_vault(&mut self, root: PathBuf) {
         self.notes.clear();
         self.current = None;
+        self.pen = None;
+        self.import = None;
         self.loading = None;
         self.search.clear();
         self.found.clear();
@@ -270,6 +308,13 @@ impl App {
             }
         }
         self.loading = None;
+        if let Some(import) = self.import.as_mut().filter(|i| i.waiting() > 0) {
+            let rest = import.waiting();
+            import.queue.clear();
+            import.running = false;
+            let what = format!("{rest} files");
+            import.failed.push((what, WORKER_LOST.to_owned()));
+        }
         self.notice = Some(WORKER_LOST.to_owned());
         for note in self.notes.values_mut().filter(|n| n.saving) {
             note.saving = false;
@@ -365,6 +410,17 @@ impl App {
             Action::ShowClaude => self.claude = Some(Claude::Ask),
             Action::ConnectClaude => self.connect_claude(),
             Action::CloseClaude => self.claude = None,
+            Action::PickImport => self.pick_import(),
+            Action::Import(files) => {
+                if self.vault.is_some() && !files.is_empty() {
+                    self.import.get_or_insert_default().queue.extend(files);
+                    self.import_next();
+                }
+            }
+            // While files are waiting, the report would come back anyway.
+            Action::CloseImport => {
+                self.import.take_if(|import| import.waiting() == 0);
+            }
         }
     }
 
@@ -390,6 +446,8 @@ impl App {
         }
         if let Some(path) = self.current.clone() {
             self.send(Command::Read(path));
+        } else if let Some((path, _)) = &self.pen {
+            self.send(Command::ReadPen(path.clone()));
         }
     }
 
@@ -397,21 +455,20 @@ impl App {
         if self.vault.is_none() {
             return;
         }
-        if path.kind() == NoteKind::Pen {
-            self.notice = Some(format!(
-                "\u{201c}{}\u{201d} is a pen note. This version cannot show it yet.",
-                path.title()
-            ));
-            return;
-        }
         if let Some(old) = self.current.clone().filter(|old| *old != path) {
             self.save(&old);
         }
         self.notice = None;
         self.cursor = None;
+        if path.kind() == NoteKind::Pen {
+            self.loading = Some(path.clone());
+            self.send(Command::ReadPen(path));
+            return;
+        }
         if self.notes.contains_key(&path) {
             self.loading = None;
             self.current = Some(path.clone());
+            self.pen = None;
         } else {
             self.loading = Some(path.clone());
         }
@@ -510,6 +567,23 @@ impl App {
         self.picker = Some(rx);
     }
 
+    fn pick_import(&mut self) {
+        if self.import_picker.is_some() || self.vault.is_none() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let files = rfd::FileDialog::new()
+                .set_title("Choose the exported notes")
+                .add_filter("Samsung Notes", &["sdocx", "sdoc"])
+                .pick_files();
+            let _ = tx.send(files.unwrap_or_default());
+            ctx.request_repaint();
+        });
+        self.import_picker = Some(rx);
+    }
+
     fn connect_claude(&mut self) {
         self.claude = Some(Claude::Connecting);
         if self.connecting.is_some() {
@@ -537,6 +611,16 @@ impl App {
                     if let Ok(Some(folder)) = answer {
                         self.leaving = Some(Leaving::ToVault(folder));
                     }
+                }
+            }
+        }
+        if let Some(picker) = &self.import_picker {
+            match picker.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                answer => {
+                    self.import_picker = None;
+                    let files = answer.unwrap_or_default();
+                    self.execute(Action::Import(files), 0.0);
                 }
             }
         }
@@ -598,6 +682,16 @@ impl App {
                     self.loading = None;
                 }
             }
+            Reply::ReadPen(path, result) => self.take_pen(path, result),
+            Reply::Imported(file, result) => {
+                let import = self.import.get_or_insert_default();
+                import.running = false;
+                match result {
+                    Ok(new) => import.done.push(new),
+                    Err(reason) => import.failed.push((file, reason)),
+                }
+                self.import_next();
+            }
             Reply::Saved(path, result) => self.take_saved(&path, result),
             Reply::Created(path, result) => {
                 // `saving`: the note was written again. Otherwise it is a new one.
@@ -614,6 +708,26 @@ impl App {
     fn remember_vault(&mut self) {
         if let Some(settings) = self.settings.clone() {
             self.send(Command::Remember(settings));
+        }
+    }
+
+    fn take_pen(&mut self, path: NotePath, result: Result<Box<Notebook>, String>) {
+        let wanted = self.loading.as_ref() == Some(&path);
+        let shown = self.pen.as_ref().is_some_and(|(shown, _)| *shown == path);
+        if !wanted && !shown {
+            return; // the user went on to another note
+        }
+        if wanted {
+            self.loading = None;
+        }
+        match result {
+            Ok(note) => {
+                if wanted {
+                    self.current = None;
+                }
+                self.pen = Some((path, note));
+            }
+            Err(e) => self.notice = Some(format!("{path}: {e}")),
         }
     }
 
@@ -645,6 +759,7 @@ impl App {
             Ok(doc) => {
                 self.notes.insert(path.clone(), OpenNote::new(doc));
                 self.current = Some(path);
+                self.pen = None;
             }
             Err(e) => self.notice = Some(format!("{path}: {e}")),
         }
@@ -701,6 +816,7 @@ impl App {
                     return;
                 }
                 self.loading = None;
+                self.pen = None;
                 self.current = Some(path);
                 self.cursor = self.shown().map(|n| n.doc.text().chars().count());
             }
@@ -764,7 +880,23 @@ impl App {
     }
 
     /// Goes on with closing or changing the vault once every note is saved.
+    /// Hands the next file to the worker, unless it is still busy with one.
+    fn import_next(&mut self) {
+        let Some(import) = self.import.as_mut().filter(|i| !i.running) else {
+            return;
+        };
+        if let Some(file) = import.queue.pop_front() {
+            import.running = true;
+            self.send(Command::Import(file));
+        }
+    }
+
     fn try_leave(&mut self) {
+        if self.import.as_ref().is_some_and(|i| i.waiting() > 0) {
+            // The rest would be missing without a word. The dialog shows how far it is.
+            self.leaving = None;
+            return;
+        }
         if self.leaving.is_some() && !self.notes.values().any(OpenNote::has_unsaved) {
             self.leave();
         }

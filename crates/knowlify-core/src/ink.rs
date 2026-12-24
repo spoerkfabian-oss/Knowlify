@@ -9,8 +9,8 @@ mod notebook;
 
 pub use file::InkError;
 pub(crate) use file::MAX_FILE_MEGABYTES;
-pub use model::{Background, Body, Id, Item, Page, Point, Stroke, Tool};
-pub use notebook::{Changed, Notebook};
+pub use model::{Background, Body, Id, Item, Page, Point, Stroke, TextBox, Tool, A4_WIDTH};
+pub use notebook::{Changed, NewPage, Notebook};
 
 #[cfg(test)]
 mod tests;

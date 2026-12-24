@@ -17,6 +17,15 @@ Download from the [newest release](https://github.com/spoerkfabian-oss/Knowlify/
 
 Knowlify does not update itself yet: install the newer version over the old one.
 
+## Bring in notes from Samsung Notes
+
+1. In Samsung Notes, choose the notes, then share or save them as "Samsung Notes file" (`.sdocx`), and copy
+   them to the computer.
+2. In Knowlify, click "Import…" at the top left and choose all of them at once.
+
+They end up in the folder `Samsung Notes`. Handwriting and typed text come over; a report lists what does
+not (pictures, PDF pages, shapes, recordings). Keep the originals until you have checked the result.
+
 ## Build and run
 
 Needs [Rust](https://rustup.rs); the right version is installed automatically.

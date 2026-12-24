@@ -469,16 +469,56 @@ fn a_lost_worker_does_not_forget_that_the_file_is_gone() {
 }
 
 #[test]
-fn a_pen_note_is_listed_but_never_opened_as_text() {
+fn a_damaged_pen_note_gives_a_message() {
     let (dir, mut window) = window(&[("Plan.md", "text"), ("Plan.knowlify", "no text at all")]);
     open(&mut window, "Plan");
     write(&mut window, "neu");
     click(&mut window, "Plan  pen note");
+    wait(&mut window, |app| app.notice.is_some());
     let app = window.state();
-    assert!(app.notice.as_ref().is_some_and(|n| n.contains("pen note")));
-    assert!(app.loading.is_none());
+    assert!(app.loading.is_none() && app.pen.is_none());
     assert_eq!(text(&window), "neu", "the open note stays");
     assert_eq!(read(&dir, "Plan.knowlify"), "no text at all");
+}
+
+#[test]
+fn samsung_notes_are_imported_and_shown() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    open(&mut w, "a");
+    write(&mut w, "typed");
+    let example = include_bytes!("example.sdocx");
+    let source = tempfile::tempdir().unwrap();
+    let files = ["one.sdocx", "broken.sdocx"].map(|name| source.path().join(name));
+    fs::write(&files[0], example).unwrap();
+    fs::write(&files[1], "no zip").unwrap();
+    let files = [files[0].clone(), files[1].clone(), files[0].clone()];
+    w.state_mut().execute(Action::Import(files.into()), 0.0);
+    w.state_mut().leaving = Some(Leaving::Quit);
+    w.state_mut().try_leave();
+    assert!(!w.state().may_quit, "the import is not cut short");
+    wait(&mut w, |app| {
+        app.import.as_ref().is_some_and(|i| i.waiting() == 0)
+    });
+    w.get_by_label_contains("2 imported");
+    w.get_by_label_contains("Idea: without 1 picture");
+    w.get_by_label_contains("broken.sdocx: This is not a Samsung Notes file");
+    click(&mut w, "Close");
+    assert!(w.state().import.is_none());
+    assert_eq!(fs::read(source.path().join("one.sdocx")).unwrap(), example);
+    let copy = dir.path().join("Samsung Notes/Idea (copy).knowlify");
+    let before = fs::read(&copy).unwrap();
+
+    // Opening it saves the text note, and the way back works too.
+    let pen = NotePath::existing("Samsung Notes/Idea (copy).knowlify").unwrap();
+    w.state_mut().execute(Action::Open(pen.clone()), 0.0);
+    wait(&mut w, |app| app.pen.is_some());
+    assert!(w.state().current.is_none());
+    w.get_by_label("Pen note, only to look at here");
+    wait(&mut w, |app| app.notes.values().all(|n| !n.has_unsaved()));
+    assert_eq!(read(&dir, "a.md"), "typed");
+    open(&mut w, "a");
+    assert!(w.state().pen.is_none());
+    assert_eq!(fs::read(copy).unwrap(), before, "looking changes nothing");
 }
 
 #[test]
