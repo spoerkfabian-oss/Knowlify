@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Knowlify pen test</string>
+    <string name="app_name">Knowlify (test)</string>
     <string name="pen">Pen</string>
     <string name="marker">Marker</string>
     <string name="eraser">Eraser</string>
@@ -8,5 +8,18 @@
     <string name="redo">Redo</string>
     <string name="color">Color %1$d</string>
     <string name="dark">Dark</string>
-    <string name="not_saved">Test: nothing is saved</string>
+    <string name="notes">Notes</string>
+    <string name="back">Back to the notes</string>
+    <string name="new_note">New note</string>
+    <string name="no_notes">No notes yet. Tap “New note” and write with the pen.</string>
+    <string name="unreadable">Files or folders that could not be read: %1$d</string>
+    <string name="please_wait">One moment…</string>
+    <string name="access_title">Where your notes are kept</string>
+    <string name="access_text">Knowlify saves your notes as normal files in the folder Documents/Knowlify. They stay there even if you uninstall the app. For that, Android has to allow access to files.</string>
+    <string name="access_button">Allow access</string>
+    <string name="try_again">Try again</string>
+    <string name="saved">Saved</string>
+    <string name="unsaved">Writing…</string>
+    <string name="saving">Saving…</string>
+    <string name="not_saved">NOT saved: %1$s</string>
 </resources>

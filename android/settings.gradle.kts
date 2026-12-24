@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Knowlify"
-include(":app")
+include(":app", ":core")

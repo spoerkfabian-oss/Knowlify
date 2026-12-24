@@ -15,7 +15,6 @@ import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.brush.Brush
-import androidx.ink.brush.StockBrushes
 import androidx.ink.geometry.AffineTransform
 import androidx.ink.geometry.ImmutableParallelogram
 import androidx.ink.geometry.ImmutableSegment
@@ -24,24 +23,26 @@ import androidx.ink.geometry.Intersection.intersects
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import androidx.input.motionprediction.MotionEventPredictor
+import java.util.concurrent.TimeUnit
 import kotlin.math.hypot
 
 /** Width of the page in page units. The page fits the screen's width at zoom 1. */
 private const val PAGE_WIDTH = 1000f
 private const val LINE_DISTANCE = 40f
-private const val PEN_WIDTH = 3f
-private const val MARKER_WIDTH = 28f
 
 /** Half the eraser's width on the screen, in density-independent pixels. */
 private const val ERASER_RADIUS_DP = 6f
 private const val MAX_ZOOM = 6f
 
+/** Longest wait for the last strokes when the page is left. */
+private const val FLUSH_MS = 500L
+
 private val DARK_PAPER = Color.rgb(0x1B, 0x1C, 0x1F)
 private val DARK_LINE = Color.rgb(0x35, 0x38, 0x3D)
 private val LIGHT_LINE = Color.rgb(0xD5, 0xDE, 0xE6)
 
-/** A finished stroke. Compared by identity: two equal strokes are still two. */
-class Written(val stroke: Stroke, val isMarker: Boolean) {
+/** A finished stroke. Compared by identity. Strokes lie in the order of [at], then of [id]. */
+class Written(val id: String, val at: Long, val stroke: Stroke, val isMarker: Boolean) {
     private val onDark by lazy(LazyThreadSafetyMode.NONE) {
         val brush = stroke.brush
         stroke.copy(brush.copyWithColorIntArgb(inkOnPaper(brush.colorIntArgb, darkPaper = true)))
@@ -58,9 +59,12 @@ class Written(val stroke: Stroke, val isMarker: Boolean) {
  * normal drawing. Finished strokes are drawn by the view below it.
  */
 @SuppressLint("ViewConstructor") // Only created from code.
-class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout(context) {
+class PenView(
+    context: Context,
     /** The strokes on the page. */
-    val sheet = Sheet<Written>()
+    val sheet: Sheet,
+    private val onChanged: () -> Unit,
+) : FrameLayout(context) {
     var tool = Tool.PEN
     var penColor = Color.BLACK
 
@@ -114,7 +118,7 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
                     for ((id, stroke) in strokes) {
                         // Drawn in the colour that suits the paper, kept in the colour picked.
                         val start = checkNotNull(begun.remove(id))
-                        sheet.add(listOf(Written(stroke.copy(start.brush), start.isMarker)))
+                        sheet.add(stroke.copy(start.brush), start.isMarker)
                     }
                     changed()
                     wet.removeFinishedStrokes(strokes.keys)
@@ -131,6 +135,16 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
     fun redo() {
         sheet.redo()
         changed()
+    }
+
+    /** Draws the page again after [sheet] was changed from outside. */
+    fun refresh() = page.invalidate()
+
+    /** Hands over strokes that are still on their way to the page. Call before the page goes away. */
+    @SuppressLint("RestrictedApi") // Public, and meant for exactly this; the library's version is pinned.
+    fun finishWriting() {
+        if (penPointer != null) endPen(null, canceled = true)
+        wet.flush(FLUSH_MS, TimeUnit.MILLISECONDS, cancelAllInProgress = true)
     }
 
     private fun changed() {
@@ -222,9 +236,9 @@ class PenView(context: Context, private val onChanged: () -> Unit) : FrameLayout
 
     private fun brush(): Brush = if (tool == Tool.MARKER) {
         val color = Color.argb(0x70, Color.red(penColor), Color.green(penColor), Color.blue(penColor))
-        Brush.createWithColorIntArgb(StockBrushes.highlighter(), color, MARKER_WIDTH, 0.1f)
+        brushOf(isMarker = true, color, MARKER_WIDTH)
     } else {
-        Brush.createWithColorIntArgb(StockBrushes.pressurePen(), penColor, PEN_WIDTH, 0.05f)
+        brushOf(isMarker = false, penColor, PEN_WIDTH)
     }
 
     private fun move(event: MotionEvent) {

@@ -1,57 +1,52 @@
 package io.github.spoerkfabian.knowlify
 
-/** Everything written so far, with undo and redo. [T] is one stroke. */
-class Sheet<T : Any> {
-    private sealed interface Step<T> {
-        class Added<T>(val items: List<T>) : Step<T>
+import androidx.ink.strokes.Stroke
+import io.github.spoerkfabian.knowlify.core.PageChange
+import io.github.spoerkfabian.knowlify.core.PenNote
 
-        /** Removed items with the places they had, in ascending order. */
-        class Removed<T>(val items: List<IndexedValue<T>>) : Step<T>
-    }
+private val ORDER = compareBy<Written>({ it.at }, { it.id })
 
-    private val content = mutableListOf<T>()
-    private val done = ArrayDeque<Step<T>>()
-    private val undone = ArrayDeque<Step<T>>()
+/**
+ * The strokes of an open note, ready to be drawn. The note itself, with undo and redo, is kept by the
+ * Rust core; every change goes there first. Used on the main thread only.
+ */
+class Sheet(private val note: PenNote, strokes: List<Written>) {
+    private val content = strokes.toMutableList()
 
     /** The strokes from bottom to top. */
-    val items: List<T> get() = content
-    val canUndo: Boolean get() = done.isNotEmpty()
-    val canRedo: Boolean get() = undone.isNotEmpty()
+    val items: List<Written> get() = content
+    val canUndo: Boolean get() = note.canUndo()
+    val canRedo: Boolean get() = note.canRedo()
 
-    fun add(items: List<T>) {
-        if (items.isNotEmpty()) perform(Step.Added(items))
+    fun add(stroke: Stroke, isMarker: Boolean) {
+        val kept = note.add(stroke.toFile(isMarker), System.currentTimeMillis())
+        content += Written(kept.id, kept.at, stroke, isMarker)
     }
 
-    fun remove(items: Set<T>) {
-        val found = content.withIndex().filter { it.value in items }
-        if (found.isNotEmpty()) perform(Step.Removed(found))
+    fun remove(items: Set<Written>) {
+        if (items.isEmpty()) return
+        note.erase(items.map { it.id })
+        content.removeAll(items)
     }
 
-    fun undo() {
-        val step = done.removeLastOrNull() ?: return
-        when (step) {
-            is Step.Added -> repeat(step.items.size) { content.removeAt(content.lastIndex) }
-            is Step.Removed -> step.items.forEach { content.add(it.index, it.value) }
-        }
-        undone.addLast(step)
+    fun undo() = apply(note.undo())
+
+    fun redo() = apply(note.redo())
+
+    /** Takes over the note's strokes after another device's were added. */
+    fun reload() {
+        val known = content.associateBy { it.id }
+        val now = note.strokes().map { known[it.id] ?: it.toWritten() }
+        content.clear()
+        content += now
     }
 
-    fun redo() {
-        val step = undone.removeLastOrNull() ?: return
-        apply(step)
-        done.addLast(step)
-    }
-
-    private fun perform(step: Step<T>) {
-        apply(step)
-        done.addLast(step)
-        undone.clear()
-    }
-
-    private fun apply(step: Step<T>) {
-        when (step) {
-            is Step.Added -> content.addAll(step.items)
-            is Step.Removed -> step.items.asReversed().forEach { content.removeAt(it.index) }
+    private fun apply(change: PageChange) {
+        val gone = change.removed.toSet()
+        if (gone.isNotEmpty()) content.removeAll { it.id in gone }
+        if (change.added.isNotEmpty()) {
+            content += change.added.map { it.toWritten() }
+            content.sortWith(ORDER)
         }
     }
 }
