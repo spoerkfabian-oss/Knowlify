@@ -125,11 +125,16 @@ fn arguments(tool: &Tool, words: &[String]) -> anyhow::Result<Map<String, Value>
 
 /// Runs `claude mcp <args>`. On Windows Claude Code may be a script instead of a program.
 fn claude(args: &[&std::ffi::OsStr]) -> anyhow::Result<std::process::Output> {
-    let names: &[&str] = if cfg!(windows) {
-        &["claude", "claude.cmd"]
-    } else {
-        &["claude"]
-    };
+    let mut names: Vec<PathBuf> = vec!["claude".into()];
+    if cfg!(windows) {
+        names.push("claude.cmd".into());
+    }
+    // Its own installer puts it here. Programs started from a menu may not have that in their PATH.
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    if let Some(home) = home {
+        let name = format!("claude{}", std::env::consts::EXE_SUFFIX);
+        names.push(PathBuf::from(home).join(".local/bin").join(name));
+    }
     for name in names {
         match Command::new(name).arg("mcp").args(args).output() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

@@ -7,6 +7,8 @@ use egui::{Align, Color32, Key, KeyboardShortcut, Layout, Modifiers, RichText, T
 use knowlify_core::path::{NoteKind, NotePath};
 
 use crate::app::{Action, App, NewNote, OpenNote, Problem};
+use crate::claude::Claude;
+use crate::look;
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -15,30 +17,42 @@ const NEW_NOTE_ID: &str = "new note name";
 pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
     let mut actions = Vec::new();
     shortcuts(ui.ctx(), app, &mut actions);
-    egui::Panel::bottom("status").show(ui, |ui| status(ui, app));
+    look::paint_back(ui);
+    let area = look::area(ui.style());
+    egui::Panel::bottom("status")
+        .frame(look::bare(ui.style()))
+        .show_separator_line(false)
+        .show(ui, |ui| status(ui, app, &mut actions));
     if app.vault.is_some() {
         egui::Panel::left("notes")
             .default_size(260.0)
+            .frame(area)
+            .show_separator_line(false)
             .show(ui, |ui| sidebar(ui, app, &mut actions));
     }
-    egui::CentralPanel::default_margins().show(ui, |ui| match (&app.vault, &app.current) {
-        (None, _) => welcome(ui, &mut actions),
-        (Some(_), Some(path)) => {
-            if let Some(note) = app.shown() {
-                editor(ui, app, path, note, &mut actions);
+    egui::CentralPanel::default()
+        .frame(area)
+        .show(ui, |ui| match (&app.vault, &app.current) {
+            (None, _) => welcome(ui, &mut actions),
+            (Some(_), Some(path)) => {
+                if let Some(note) = app.shown() {
+                    editor(ui, app, path, note, &mut actions);
+                }
             }
-        }
-        (Some(_), None) => {
-            ui.centered_and_justified(|ui| {
-                ui.weak("Click a note on the left, or create one with “New note”.");
-            });
-        }
-    });
+            (Some(_), None) => {
+                ui.centered_and_justified(|ui| {
+                    ui.weak("Click a note on the left, or create one with “New note”.");
+                });
+            }
+        });
     if let Some(new) = &app.new_note {
         new_note(ui.ctx(), new, &mut actions);
     }
     if let Some(path) = &app.confirm_close {
         close_dialog(ui.ctx(), path, &mut actions);
+    }
+    if let Some(claude) = &app.claude {
+        claude_dialog(ui.ctx(), claude, &mut actions);
     }
     if let Some(unsaved) = app.blocking_leave() {
         leave_dialog(ui.ctx(), app, &unsaved, &mut actions);
@@ -92,28 +106,47 @@ fn welcome(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     });
 }
 
-fn status(ui: &mut egui::Ui, app: &App) {
-    ui.horizontal(|ui| {
-        if let Some(root) = &app.vault {
-            match app.scanned {
-                None => {
-                    ui.spinner();
-                    ui.label("Reading the folder…");
-                }
-                Some(0) => {}
-                Some(n) => {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        format!("{n} files or folders could not be read"),
-                    );
-                }
+fn status(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
+    /// Kept free for the button, so that a long message wraps before it.
+    const BUTTON: f32 = 120.0;
+    ui.horizontal_top(|ui| {
+        let width = (ui.available_width() - BUTTON).max(0.0);
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            ui.horizontal_wrapped(|ui| status_text(ui, app));
+        });
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            let button = ui.button("Claude Code…");
+            if button
+                .on_hover_text("Let Claude Code use your notes")
+                .clicked()
+            {
+                actions.push(Action::ShowClaude);
             }
-            ui.weak(root.display().to_string());
-        }
-        if let Some(notice) = &app.notice {
-            ui.colored_label(ui.visuals().warn_fg_color, notice);
-        }
+        });
     });
+}
+
+fn status_text(ui: &mut egui::Ui, app: &App) {
+    if let Some(root) = &app.vault {
+        match app.scanned {
+            None => {
+                ui.spinner();
+                ui.label("Reading the folder…");
+            }
+            Some(0) => {}
+            Some(n) => {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("{n} files or folders could not be read"),
+                );
+            }
+        }
+        ui.weak(root.display().to_string());
+    }
+    if let Some(notice) = &app.notice {
+        ui.colored_label(ui.visuals().warn_fg_color, notice);
+    }
 }
 
 fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
@@ -325,6 +358,49 @@ fn close_dialog(ctx: &egui::Context, path: &NotePath, actions: &mut Vec<Action>)
     });
     if modal.should_close() {
         actions.push(Action::CloseCancel);
+    }
+}
+
+fn claude_dialog(ctx: &egui::Context, claude: &Claude, actions: &mut Vec<Action>) {
+    let modal = egui::Modal::new(egui::Id::unique("claude")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        ui.heading("Claude Code");
+        let (text, buttons): (String, &[(&str, Action)]) = match claude {
+            Claude::Ask => (
+                "Claude Code on this computer can then search, read, write and change your notes. It \
+                 cannot delete or rename them.\n\nWhat Claude reads is sent to Anthropic, like \
+                 everything you write to Claude."
+                    .to_owned(),
+                &[
+                    ("Connect", Action::ConnectClaude),
+                    ("Cancel", Action::CloseClaude),
+                ],
+            ),
+            Claude::Connecting => ("Connecting…".to_owned(), &[("Close", Action::CloseClaude)]),
+            Claude::Done(Ok(())) => (
+                "Connected. Start Claude Code anew and ask it about your notes.".to_owned(),
+                &[("Close", Action::CloseClaude)],
+            ),
+            Claude::Done(Err(reason)) => (
+                format!("That did not work. {reason}"),
+                &[
+                    ("Try again", Action::ConnectClaude),
+                    ("Close", Action::CloseClaude),
+                ],
+            ),
+        };
+        ui.label(text);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (label, action) in buttons {
+                if ui.button(*label).clicked() {
+                    actions.push(action.clone());
+                }
+            }
+        });
+    });
+    if modal.should_close() {
+        actions.push(Action::CloseClaude);
     }
 }
 

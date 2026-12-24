@@ -21,7 +21,8 @@ fn window(files: &[(&str, &str)]) -> (tempfile::TempDir, Window) {
     for (path, text) in files {
         fs::write(dir.path().join(path), text).unwrap();
     }
-    let mut app = App::new(egui::Context::default(), None);
+    let ctx = egui::Context::default();
+    let mut app = App::new(ctx, None);
     app.open_vault(dir.path().to_owned());
     let mut window = Harness::new_ui_state(|ui, app: &mut App| app.frame(ui), app);
     wait(&mut window, |app| app.scanned.is_some());
@@ -478,4 +479,27 @@ fn a_pen_note_is_listed_but_never_opened_as_text() {
     assert!(app.loading.is_none());
     assert_eq!(text(&window), "neu", "the open note stays");
     assert_eq!(read(&dir, "Plan.knowlify"), "no text at all");
+}
+
+#[test]
+fn connecting_claude_asks_first_and_reports_the_result() {
+    let (_dir, mut w) = window(&[("a.md", "A")]);
+    click(&mut w, "Claude Code…");
+    w.get_by_label_contains("sent to Anthropic");
+    click(&mut w, "Cancel");
+    assert_eq!(w.state().claude, None);
+    click(&mut w, "Claude Code…");
+    click(&mut w, "Connect");
+    // There is no knowlify-cli beside the test program, so nothing is really connected.
+    while w.state().connecting.is_some() {
+        std::thread::yield_now();
+        w.run_steps(1);
+    }
+    w.run_steps(2);
+    w.get_by_label_contains("Please install it again");
+    click(&mut w, "Close");
+    assert_eq!(w.state().claude, None);
+    w.state_mut().claude = Some(Claude::Done(Ok(())));
+    w.run_steps(2);
+    w.get_by_label_contains("Connected.");
 }

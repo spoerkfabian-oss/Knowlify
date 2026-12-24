@@ -3,13 +3,15 @@
 //! `--vault <folder>` and `--open <note>` choose what is shown, `--demo` shows made-up notes,
 //! `--screenshot <file.png>` saves a picture of the loaded window and quits.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use anyhow::{bail, Context as _};
 use knowlify_app::app::{Action, App};
-use knowlify_app::demo;
+use knowlify_app::{demo, look};
 use knowlify_core::path::NotePath;
 use knowlify_core::settings;
 
@@ -63,6 +65,20 @@ fn save_png(image: &egui::ColorImage, path: &Path) -> anyhow::Result<()> {
 }
 
 fn main() -> anyhow::Result<()> {
+    let result = run();
+    // The Windows program has no console that could show the reason.
+    #[cfg(all(windows, not(debug_assertions)))]
+    if let Err(e) = &result {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Knowlify")
+            .set_description(format!("{e:#}"))
+            .show();
+    }
+    result
+}
+
+fn run() -> anyhow::Result<()> {
     let mut args = parse_args(std::env::args_os().skip(1))?;
     // Deleted when the program ends.
     let demo = args.demo.then(demo::create).transpose()?;
@@ -85,6 +101,9 @@ fn main() -> anyhow::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Knowlify")
             .with_app_id("knowlify")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
+                "../assets/icon-256.png"
+            ))?)
             .with_inner_size([1100.0, 720.0]),
         ..Default::default()
     };
@@ -92,6 +111,7 @@ fn main() -> anyhow::Result<()> {
         "Knowlify",
         options,
         Box::new(move |cc| {
+            look::apply(&cc.egui_ctx);
             let mut app = App::new(cc.egui_ctx.clone(), settings);
             if let Some(vault) = vault {
                 app.open_vault(vault);

@@ -3,7 +3,19 @@
 A fast, local notebook for knowledge and projects. Your notes are ordinary Markdown files (`.md`) in a
 folder you choose. No account, no cloud, no lock-in.
 
-**Status:** early development, see [ROADMAP.md](ROADMAP.md). There are no installers yet.
+**Status:** early development, see [ROADMAP.md](ROADMAP.md).
+
+## Install
+
+Download from the [newest release](https://github.com/spoerkfabian-oss/Knowlify/releases/latest):
+
+- **Windows:** `Knowlify-setup.exe`. It is not signed, so Windows may warn: "More info", then "Run
+  anyway". `Knowlify-portable.zip` runs without installing.
+- **Zorin, Ubuntu, Mint, Debian:** `Knowlify-linux-amd64.deb`, open it with a double click.
+- **Fedora:** `Knowlify-linux-x86_64.rpm`. **Others:** `Knowlify-linux-x86_64.tar.gz`, unpack and start
+  `knowlify`.
+
+Knowlify does not update itself yet: install the newer version over the old one.
 
 ## Build and run
 
@@ -24,11 +36,8 @@ The tablet app (so far a pen test that saves nothing) is in [android/](android/R
 ## Claude Code and the command line
 
 `knowlify-cli` lets Claude Code (or another assistant that speaks MCP) search, read, create and edit
-your notes. Once per computer, after opening your notes folder in Knowlify:
-
-```sh
-cargo run --release -p knowlify-cli -- connect-claude
-```
+your notes. Once per computer: open your notes folder in Knowlify, then click "Claude Code…" at the
+bottom right and "Connect" (or run `knowlify-cli connect-claude`).
 
 Then start a new Claude Code session and ask it about your notes. What Claude reads is sent to
 Anthropic like the rest of the conversation. The same tools work by hand; `knowlify-cli help` lists

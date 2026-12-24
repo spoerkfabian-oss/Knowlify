@@ -26,6 +26,8 @@
   asks once for access to all files.
 - 2026-12-23: Every suite session builds the MCP server for its own program. This one was built by "Rust
   Wissens-Notizbuch Projekt-Setup"; everything else stays with "Knowlify mit Samsung-Notes-Import".
+- 2026-12-24: The window takes over the basic idea of Musiton's look (flat, square, one blue; dark and
+  light follow the system). A button connects Claude Code; Knowlify gets an installer with a window.
 
 ## Contracts with the other suite apps
 - Creative Hub (from its `NOTES.md` and catalog): program `Knowlify.exe` / `knowlify`; folders

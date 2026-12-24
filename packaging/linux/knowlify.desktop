@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Knowlify
+GenericName=Notes
+GenericName[de]=Notizen
+Comment=Your notes as ordinary files
+Comment[de]=Deine Notizen als ganz normale Dateien
+Exec=knowlify
+Icon=knowlify
+Terminal=false
+Categories=Office;
+Keywords=notes;markdown;knowledge;Notizen;Wissen;
+StartupWMClass=knowlify

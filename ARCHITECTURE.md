@@ -22,9 +22,13 @@ crates/
    ├─ worker.rs     # one thread that owns Vault and Index; commands in, answers out
    ├─ app.rs        # App (tests in app/tests.rs): open documents, takes in answers, execute(Action)
    ├─ view.rs       # drawing; returns Actions
+   ├─ look.rs       # fonts, colours, spacing (the same look as Musiton)
+   ├─ claude.rs     # connects Claude Code by running knowlify-cli beside the program
    ├─ demo.rs       # --demo: a made-up vault in a private cache folder
    └─ main.rs       # command line, window, screenshot
 ```
+
+`packaging/`, `scripts/` and `.github/workflows/installer.yml` make the installers.
 
 Dependencies point one way: `knowlify-app` → `knowlify-core` ← `knowlify-cli`.
 

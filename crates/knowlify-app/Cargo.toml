@@ -25,3 +25,48 @@ workspace = true
 
 [dev-dependencies]
 egui_kittest = { version = "0.37", default-features = false }
+
+[build-dependencies]
+winresource = "0.1"
+
+# Windows installer: `cargo packager --release` in this folder (see .github/workflows/installer.yml,
+# which also writes build.txt, the build number for Creative Hub).
+[package.metadata.packager]
+product-name = "Knowlify"
+identifier = "io.github.spoerkfabian-oss.knowlify"
+publisher = "Knowlify"
+description = "Knowlify: your notes as ordinary files"
+category = "Productivity"
+icons = ["assets/icon.ico", "assets/icon-256.png"]
+formats = ["nsis"]
+before-packaging-command = "cargo build --release -p knowlify-app -p knowlify-cli"
+binaries-dir = "../../target/release"
+out-dir = "../../target/packages"
+binaries = [
+    { path = "knowlify", main = true },
+    { path = "knowlify-cli", main = false },
+]
+resources = [
+    { src = "assets/fonts/OFL.txt", target = "FONT-LICENSE.txt" },
+    { src = "../../target/release/build.txt", target = "build.txt" },
+]
+
+[package.metadata.packager.nsis]
+installer-icon = "assets/icon.ico"
+installer-mode = "currentUser"
+languages = ["German", "English"]
+custom-language-file = { German = "../../packaging/windows/German.nsh" }
+# Claude Code keeps knowlify-cli running, and Windows does not replace a running program.
+preinstall-section = '''
+Section StopCli
+  nsis_tauri_utils::KillProcess "knowlify-cli.exe"
+  Pop $R0
+  Sleep 500
+SectionEnd
+
+Section un.StopCli
+  nsis_tauri_utils::KillProcess "knowlify-cli.exe"
+  Pop $R0
+  Sleep 500
+SectionEnd
+'''

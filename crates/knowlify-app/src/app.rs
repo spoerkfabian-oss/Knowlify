@@ -10,6 +10,7 @@ use knowlify_core::document::Document;
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::vault::{ReadError, SaveError};
 
+use crate::claude::{self, Claude};
 use crate::view;
 use crate::worker::{Command, Reply, Worker};
 
@@ -70,6 +71,12 @@ pub enum Action {
     LeaveAnyway,
     /// Stay.
     LeaveCancel,
+    /// Ask whether Claude Code may use the notes.
+    ShowClaude,
+    /// Connect Claude Code.
+    ConnectClaude,
+    /// Close the window about Claude Code.
+    CloseClaude,
 }
 
 /// Why a note is not saved by itself at the moment. The user decides.
@@ -153,6 +160,9 @@ pub struct App {
     may_quit: bool,
     /// Where the text cursor belongs after undo or redo.
     pub(crate) cursor: Option<usize>,
+    /// The window about Claude Code.
+    pub(crate) claude: Option<Claude>,
+    connecting: Option<mpsc::Receiver<Result<(), String>>>,
     picker: Option<mpsc::Receiver<Option<PathBuf>>>,
     /// Folder for settings; `None` = remember nothing.
     settings: Option<PathBuf>,
@@ -178,6 +188,8 @@ impl App {
             leaving: None,
             may_quit: false,
             cursor: None,
+            claude: None,
+            connecting: None,
             picker: None,
             settings,
             screenshot: None,
@@ -347,6 +359,12 @@ impl App {
             }
             Action::LeaveAnyway => self.leave(),
             Action::LeaveCancel => self.leaving = None,
+            Action::ShowClaude if self.connecting.is_some() => {
+                self.claude = Some(Claude::Connecting);
+            }
+            Action::ShowClaude => self.claude = Some(Claude::Ask),
+            Action::ConnectClaude => self.connect_claude(),
+            Action::CloseClaude => self.claude = None,
         }
     }
 
@@ -492,6 +510,23 @@ impl App {
         self.picker = Some(rx);
     }
 
+    fn connect_claude(&mut self) {
+        self.claude = Some(Claude::Connecting);
+        if self.connecting.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let result = std::env::current_exe()
+                .map_err(|e| e.to_string())
+                .and_then(|exe| claude::connect(exe.parent().unwrap_or(&exe)));
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        self.connecting = Some(rx);
+    }
+
     /// Takes in everything that arrived from other threads.
     fn drain(&mut self) {
         if let Some(picker) = &self.picker {
@@ -502,6 +537,16 @@ impl App {
                     if let Ok(Some(folder)) = answer {
                         self.leaving = Some(Leaving::ToVault(folder));
                     }
+                }
+            }
+        }
+        if let Some(connecting) = &self.connecting {
+            match connecting.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                answer => {
+                    self.connecting = None;
+                    let lost = Err("Connecting stopped. Please try again.".to_owned());
+                    self.claude = Some(Claude::Done(answer.unwrap_or(lost)));
                 }
             }
         }

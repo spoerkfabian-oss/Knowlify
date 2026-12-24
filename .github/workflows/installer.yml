@@ -1,0 +1,133 @@
+name: Installers
+
+on:
+  push:
+    # The default branch: what is published there reaches the owner.
+    branches: [claude/bold-franklin-ac2ko0]
+  workflow_dispatch:
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+# Only the release job may write releases, so build scripts never see such a token.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  BUILD: ${{ github.run_number }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installer
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked --version 0.11.8
+      - name: Build number file
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target/release | Out-Null
+          Set-Content -NoNewline -Path target/release/build.txt -Value "$env:BUILD`n"
+      - name: Build installer
+        working-directory: crates/knowlify-app
+        run: cargo packager --release
+      - name: Collect the files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out, portable | Out-Null
+          Copy-Item target/packages/*.exe out/Knowlify-setup.exe
+          Copy-Item target/release/knowlify.exe portable/Knowlify.exe
+          Copy-Item target/release/knowlify-cli.exe, target/release/build.txt, LICENSE-MIT, LICENSE-APACHE portable
+          Copy-Item crates/knowlify-app/assets/fonts/OFL.txt portable/FONT-LICENSE.txt
+          Compress-Archive portable/* out/Knowlify-portable.zip
+      - name: The installer installs and uninstalls
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Knowlify"
+          Start-Process out/Knowlify-setup.exe -ArgumentList '/S' -Wait
+          Get-ChildItem $dir
+          foreach ($f in 'knowlify.exe', 'knowlify-cli.exe', 'build.txt', 'uninstall.exe') {
+            if (-not (Test-Path "$dir\$f")) { throw "$f is missing" }
+          }
+          & "$dir\knowlify-cli.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw 'knowlify-cli does not run' }
+          # An update also replaces the command line while Claude Code is using it.
+          $start = [System.Diagnostics.ProcessStartInfo]::new("$dir\knowlify-cli.exe", 'mcp')
+          $start.RedirectStandardInput = $true
+          $mcp = [System.Diagnostics.Process]::Start($start)
+          Start-Sleep 2
+          if ($mcp.HasExited) { throw 'knowlify-cli mcp stopped by itself' }
+          Remove-Item "$dir\build.txt"
+          Start-Process out/Knowlify-setup.exe -ArgumentList '/S' -Wait
+          if (-not $mcp.HasExited) { throw 'knowlify-cli still runs, so it was not replaced' }
+          if (-not (Test-Path "$dir\build.txt")) { throw 'the update did not install' }
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+          # The uninstaller goes on in a copy of itself.
+          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
+          if (Test-Path $dir) { throw 'still installed' }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  linux:
+    # Ubuntu 22.04 (glibc 2.35): the packages then run on Zorin 17, Ubuntu 22.04 and newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Linux system libraries and package tools
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev rpm xvfb
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installer
+      - name: Build
+        run: cargo build --release -p knowlify-app -p knowlify-cli
+      - name: Packages
+        run: scripts/make-linux-packages.sh "$BUILD"
+      - name: The .deb installs and the program starts
+        run: |
+          sudo apt-get install -y ./target/packages/Knowlify-linux-amd64.deb
+          test "$(cat /opt/knowlify/build.txt)" = "$BUILD"
+          knowlify-cli --help
+          timeout 60 xvfb-run -a knowlify --demo --screenshot "$RUNNER_TEMP/shot.png"
+          test -s "$RUNNER_TEMP/shot.png"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux
+          path: target/packages/*
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux]
+    if: github.ref == 'refs/heads/claude/bold-franklin-ac2ko0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: all
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          notes="$(printf '%s\n' "$MESSAGE" | head -n 1)"
+          gh release create "build-$BUILD" all/* --title "Knowlify build $BUILD" \
+            --notes "${notes:-Build $BUILD}" --target "$GITHUB_SHA" --latest
