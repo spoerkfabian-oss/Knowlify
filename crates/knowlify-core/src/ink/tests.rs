@@ -86,7 +86,11 @@ fn undo_and_redo_go_through_every_change() {
     n.erase(&p, &[a.clone(), c.clone()]).unwrap();
     assert_eq!(ids(&n), std::slice::from_ref(&b));
     n.erase(&p, std::slice::from_ref(&a)).unwrap(); // already gone: no step
-    n.undo();
+    let changed = n.undo().unwrap();
+    assert_eq!(
+        (changed.page, changed.items),
+        (p.clone(), vec![a.clone(), c.clone()])
+    );
     assert_eq!(ids(&n), [a.clone(), b.clone(), c.clone()]);
     n.undo();
     assert_eq!(ids(&n), [a.clone(), b.clone()]);
@@ -271,7 +275,10 @@ fn the_stored_sample_still_opens() {
     let kinds: Vec<&Body> = page.items().map(|i| &i.body).collect();
     assert_eq!(
         kinds,
-        [&Body::Stroke(line(0, 9000)), &Body::Stroke(line(9000, 100))]
+        [
+            &Body::Stroke(line(0, 9000).into()),
+            &Body::Stroke(line(9000, 100).into())
+        ]
     );
     assert_eq!((page.width, page.height), (21_000, None));
 }

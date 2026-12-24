@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::file::{Content, Head, InkError, PageEntry};
 use super::model::{Background, Body, Extra, Id, Item, Page, Stroke};
@@ -14,6 +15,24 @@ const MAX_STEPS: usize = 1000;
 struct Step {
     page: Id,
     bodies: Vec<(Id, Body)>,
+}
+
+/// What undo or redo changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    /// The page.
+    pub page: Id,
+    /// The items that appeared or disappeared.
+    pub items: Vec<Id>,
+}
+
+impl Step {
+    fn changed(&self) -> Changed {
+        Changed {
+            page: self.page.clone(),
+            items: self.bodies.iter().map(|(id, _)| id.clone()).collect(),
+        }
+    }
 }
 
 /// An open pen note.
@@ -90,7 +109,7 @@ impl Notebook {
             id: id.clone(),
             rev: 1,
             at: now.max(top.saturating_add(1)),
-            body: Body::Stroke(stroke),
+            body: Body::Stroke(Arc::new(stroke)),
         });
         self.remember(Step {
             page: page.clone(),
@@ -139,22 +158,22 @@ impl Notebook {
         step
     }
 
-    /// Takes back the last change. Returns the page it was on.
-    pub fn undo(&mut self) -> Option<Id> {
+    /// Takes back the last change.
+    pub fn undo(&mut self) -> Option<Changed> {
         let step = self.undo.pop()?;
-        let page = step.page.clone();
         let back = self.swap(step);
+        let changed = back.changed();
         self.redo.push(back);
-        Some(page)
+        Some(changed)
     }
 
-    /// Does the last undone change again. Returns the page it is on.
-    pub fn redo(&mut self) -> Option<Id> {
+    /// Does the last undone change again.
+    pub fn redo(&mut self) -> Option<Changed> {
         let step = self.redo.pop()?;
-        let page = step.page.clone();
         let back = self.swap(step);
+        let changed = back.changed();
         self.undo.push(back);
-        Some(page)
+        Some(changed)
     }
 
     /// Whether there is something to undo.

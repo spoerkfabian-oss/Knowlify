@@ -2,6 +2,8 @@
 //!
 //! Lengths are whole numbers in 1/100 mm, measured from the page's top left corner.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
@@ -101,6 +103,11 @@ impl Page {
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().filter(|i| !i.body.is_erased())
     }
+
+    /// The item `id`, unless it is erased.
+    pub fn item(&self, id: &Id) -> Option<&Item> {
+        self.items().find(|i| i.id == *id)
+    }
 }
 
 /// Something on a page.
@@ -120,8 +127,8 @@ pub struct Item {
 /// The kinds of items.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
-    /// Handwriting.
-    Stroke(Stroke),
+    /// Handwriting. Shared, so copying a whole note to save it in the background is quick.
+    Stroke(Arc<Stroke>),
     /// It was erased. Remembered, so it does not come back from another device. Holds
     /// what a newer version added.
     Erased(Map<String, Value>),
@@ -312,7 +319,7 @@ impl TryFrom<Box<RawValue>> for Item {
                 stroke
                     .extra
                     .retain(|key, _| key != "type" && !HEAD_KEYS.contains(&key.as_str()));
-                Body::Stroke(stroke)
+                Body::Stroke(Arc::new(stroke))
             }
             _ => Body::Unknown(rest()?),
         };
@@ -339,7 +346,7 @@ impl From<Item> for Map<String, Value> {
             }
             Body::Stroke(stroke) => {
                 // A stroke is made of numbers and texts only, which always fit into JSON.
-                if let Ok(Value::Object(fields)) = serde_json::to_value(stroke) {
+                if let Ok(Value::Object(fields)) = serde_json::to_value(&*stroke) {
                     map = fields;
                 }
                 Some("stroke")
