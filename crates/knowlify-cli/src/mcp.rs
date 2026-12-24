@@ -7,8 +7,8 @@ use serde_json::{json, Map, Value};
 
 use crate::tools::{schema, tools, Effect, Session, GUIDE};
 
-/// Protocol versions we speak, newest first.
-const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+/// Protocol versions we speak, newest first. Not 2025-03-26: only that one has message batches.
+const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
 
 /// Answers messages until the input ends.
 pub fn serve(input: impl BufRead, mut output: impl Write, session: &mut Session) -> io::Result<()> {

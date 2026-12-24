@@ -466,3 +466,16 @@ fn a_lost_worker_does_not_forget_that_the_file_is_gone() {
     assert!(!note.saving && note.has_unsaved());
     assert_eq!(note.problem, Some(Problem::Missing));
 }
+
+#[test]
+fn a_pen_note_is_listed_but_never_opened_as_text() {
+    let (dir, mut window) = window(&[("Plan.md", "text"), ("Plan.knowlify", "no text at all")]);
+    open(&mut window, "Plan");
+    write(&mut window, "neu");
+    click(&mut window, "Plan  pen note");
+    let app = window.state();
+    assert!(app.notice.as_ref().is_some_and(|n| n.contains("pen note")));
+    assert!(app.loading.is_none());
+    assert_eq!(text(&window), "neu", "the open note stays");
+    assert_eq!(read(&dir, "Plan.knowlify"), "no text at all");
+}

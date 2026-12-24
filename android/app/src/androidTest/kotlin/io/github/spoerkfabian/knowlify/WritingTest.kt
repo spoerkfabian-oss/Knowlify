@@ -9,13 +9,19 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.spoerkfabian.knowlify.core.PenStroke
+import java.io.File
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
+
+private const val STYLUS = MotionEvent.TOOL_TYPE_STYLUS
 
 /** Writes on a real (or simulated) device with made-up pen and finger events. */
 class WritingTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    private val desk get() = (instrumentation.targetContext.applicationContext as KnowlifyApp).desk
 
     /** Time of the next event; goes on by itself, so the test need not wait. */
     private var clock = SystemClock.uptimeMillis()
@@ -82,72 +88,114 @@ class WritingTest {
         }
     }
 
-    @Test
-    fun everyWidthWorks() {
+    private fun act(action: () -> Unit) = instrumentation.runOnMainSync(action)
+
+    /** Opens the app on [folder] and a new note in it, and hands over its page. */
+    private fun onNewPage(folder: File, test: (PenView) -> Unit) {
+        act { desk.start(folder) }
+        waitUntil { desk.isReady && !desk.isBusy }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity ->
-                val view = PenView(activity) {}
-                for (width in 300..2600) view.layout(0, 0, width, 1000)
-            }
+            waitUntil { !desk.isBusy }
+            act { desk.create("Test") }
+            test(page(scenario))
+            closeNote()
         }
     }
 
-    @Test
-    fun turningTheTabletWhileWritingDropsTheStroke() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var pen: PenView
-            scenario.onActivity { pen = checkNotNull(find(it.window.decorView, PenView::class.java)) }
-            val stylus = MotionEvent.TOOL_TYPE_STYLUS
-            waitUntil { find(pen, SurfaceView::class.java)?.holder?.surface?.isValid == true }
-            drag(pen, stylus, 100f to 200f, 800f to 400f, end = MotionEvent.ACTION_MOVE)
-            instrumentation.runOnMainSync { pen.layout(0, 0, pen.width / 2, pen.height) }
-            drag(pen, stylus, 100f to 500f, 400f to 300f)
-            waitForStrokes(pen, 1)
-        }
-    }
-
-    @Test
-    fun writeMarkEraseUndoAndMove() {
-        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var pen: PenView
-            scenario.onActivity { pen = checkNotNull(find(it.window.decorView, PenView::class.java)) }
+    private fun page(scenario: ActivityScenario<MainActivity>): PenView {
+        var pen: PenView? = null
+        waitUntil {
+            scenario.onActivity { pen = find(it.window.decorView, PenView::class.java) }
             // The surface must be there before the first touch, not because of it.
-            var ready = false
-            waitUntil {
-                ready = find(pen, SurfaceView::class.java)?.holder?.surface?.isValid == true
-                ready
-            }
-            assertTrue(ready)
-            val stylus = MotionEvent.TOOL_TYPE_STYLUS
-            drag(pen, stylus, 100f to 200f, 800f to 400f)
-            drag(pen, stylus, 100f to 500f, 800f to 300f)
-            waitForStrokes(pen, 2)
-            instrumentation.runOnMainSync { pen.undo() }
-            assertEquals("one step back takes one stroke", 1, strokes(pen))
-            instrumentation.runOnMainSync { pen.redo() }
-
-            // A touch the system takes back (a palm) leaves nothing behind.
-            drag(pen, stylus, 100f to 700f, 800f to 700f, end = MotionEvent.ACTION_CANCEL)
-            instrumentation.runOnMainSync { pen.tool = Tool.MARKER; pen.penColor = 0xFFFFC107.toInt() }
-            drag(pen, stylus, 100f to 350f, 800f to 350f)
-            waitForStrokes(pen, 3)
-            picture("written")
-
-            instrumentation.runOnMainSync { pen.tool = Tool.ERASER }
-            drag(pen, stylus, 150f to 150f, 150f to 260f)
-            waitForStrokes(pen, 2)
-            picture("erased")
-            instrumentation.runOnMainSync { pen.undo() }
-            waitForStrokes(pen, 3)
-
-            clock += 1000 // Fingers are ignored shortly after the pen.
-            drag(pen, MotionEvent.TOOL_TYPE_FINGER, 400f to 700f, 400f to 550f)
-            assertEquals(3, strokes(pen))
-            picture("moved")
-            instrumentation.runOnMainSync { pen.darkPaper = false }
-            assertEquals("ink keeps the colour picked", 0xFF000000.toInt(), pen.sheet.items.first().stroke.brush.colorIntArgb)
-            picture("light")
-            assertTrue(pen.sheet.canUndo)
+            pen?.let { find(it, SurfaceView::class.java) }?.holder?.surface?.isValid == true
         }
+        return checkNotNull(pen) { "no page: ${desk.problem}" }
+    }
+
+    private fun closeNote() {
+        act { desk.close() }
+        waitUntil { desk.open == null && !desk.isBusy }
+        assertNull(desk.problem, desk.open)
+    }
+
+    /** An empty folder that belongs to the app alone. */
+    private fun ownFolder() = instrumentation.targetContext.filesDir.resolve("test-notes").also { it.deleteRecursively() }
+
+    @Test
+    fun everyWidthWorks() = onNewPage(ownFolder()) { page ->
+        act {
+            val view = PenView(page.context, page.sheet) {}
+            for (width in 300..2600) view.layout(0, 0, width, 1000)
+        }
+    }
+
+    @Test
+    fun turningTheTabletWhileWritingDropsTheStroke() = onNewPage(ownFolder()) { pen ->
+        drag(pen, STYLUS, 100f to 200f, 800f to 400f, end = MotionEvent.ACTION_MOVE)
+        act { pen.layout(0, 0, pen.width / 2, pen.height) }
+        drag(pen, STYLUS, 100f to 500f, 400f to 300f)
+        waitForStrokes(pen, 1)
+    }
+
+    @Test
+    fun writeMarkEraseUndoAndMove() = onNewPage(ownFolder()) { pen ->
+        drag(pen, STYLUS, 100f to 200f, 800f to 400f)
+        drag(pen, STYLUS, 100f to 500f, 800f to 300f)
+        waitForStrokes(pen, 2)
+        act { pen.undo() }
+        assertEquals("one step back takes one stroke", 1, strokes(pen))
+        act { pen.redo() }
+
+        // A touch the system takes back (a palm) leaves nothing behind.
+        drag(pen, STYLUS, 100f to 700f, 800f to 700f, end = MotionEvent.ACTION_CANCEL)
+        act { pen.tool = Tool.MARKER; pen.penColor = 0xFFFFC107.toInt() }
+        drag(pen, STYLUS, 100f to 350f, 800f to 350f)
+        waitForStrokes(pen, 3)
+        picture("written")
+
+        act { pen.tool = Tool.ERASER }
+        drag(pen, STYLUS, 150f to 150f, 150f to 260f)
+        waitForStrokes(pen, 2)
+        act { pen.undo() }
+        waitForStrokes(pen, 3)
+
+        clock += 1000 // Fingers are ignored shortly after the pen.
+        drag(pen, MotionEvent.TOOL_TYPE_FINGER, 400f to 700f, 400f to 550f)
+        assertEquals(3, strokes(pen))
+        act { pen.darkPaper = false }
+        assertEquals("ink keeps the colour picked", 0xFF000000.toInt(), pen.sheet.items.first().stroke.brush.colorIntArgb)
+        picture("moved")
+    }
+
+    /** In the real folder's neighbourhood, because shared storage has rules of its own. */
+    @Test
+    fun writingIsSavedAndLooksTheSameWhenOpenedAgain() {
+        val app = instrumentation.targetContext.packageName
+        instrumentation.uiAutomation.executeShellCommand("appops set $app MANAGE_EXTERNAL_STORAGE allow").close()
+        waitUntil { mayUseNotesFolder(instrumentation.targetContext) }
+        val folder = notesFolder().resolveSibling("Knowlify-Test")
+        folder.deleteRecursively()
+        lateinit var before: List<PenStroke>
+        onNewPage(folder) { pen ->
+            drag(pen, STYLUS, 100f to 200f, 800f to 400f)
+            act { pen.tool = Tool.MARKER }
+            drag(pen, STYLUS, 100f to 350f, 800f to 350f)
+            // Left at once: strokes on their way to the page must not get lost.
+            act { pen.finishWriting() }
+            assertEquals(2, strokes(pen))
+            before = pen.sheet.items.map { it.stroke.toFile(it.isMarker) }
+            picture("before")
+        }
+        assertEquals(listOf("Test.knowlify"), folder.list()?.toList())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            waitUntil { !desk.isBusy && desk.list?.notes?.size == 1 }
+            picture("list")
+            act { desk.open("Test.knowlify") }
+            val pen = page(scenario)
+            assertEquals(before, pen.sheet.items.map { it.stroke.toFile(it.isMarker) })
+            picture("after")
+            closeNote()
+        }
+        folder.deleteRecursively()
     }
 }

@@ -86,7 +86,11 @@ fn undo_and_redo_go_through_every_change() {
     n.erase(&p, &[a.clone(), c.clone()]).unwrap();
     assert_eq!(ids(&n), std::slice::from_ref(&b));
     n.erase(&p, std::slice::from_ref(&a)).unwrap(); // already gone: no step
-    n.undo();
+    let changed = n.undo().unwrap();
+    assert_eq!(
+        (changed.page, changed.items),
+        (p.clone(), vec![a.clone(), c.clone()])
+    );
     assert_eq!(ids(&n), [a.clone(), b.clone(), c.clone()]);
     n.undo();
     assert_eq!(ids(&n), [a.clone(), b.clone()]);
@@ -144,7 +148,8 @@ fn bringing_an_erased_stroke_back_wins() {
 #[test]
 fn things_from_a_newer_version_survive() {
     let items = json!([
-        {"id": "i1", "rev": 1, "at": 1, "type": "hologram", "size": 3},
+        {"id": "i1", "rev": 1, "at": 1, "type": "hologram", "size": 994.1414234726625},
+        {"id": "i0", "rev": 2, "at": 1, "type": "erased", "by": "tablet"},
         {"id": "i2", "rev": 1, "at": 2, "type": "stroke", "tool": "brush", "x": [1]},
         {"id": "i3", "rev": 1, "at": 3, "type": "stroke", "tool": "pen", "color": "000000ff",
          "width": 50, "x": [1, 1], "y": [2, 0], "p": [500, 0], "t": [0, 8], "tilt": [4, 4]}
@@ -214,6 +219,54 @@ fn newer_and_damaged_files_are_refused() {
     }
 }
 
+#[test]
+fn merging_keeps_fields_of_a_newer_version() {
+    let plain = page(&json!([]));
+    let new = plain
+        .replace("\"width\"", "\"title\":\"Maths\",\"width\"")
+        .replace("\"kind\"", "\"margin\":5,\"kind\"");
+    let new_head = HEAD.replace("\"rev\":1", "\"rev\":1,\"mark\":true");
+    let open = |head: &str, page: &str| {
+        Notebook::from_bytes(&archive(&[("note.json", head), ("pages/p1.json", page)])).unwrap()
+    };
+    let (old, new) = (open(HEAD, &plain), open(&new_head, &new));
+    for (mut a, b) in [(old.clone(), new.clone()), (new.clone(), old)] {
+        a.merge(b);
+        assert_eq!(a, new);
+    }
+}
+
+#[test]
+fn odd_items_do_no_harm() {
+    let item = |rev: u64| json!({"id": "i", "rev": rev, "at": 1, "type": "hologram"});
+    let open = |items: Value| {
+        Notebook::from_bytes(&archive(&[
+            ("note.json", HEAD),
+            ("pages/p1.json", &page(&items)),
+        ]))
+    };
+    let twice = open(json!([item(1), item(2)]));
+    assert!(matches!(twice, Err(InkError::Damaged(_))));
+    let mut n = open(json!([item(u64::MAX)])).unwrap();
+    let (p, all) = (first_page(&n), ids(&n));
+    n.erase(&p, &all).unwrap();
+    assert!(ids(&n).is_empty());
+}
+
+#[test]
+fn what_could_not_be_opened_is_not_saved() {
+    let big = "x".repeat(9 * 1024 * 1024);
+    let open = |id: &str| {
+        let items = json!([{"id": id, "rev": 1, "at": 1, "type": "hologram", "data": &big}]);
+        let parts = [("note.json", HEAD), ("pages/p1.json", &page(&items))];
+        Notebook::from_bytes(&archive(&parts)).unwrap()
+    };
+    let mut n = open("a");
+    assert!(n.to_bytes().is_ok());
+    n.merge(open("b"));
+    assert!(matches!(n.to_bytes(), Err(InkError::TooLarge)));
+}
+
 /// Made by version 1 and never changed: old notes must open forever.
 #[test]
 fn the_stored_sample_still_opens() {
@@ -222,7 +275,10 @@ fn the_stored_sample_still_opens() {
     let kinds: Vec<&Body> = page.items().map(|i| &i.body).collect();
     assert_eq!(
         kinds,
-        [&Body::Stroke(line(0, 9000)), &Body::Stroke(line(9000, 100))]
+        [
+            &Body::Stroke(line(0, 9000).into()),
+            &Body::Stroke(line(9000, 100).into())
+        ]
     );
     assert_eq!((page.width, page.height), (21_000, None));
 }

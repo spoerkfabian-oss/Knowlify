@@ -138,6 +138,30 @@ fn changes_keep_line_endings_and_never_overwrite() {
 }
 
 #[test]
+fn pen_notes_are_listed_but_never_touched_as_text() {
+    let dir = vault(&[
+        ("Skizze.knowlify", "no text"),
+        ("a.md", "[[Skizze.KNOWLIFY]]"),
+    ]);
+    let v = dir.path();
+    let found = ok(v, "search_notes", &json!({"query": "skizze"}));
+    assert_eq!(found["notes"][0]["note"], "Skizze.knowlify");
+    let links = ok(v, "list_links", &json!({"note": "a"}));
+    assert_eq!(links["links_to"], json!(["Skizze.knowlify"]));
+    let read = ok(v, "read_notes", &json!({"notes": ["Skizze.knowlify"]}));
+    assert!(read["notes"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("handwritten"));
+    let add = json!({"note": "Skizze.knowlify", "text": "x"});
+    assert!(fails(v, "append_to_note", &add).contains("handwritten"));
+    assert_eq!(
+        fs::read_to_string(v.join("Skizze.knowlify")).unwrap(),
+        "no text"
+    );
+}
+
+#[test]
 fn long_notes_come_in_parts() {
     let long = "ä".repeat(60_000);
     let dir = vault(&[("a.md", &format!("{long}\n{long}\nend"))]);
@@ -154,6 +178,29 @@ fn long_notes_come_in_parts() {
     assert!(first["cut"].as_str().unwrap().ends_with("from_line 2"));
     let second = read(2);
     assert!(second["text"].as_str().unwrap().ends_with("\nend"));
+    // A short rest is not cut in the middle of a line.
+    fs::write(dir.path().join("b.md"), "b".repeat(50_000)).unwrap();
+    let both = ok(
+        dir.path(),
+        "read_notes",
+        &json!({"notes": ["a.md", "b.md"]}),
+    );
+    assert_eq!(both["notes"][1]["text"], "");
+    assert!(both["notes"][1]["cut"]
+        .as_str()
+        .unwrap()
+        .ends_with("from_line 1"));
+    // Adding to a note does not give the right to replace what was not read.
+    let added = ok(
+        dir.path(),
+        "append_to_note",
+        &json!({"note": "a.md", "text": "x"}),
+    );
+    assert_eq!(added["version"], Value::Null);
+    // One endless line says that its rest is missing.
+    fs::write(dir.path().join("a.md"), "c".repeat(150_000)).unwrap();
+    assert!(read(1)["cut"].as_str().unwrap().contains("rest of line 1"));
+    assert_eq!(read(1)["version"], Value::Null);
     // Neither saw the whole note, so neither may replace it.
     assert_eq!(
         (&first["version"], &second["version"]),

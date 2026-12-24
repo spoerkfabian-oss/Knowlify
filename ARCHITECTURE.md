@@ -5,7 +5,7 @@
 ```
 crates/
 ├─ knowlify-core/   # data and rules, no window, no network
-│  ├─ path.rs       # NotePath: the only way to name a note; rules for new names
+│  ├─ path.rs       # NotePath: the only way to name a note (`.md` or `.knowlify`); rules for new names
 │  ├─ text.rs       # fold(): makes text comparable (case, umlauts)
 │  ├─ parse.rs      # finds #tags and [[links]] in Markdown
 │  ├─ index.rs      # Index: search by words and tags; Query
@@ -52,6 +52,8 @@ One ZIP file per note, version 1:
   `{"type": "erased"}`, so another device does not bring them back.
 - Merging two versions of a note keeps the items of both. For the same item the higher `rev` wins; if
   equal, kept beats erased. Both devices get the same bytes.
+- Limits: 128 MiB per JSON part and 1 GiB in all when unpacked, 256 MiB for the file. A note beyond them is
+  not saved either, so whatever was saved can be opened.
 - Unknown fields, items and parts are kept. A higher `version`, or anything in `needs`, means that the
   file is not opened, so an old program can never damage it.
 

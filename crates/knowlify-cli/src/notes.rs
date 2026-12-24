@@ -8,9 +8,9 @@ use std::sync::Arc;
 use anyhow::{bail, Context as _};
 use knowlify_core::document::{decode, Document};
 use knowlify_core::index::{Index, Query};
-use knowlify_core::path::NotePath;
+use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::text::fold;
-use knowlify_core::vault::{SaveError, ScanItem, Vault};
+use knowlify_core::vault::{FileStamp, SaveError, ScanItem, Vault};
 use knowlify_core::{parse, settings};
 
 /// Longest quoted line in search results, in characters.
@@ -106,10 +106,18 @@ impl Notes {
             };
             let known = self.index.stamp(&note) == Some(stamp) && stamp.modified.is_some();
             if !known {
-                // A file that cannot be read as text is found by its name.
-                let (stamp, text) = match self.vault.read(&note) {
-                    Ok((bytes, stamp)) => (stamp, decode(&bytes).unwrap_or_default()),
-                    Err(_) => (stamp, String::new()),
+                // Pen notes and files that cannot be read as text are found by their name.
+                let (stamp, text) = match note.kind() {
+                    NoteKind::Pen => (stamp, String::new()),
+                    NoteKind::Text => match self.vault.read(&note) {
+                        Ok((bytes, stamp)) => (stamp, decode(&bytes).unwrap_or_default()),
+                        // Without a time the next refresh tries again.
+                        Err(_) => {
+                            self.unreadable += 1;
+                            let modified = None;
+                            (FileStamp { modified, ..stamp }, String::new())
+                        }
+                    },
                 };
                 self.index.upsert(note.clone(), stamp, &text);
                 self.texts.insert(note.clone(), text);
@@ -192,10 +200,11 @@ impl Notes {
 
     /// The note a `[[link]]` in `from` means: the one with this path, or else with this name.
     fn target(&self, link: &str, by_name: &HashMap<String, Vec<&NotePath>>) -> Option<NotePath> {
-        let wanted = fold(link.strip_suffix(".md").unwrap_or(link));
+        let ending = NotePath::existing(link).ok();
+        let wanted = fold(ending.as_ref().map_or(link, NotePath::stem));
         let name = wanted.rsplit('/').next().unwrap_or(&wanted);
         let candidates = by_name.get(name)?;
-        let path = |note: &NotePath| fold(&note.as_str()[..note.as_str().len() - 3]);
+        let path = |note: &NotePath| fold(note.stem());
         candidates
             .iter()
             .find(|note| path(note) == wanted)
@@ -255,27 +264,26 @@ impl Notes {
         Ok(())
     }
 
-    /// Changes a note's text; `change` gets the current one. Line endings and BOM stay.
-    /// Returns the new version.
+    /// Changes a note's text; `change` gets the current one. Line endings and BOM stay. The new
+    /// version is not returned: only who read the whole note may replace it.
     fn change(
         &self,
         note: &NotePath,
         change: impl FnOnce(&str, &Arc<[u8]>) -> anyhow::Result<String>,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<()> {
         let (base, _) = self.vault.read(note)?;
         let mut document = Document::from_bytes(base.clone())?;
         let new = change(document.text(), &base)?;
         document.edit(&new, 0.0);
-        if !document.is_dirty() {
-            return Ok(version(&base));
+        if document.is_dirty() {
+            let bytes = document.to_bytes();
+            self.vault.save(note, &bytes, &base).map_err(explain)?;
         }
-        let bytes = document.to_bytes();
-        self.vault.save(note, &bytes, &base).map_err(explain)?;
-        Ok(version(&bytes))
+        Ok(())
     }
 
     /// Replaces `old` by `new`, which must occur exactly once unless `all`.
-    pub fn edit(&self, note: &NotePath, old: &str, new: &str, all: bool) -> anyhow::Result<String> {
+    pub fn edit(&self, note: &NotePath, old: &str, new: &str, all: bool) -> anyhow::Result<()> {
         let old = old.replace("\r\n", "\n");
         self.change(note, |text, _| {
             match text.matches(&old).count() {
@@ -292,7 +300,7 @@ impl Notes {
     }
 
     /// Adds `addition` at the end, on a line of its own.
-    pub fn append(&self, note: &NotePath, addition: &str) -> anyhow::Result<String> {
+    pub fn append(&self, note: &NotePath, addition: &str) -> anyhow::Result<()> {
         self.change(note, |text, _| {
             let gap = if text.is_empty() || text.ends_with('\n') {
                 ""
@@ -305,7 +313,7 @@ impl Notes {
     }
 
     /// Replaces the whole text, but only of the version that was read.
-    pub fn replace(&self, note: &NotePath, text: &str, read: &str) -> anyhow::Result<String> {
+    pub fn replace(&self, note: &NotePath, text: &str, read: &str) -> anyhow::Result<()> {
         self.change(note, |_, base| {
             if version(base) != read {
                 bail!("The note is not the version you read. Nothing was written; read it again.");

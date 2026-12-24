@@ -156,7 +156,7 @@ fn connect_claude(vault: Option<PathBuf>) -> anyhow::Result<()> {
     let output = claude(&args)?;
     if !output.status.success() {
         bail!(
-            "Claude Code refused: {}",
+            "Claude Code refused, so Knowlify is not connected now. Please try again. Its message: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }

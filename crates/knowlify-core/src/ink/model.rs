@@ -2,11 +2,14 @@
 //!
 //! Lengths are whole numbers in 1/100 mm, measured from the page's top left corner.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 /// Fields a newer version may have added; written back unchanged.
-type Extra = Map<String, Value>;
+pub(super) type Extra = Map<String, Value>;
 
 /// Width of an A4 page.
 pub const A4_WIDTH: u32 = 21_000;
@@ -52,7 +55,7 @@ pub struct Background {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spacing: Option<u32>,
     #[serde(flatten)]
-    extra: Extra,
+    pub(super) extra: Extra,
 }
 
 impl Background {
@@ -98,13 +101,18 @@ impl Page {
 
     /// What is on the page, from bottom to top.
     pub fn items(&self) -> impl Iterator<Item = &Item> {
-        self.items.iter().filter(|i| i.body != Body::Erased)
+        self.items.iter().filter(|i| !i.body.is_erased())
+    }
+
+    /// The item `id`, unless it is erased.
+    pub fn item(&self, id: &Id) -> Option<&Item> {
+        self.items().find(|i| i.id == *id)
     }
 }
 
 /// Something on a page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "Map<String, Value>", into = "Map<String, Value>")]
+#[serde(try_from = "Box<RawValue>", into = "Map<String, Value>")]
 pub struct Item {
     /// Its name.
     pub id: Id,
@@ -119,12 +127,19 @@ pub struct Item {
 /// The kinds of items.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
-    /// Handwriting.
-    Stroke(Stroke),
-    /// It was erased. Remembered, so it does not come back from another device.
-    Erased,
+    /// Handwriting. Shared, so copying a whole note to save it in the background is quick.
+    Stroke(Arc<Stroke>),
+    /// It was erased. Remembered, so it does not come back from another device. Holds
+    /// what a newer version added.
+    Erased(Map<String, Value>),
     /// From a newer version of Knowlify. Kept, but not shown.
     Unknown(Map<String, Value>),
+}
+
+impl Body {
+    pub(super) fn is_erased(&self) -> bool {
+        matches!(self, Body::Erased(_))
+    }
 }
 
 /// What a stroke was written with.
@@ -260,7 +275,9 @@ impl TryFrom<StrokeFile> for Stroke {
     }
 }
 
-/// The part of an item that every kind has.
+const HEAD_KEYS: [&str; 3] = ["id", "rev", "at"];
+
+/// The part of an item that every kind has: [`HEAD_KEYS`].
 #[derive(Serialize, Deserialize)]
 struct Head {
     id: Id,
@@ -268,33 +285,43 @@ struct Head {
     at: i64,
 }
 
-impl TryFrom<Map<String, Value>> for Item {
+/// What decides how the rest of an item is read.
+#[derive(Deserialize)]
+struct Kind {
+    #[serde(rename = "type")]
+    kind: Option<Value>,
+    tool: Option<Value>,
+}
+
+impl TryFrom<Box<RawValue>> for Item {
     type Error = serde_json::Error;
 
-    fn try_from(mut map: Map<String, Value>) -> Result<Self, Self::Error> {
-        let mut head = Map::new();
-        for key in ["id", "rev", "at"] {
-            if let Some(value) = map.remove(key) {
-                head.insert(key.to_owned(), value);
+    /// Strokes are read straight into their lists: a detour through [`Value`] would take ten times
+    /// the memory.
+    fn try_from(raw: Box<RawValue>) -> Result<Self, Self::Error> {
+        let json = raw.get();
+        let head: Head = serde_json::from_str(json)?;
+        let Kind { kind, tool } = serde_json::from_str(json)?;
+        let rest = || -> Result<Extra, serde_json::Error> {
+            let mut map: Extra = serde_json::from_str(json)?;
+            map.retain(|key, _| !HEAD_KEYS.contains(&key.as_str()));
+            Ok(map)
+        };
+        let body = match kind.as_ref().and_then(Value::as_str) {
+            Some("erased") => {
+                let mut extra = rest()?;
+                extra.remove("type");
+                Body::Erased(extra)
             }
-        }
-        let head: Head = serde_json::from_value(Value::Object(head))?;
-        let kind = map.get("type").and_then(Value::as_str);
-        let body = match kind {
-            Some("erased") => Body::Erased,
-            Some("stroke") => {
-                // An unknown pen is no damage: keep the stroke for the version that knows it.
-                let known = map
-                    .get("tool")
-                    .is_some_and(|t| Tool::deserialize(t).is_ok());
-                if known {
-                    map.remove("type");
-                    Body::Stroke(serde_json::from_value(Value::Object(map))?)
-                } else {
-                    Body::Unknown(map)
-                }
+            // An unknown pen is no damage: keep the stroke for the version that knows it.
+            Some("stroke") if tool.is_some_and(|t| Tool::deserialize(t).is_ok()) => {
+                let mut stroke: Stroke = serde_json::from_str(json)?;
+                stroke
+                    .extra
+                    .retain(|key, _| key != "type" && !HEAD_KEYS.contains(&key.as_str()));
+                Body::Stroke(Arc::new(stroke))
             }
-            _ => Body::Unknown(map),
+            _ => Body::Unknown(rest()?),
         };
         Ok(Item {
             id: head.id,
@@ -313,10 +340,13 @@ impl From<Item> for Map<String, Value> {
                 map = all;
                 None
             }
-            Body::Erased => Some("erased"),
+            Body::Erased(extra) => {
+                map = extra;
+                Some("erased")
+            }
             Body::Stroke(stroke) => {
                 // A stroke is made of numbers and texts only, which always fit into JSON.
-                if let Ok(Value::Object(fields)) = serde_json::to_value(stroke) {
+                if let Ok(Value::Object(fields)) = serde_json::to_value(&*stroke) {
                     map = fields;
                 }
                 Some("stroke")

@@ -2,9 +2,10 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::file::{Content, Head, InkError, PageEntry};
-use super::model::{Body, Id, Item, Page, Stroke};
+use super::model::{Background, Body, Extra, Id, Item, Page, Stroke};
 
 /// Undo steps kept.
 const MAX_STEPS: usize = 1000;
@@ -14,6 +15,24 @@ const MAX_STEPS: usize = 1000;
 struct Step {
     page: Id,
     bodies: Vec<(Id, Body)>,
+}
+
+/// What undo or redo changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    /// The page.
+    pub page: Id,
+    /// The items that appeared or disappeared.
+    pub items: Vec<Id>,
+}
+
+impl Step {
+    fn changed(&self) -> Changed {
+        Changed {
+            page: self.page.clone(),
+            items: self.bodies.iter().map(|(id, _)| id.clone()).collect(),
+        }
+    }
 }
 
 /// An open pen note.
@@ -90,11 +109,11 @@ impl Notebook {
             id: id.clone(),
             rev: 1,
             at: now.max(top.saturating_add(1)),
-            body: Body::Stroke(stroke),
+            body: Body::Stroke(Arc::new(stroke)),
         });
         self.remember(Step {
             page: page.clone(),
-            bodies: vec![(id.clone(), Body::Erased)],
+            bodies: vec![(id.clone(), Body::Erased(Extra::new()))],
         });
         Ok(id)
     }
@@ -107,8 +126,8 @@ impl Notebook {
             bodies: target
                 .items
                 .iter()
-                .filter(|i| i.body != Body::Erased && items.contains(&i.id))
-                .map(|i| (i.id.clone(), Body::Erased))
+                .filter(|i| !i.body.is_erased() && items.contains(&i.id))
+                .map(|i| (i.id.clone(), Body::Erased(Extra::new())))
                 .collect(),
         };
         if !step.bodies.is_empty() {
@@ -132,29 +151,29 @@ impl Notebook {
             for (id, body) in &mut step.bodies {
                 if let Some(item) = page.items.iter_mut().find(|i| i.id == *id) {
                     std::mem::swap(&mut item.body, body);
-                    item.rev += 1;
+                    item.rev = item.rev.saturating_add(1);
                 }
             }
         }
         step
     }
 
-    /// Takes back the last change. Returns the page it was on.
-    pub fn undo(&mut self) -> Option<Id> {
+    /// Takes back the last change.
+    pub fn undo(&mut self) -> Option<Changed> {
         let step = self.undo.pop()?;
-        let page = step.page.clone();
         let back = self.swap(step);
+        let changed = back.changed();
         self.redo.push(back);
-        Some(page)
+        Some(changed)
     }
 
-    /// Does the last undone change again. Returns the page it is on.
-    pub fn redo(&mut self) -> Option<Id> {
+    /// Does the last undone change again.
+    pub fn redo(&mut self) -> Option<Changed> {
         let step = self.redo.pop()?;
-        let page = step.page.clone();
         let back = self.swap(step);
+        let changed = back.changed();
         self.undo.push(back);
-        Some(page)
+        Some(changed)
     }
 
     /// Whether there is something to undo.
@@ -182,24 +201,21 @@ impl Notebook {
         for entry in other.content.head.pages {
             match mine.head.pages.iter_mut().find(|e| e.id == entry.id) {
                 None => mine.head.pages.push(entry),
-                Some(old) => {
-                    let order = entry
-                        .rev
-                        .cmp(&old.rev)
-                        .then(old.deleted.cmp(&entry.deleted))
-                        .then_with(|| by_text(&entry, old));
-                    if order == Ordering::Greater {
-                        *old = entry;
+                Some(old) => match entry.rev.cmp(&old.rev) {
+                    Ordering::Greater => *old = entry,
+                    Ordering::Less => {}
+                    Ordering::Equal => {
+                        old.deleted &= entry.deleted;
+                        old.pos = old.pos.max(entry.pos);
+                        keep_larger(&mut old.extra, entry.extra);
                     }
-                }
+                },
             }
         }
         mine.head
             .pages
             .sort_by(|a, b| (a.pos, &a.id).cmp(&(b.pos, &b.id)));
-        for (key, value) in other.content.head.extra {
-            keep_larger(&mut mine.head.extra, key, value);
-        }
+        keep_larger(&mut mine.head.extra, other.content.head.extra);
         for (id, page) in other.content.pages {
             match mine.pages.get_mut(&id) {
                 None => {
@@ -224,31 +240,30 @@ fn by_text<T: serde::Serialize>(a: &T, b: &T) -> Ordering {
     text(a).cmp(&text(b))
 }
 
-fn keep_larger(
-    map: &mut serde_json::Map<String, serde_json::Value>,
-    key: String,
-    value: serde_json::Value,
-) {
-    match map.get(&key) {
-        Some(old) if by_text(old, &value) != Ordering::Less => {}
-        _ => {
-            map.insert(key, value);
+/// Brings together fields this version does not know: those of both sides stay.
+fn keep_larger(mine: &mut Extra, theirs: Extra) {
+    for (key, value) in theirs {
+        match mine.get(&key) {
+            Some(old) if by_text(old, &value) != Ordering::Less => {}
+            _ => {
+                mine.insert(key, value);
+            }
         }
     }
 }
 
-fn merge_page(mine: &mut Page, mut theirs: Page) {
+fn merge_page(mine: &mut Page, theirs: Page) {
     let mut known: BTreeMap<Id, Item> = std::mem::take(&mut mine.items)
         .into_iter()
         .map(|i| (i.id.clone(), i))
         .collect();
-    for item in std::mem::take(&mut theirs.items) {
+    for item in theirs.items {
         match known.get_mut(&item.id) {
             None => {
                 known.insert(item.id.clone(), item);
             }
             Some(old) => {
-                let gone = |i: &Item| i.body == Body::Erased;
+                let gone = |i: &Item| i.body.is_erased();
                 let order = item
                     .rev
                     .cmp(&old.rev)
@@ -261,10 +276,14 @@ fn merge_page(mine: &mut Page, mut theirs: Page) {
             }
         }
     }
-    // Both are without items now, so only the paper is compared.
-    if by_text(&theirs, mine) == Ordering::Greater {
-        *mine = theirs;
+    (mine.width, mine.height) = (mine.width, mine.height).max((theirs.width, theirs.height));
+    let paper = |b: &Background| (b.kind.clone(), b.spacing);
+    match paper(&theirs.background).cmp(&paper(&mine.background)) {
+        Ordering::Greater => mine.background = theirs.background,
+        Ordering::Less => {}
+        Ordering::Equal => keep_larger(&mut mine.background.extra, theirs.background.extra),
     }
+    keep_larger(&mut mine.extra, theirs.extra);
     mine.items = known.into_values().collect();
     mine.items.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
 }

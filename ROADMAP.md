@@ -60,7 +60,7 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] A note changed by others is never overwritten; line endings survive (tested)
 - [x] `connect-claude` adds it to Claude Code
 - [ ] A button in the window does the same; the installers contain `knowlify-cli`
-- [ ] Pen notes: list them and read their typed text
+- [ ] Pen notes: read their typed text (they are listed already)
 
 ## Phase 5 – Installers and automatic updates
 - [ ] `Knowlify-setup.exe`, `Knowlify-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`
@@ -76,7 +76,7 @@ edits the same notes. Both use `knowlify-core`.
 - [x] Versioned file format for pen notes, one file per note: strokes with pressure, pages, undo and redo,
       merging two versions; old files keep loading (stored sample file)
 - [ ] The format holds typed text, images and PDF pages too
-- [ ] The vault lists, creates and saves pen notes beside the `.md` files, as safely as those
+- [x] The vault lists, creates and saves pen notes beside the `.md` files, as safely as those
 - [ ] Desktop shows handwritten notes, and can write and erase with mouse or pen
 
 ### T2 – Samsung Notes import

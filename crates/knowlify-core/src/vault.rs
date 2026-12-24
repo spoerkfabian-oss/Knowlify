@@ -6,10 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::path::{is_markdown, NotePath};
+use crate::path::{NoteKind, NotePath};
 
-/// Notes larger than this are listed, but not opened or searched.
-pub const MAX_NOTE: u64 = 5 * 1024 * 1024;
+/// Notes larger than this many megabytes are listed, but not opened or searched.
+const fn max_megabytes(kind: NoteKind) -> u64 {
+    match kind {
+        NoteKind::Text => 5,
+        NoteKind::Pen => crate::ink::MAX_FILE_MEGABYTES,
+    }
+}
 
 /// Start of the names of temporary files. Hidden, so the scanner skips leftovers of a crash.
 const TEMP_PREFIX: &str = ".knowlify-";
@@ -49,9 +54,9 @@ pub enum ReadError {
     /// The vault folder itself is gone.
     #[error("The notes folder cannot be reached. Is its drive connected?")]
     NoVault,
-    /// Larger than [`MAX_NOTE`].
-    #[error("The note is larger than 5 MB. Please open it in another program.")]
-    TooLarge,
+    /// Larger than this many megabytes.
+    #[error("The note is larger than {0} MB and cannot be opened here.")]
+    TooLarge(u64),
     /// A symbolic link, or inside one.
     #[error("The note is a link to another place. Please open the original file.")]
     Link,
@@ -162,18 +167,20 @@ impl Vault {
             Place::Link => return Err(ReadError::Link),
             Place::File(meta) => FileStamp::of(&meta),
         };
-        if stamp.len > MAX_NOTE {
-            return Err(ReadError::TooLarge);
+        let megabytes = max_megabytes(note.kind());
+        let limit = megabytes * 1024 * 1024;
+        if stamp.len > limit {
+            return Err(ReadError::TooLarge(megabytes));
         }
         let mut bytes = Vec::new();
         fs::File::open(self.file(note))
-            .and_then(|f| f.take(MAX_NOTE + 1).read_to_end(&mut bytes))
+            .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
             .map_err(|e| match e.kind() {
                 io::ErrorKind::NotFound => ReadError::Missing,
                 _ => ReadError::Io(e),
             })?;
-        if bytes.len() as u64 > MAX_NOTE {
-            return Err(ReadError::TooLarge);
+        if bytes.len() as u64 > limit {
+            return Err(ReadError::TooLarge(megabytes));
         }
         Ok((bytes.into(), stamp))
     }
@@ -210,13 +217,15 @@ impl Vault {
         if let Some(folder) = target.parent() {
             fs::create_dir_all(folder).map_err(SaveError::Io)?;
         }
-        write_temp(&target, bytes, None)
-            .map_err(SaveError::Io)?
-            .persist_noclobber(&target)
-            .map_err(|e| match e.error.kind() {
-                io::ErrorKind::AlreadyExists => SaveError::Exists,
-                _ => SaveError::Io(e.error),
-            })?;
+        let temp = write_temp(&target, bytes, None).map_err(SaveError::Io)?;
+        match temp.persist_noclobber(&target) {
+            Ok(_) => {}
+            Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(SaveError::Exists)
+            }
+            Err(e) if cannot_keep(&e.error) => reserve_and_replace(e.file, &target)?,
+            Err(e) => return Err(SaveError::Io(e.error)),
+        }
         finish(&target)
     }
 
@@ -252,6 +261,32 @@ fn write_temp(
     }
     temp.as_file().sync_all()?;
     Ok(temp)
+}
+
+/// Whether the file system may be unable to rename without replacing, like the shared storage of
+/// Android and some network drives.
+fn cannot_keep(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+    )
+}
+
+/// Moves `temp` to the free name `target`: first takes the name with an empty file, which fails if
+/// there is one already, then replaces that.
+fn reserve_and_replace(temp: tempfile::NamedTempFile, target: &Path) -> Result<(), SaveError> {
+    fs::File::create_new(target).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => SaveError::Exists,
+        _ => SaveError::Io(e),
+    })?;
+    let result = replace(temp, target, b"", || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    });
+    // Only if it is still our empty file: someone may have written into it.
+    if result.is_err() && fs::metadata(target).is_ok_and(|m| m.len() == 0) {
+        let _ = fs::remove_file(target);
+    }
+    result
 }
 
 /// Windows: sharing violation, lock violation or "access denied" because the file is open.
@@ -328,7 +363,7 @@ pub enum ScanItem {
     Note(NotePath, FileStamp),
     /// A folder (inside the vault, `/` separated) that could not be read completely.
     FolderFailed(String),
-    /// A Markdown file whose name is not valid text.
+    /// A note whose name is not valid text.
     BadName(PathBuf),
 }
 
@@ -371,7 +406,7 @@ impl Iterator for Scan {
             };
             let name = entry.file_name();
             let Some(name) = name.to_str() else {
-                if is_markdown(&name.to_string_lossy()) {
+                if NoteKind::of(&name.to_string_lossy()).is_some() {
                     return Some(ScanItem::BadName(entry.path()));
                 }
                 continue;
@@ -493,13 +528,35 @@ mod tests {
     }
 
     #[test]
+    fn a_new_note_never_overwrites_even_without_help_of_the_file_system() {
+        let (dir, _) = vault(&[("a.md", "alt")]);
+        let put = |name: &str| {
+            let target = dir.path().join(name);
+            let temp = write_temp(&target, b"neu", None).unwrap();
+            let result = reserve_and_replace(temp, &target);
+            (result, fs::read(&target).unwrap())
+        };
+        let (result, bytes) = put("a.md");
+        assert!(matches!(result, Err(SaveError::Exists)));
+        assert_eq!(bytes, b"alt");
+        let (result, bytes) = put("b.md");
+        assert!(result.is_ok());
+        assert_eq!(bytes, b"neu");
+        assert_eq!(
+            fs::read_dir(dir.path()).unwrap().count(),
+            2,
+            "nothing left over"
+        );
+    }
+
+    #[test]
     fn very_large_notes_are_not_read() {
         let (dir, vault) = vault(&[("a.md", "")]);
         let file = fs::File::create(dir.path().join("a.md")).unwrap();
-        file.set_len(MAX_NOTE + 1).unwrap();
+        file.set_len(5 * 1024 * 1024 + 1).unwrap();
         assert!(matches!(
             vault.read(&note("a.md")),
-            Err(ReadError::TooLarge)
+            Err(ReadError::TooLarge(5))
         ));
     }
 

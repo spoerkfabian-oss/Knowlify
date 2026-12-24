@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use anyhow::{bail, Context as _};
-use knowlify_core::path::NotePath;
+use knowlify_core::path::{NoteKind, NotePath};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -44,7 +44,7 @@ pub const GUIDE: &str = "\
 Knowlify keeps notes as Markdown files in one folder. Name notes by their path inside it, for example \
 Projects/Idea.md. Notes use #tags and [[links]] to other notes (name without .md). Search before you \
 create a note. For small changes use edit_note or append_to_note; replace_note is for rewriting a whole \
-note. Notes cannot be deleted or renamed here: ask the user to do that. If a note is open in Knowlify \
+note. Handwritten notes (.knowlify) are listed, but their content cannot be read yet. Notes cannot be deleted or renamed here: ask the user to do that. If a note is open in Knowlify \
 with unsaved text, Knowlify asks the user which version to keep.";
 
 /// All tools.
@@ -222,6 +222,15 @@ fn existing(name: &str) -> anyhow::Result<NotePath> {
         .with_context(|| format!("{name:?} is no note"))
 }
 
+/// An existing text note.
+fn text_note(name: &str) -> anyhow::Result<NotePath> {
+    let note = existing(name)?;
+    if note.kind() == NoteKind::Pen {
+        bail!("{note} is handwritten; only its name can be used here so far.");
+    }
+    Ok(note)
+}
+
 fn paths(notes: &[NotePath]) -> Vec<&str> {
     notes.iter().map(NotePath::as_str).collect()
 }
@@ -308,27 +317,27 @@ impl Session {
             }
             "create_note" => {
                 let a: Write = arguments(args)?;
-                let note = NotePath::for_new(&a.note)?;
+                let note = NotePath::for_new(&a.note, NoteKind::Text)?;
                 self.notes()?.create(&note, &a.text)?;
                 Ok(json!({"created": note.as_str()}))
             }
             "append_to_note" => {
                 let a: Write = arguments(args)?;
-                let note = existing(&a.note)?;
-                let version = self.notes()?.append(&note, &a.text)?;
-                Ok(json!({"saved": note.as_str(), "version": version}))
+                let note = text_note(&a.note)?;
+                self.notes()?.append(&note, &a.text)?;
+                Ok(json!({"saved": note.as_str()}))
             }
             "edit_note" => {
                 let a: Edit = arguments(args)?;
-                let note = existing(&a.note)?;
-                let version = self.notes()?.edit(&note, &a.old_text, &a.new_text, a.all)?;
-                Ok(json!({"saved": note.as_str(), "version": version}))
+                let note = text_note(&a.note)?;
+                self.notes()?.edit(&note, &a.old_text, &a.new_text, a.all)?;
+                Ok(json!({"saved": note.as_str()}))
             }
             "replace_note" => {
                 let a: Replace = arguments(args)?;
-                let note = existing(&a.note)?;
-                let version = self.notes()?.replace(&note, &a.text, &a.version)?;
-                Ok(json!({"saved": note.as_str(), "version": version}))
+                let note = text_note(&a.note)?;
+                self.notes()?.replace(&note, &a.text, &a.version)?;
+                Ok(json!({"saved": note.as_str()}))
             }
             "show_note" => {
                 let a: OneNote = arguments(args)?;
@@ -347,7 +356,7 @@ impl Session {
         let mut left = MAX_READ;
         let mut list = Vec::new();
         for name in &a.notes {
-            let entry = existing(name).and_then(|note| Ok((notes.read(&note)?, note)));
+            let entry = text_note(name).and_then(|note| Ok((notes.read(&note)?, note)));
             // One wrong name does not hide the other notes.
             let ((text, version), note) = match entry {
                 Ok(entry) => entry,
@@ -358,27 +367,29 @@ impl Session {
             };
             let first = a.from_line.max(1);
             let mut shown = String::new();
-            let mut next = None;
+            let mut cut = None;
             for (i, line) in text.split_inclusive('\n').enumerate().skip(first - 1) {
                 let length = line.chars().count();
-                if length > left && !shown.is_empty() || left == 0 {
-                    next = Some(i + 1);
-                    break;
-                }
-                // A single line longer than everything is cut.
-                shown.extend(line.chars().take(left));
-                if length > left {
-                    next = Some(i + 2);
+                if length > MAX_READ && left == MAX_READ {
+                    shown.extend(line.chars().take(MAX_READ));
                     left = 0;
+                    cut = Some(format!(
+                        "the rest of line {} is too long to be shown; go on with from_line {}",
+                        i + 1,
+                        i + 2
+                    ));
                     break;
                 }
+                if length > left {
+                    cut = Some(format!("too long; go on with from_line {}", i + 1));
+                    break;
+                }
+                shown.push_str(line);
                 left -= length;
             }
             let mut entry = json!({"note": note.as_str(), "text": shown});
-            match next {
-                Some(line) => {
-                    entry["cut"] = json!(format!("too long; go on with from_line {line}"));
-                }
+            match cut {
+                Some(cut) => entry["cut"] = json!(cut),
                 // Only who saw the whole text may replace it.
                 None if first == 1 => entry["version"] = json!(version),
                 None => {}

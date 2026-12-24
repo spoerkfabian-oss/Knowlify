@@ -3,6 +3,8 @@
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_normalization::char::is_combining_mark;
 
+use crate::path::NoteKind;
+
 fn options() -> Options {
     Options::ENABLE_WIKILINKS
         | Options::ENABLE_TABLES
@@ -16,25 +18,33 @@ fn options() -> Options {
 pub fn links(markdown: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for event in Parser::new_ext(markdown, options()) {
-        let Event::Start(
-            Tag::Link {
+        // `![[…]]` shows a picture or another file, so it only counts if it names a note.
+        let (link_type, dest_url, embed) = match event {
+            Event::Start(Tag::Link {
                 link_type,
                 dest_url,
                 ..
-            }
-            | Tag::Image {
+            }) => (link_type, dest_url, false),
+            Event::Start(Tag::Image {
                 link_type,
                 dest_url,
                 ..
-            },
-        ) = event
-        else {
+            }) => (link_type, dest_url, true),
+            _ => continue,
+        };
+        let LinkType::WikiLink { has_pothole } = link_type else {
             continue;
         };
-        if !matches!(link_type, LinkType::WikiLink { .. }) {
+        // Tables need `[[Plan\|the plan]]`.
+        let name = match dest_url.strip_suffix('\\') {
+            Some(name) if has_pothole => name,
+            _ => &dest_url,
+        };
+        let name = name.split('#').next().unwrap_or_default().trim();
+        let file = name.rsplit('/').next().unwrap_or_default();
+        if embed && file.contains('.') && NoteKind::of(name).is_none() {
             continue;
         }
-        let name = dest_url.split('#').next().unwrap_or_default().trim();
         if !name.is_empty() && !found.iter().any(|f| f == name) {
             found.push(name.to_owned());
         }
@@ -94,6 +104,8 @@ mod tests {
         let text =
             "[[Plan]] [[Games/Idea#Goals|the idea]] ![[Plan]] `[[code]]` [web](x.md) [[#here]]";
         assert_eq!(links(text), ["Plan", "Games/Idea"]);
+        let table = "| a | b |\n|---|---|\n| [[Plan\\|the plan]] | ![[pic.png]] |\n";
+        assert_eq!(links(table), ["Plan"]);
     }
 
     #[test]

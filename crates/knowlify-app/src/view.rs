@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{Align, Color32, Key, KeyboardShortcut, Layout, Modifiers, RichText, TextEdit};
-use knowlify_core::path::NotePath;
+use knowlify_core::path::{NoteKind, NotePath};
 
 use crate::app::{Action, App, NewNote, OpenNote, Problem};
 
@@ -164,6 +164,9 @@ fn list_row(ui: &mut egui::Ui, app: &App, path: &NotePath, height: f32, actions:
         add(&mut label, "! ", ui.visuals().warn_fg_color);
     }
     add(&mut label, path.title(), ui.visuals().text_color());
+    if path.kind() == NoteKind::Pen {
+        add(&mut label, "  pen note", ui.visuals().weak_text_color());
+    }
     if !path.folder().is_empty() {
         let folder = format!("  {}", path.folder());
         add(&mut label, &folder, ui.visuals().weak_text_color());
