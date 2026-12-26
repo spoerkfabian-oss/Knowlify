@@ -31,6 +31,11 @@
 
 - 2026-12-24: Timesaver is built into Knowlify and on by default, but only on Windows and Linux, not on the
   tablet.
+- 2026-12-26: Until 28 December only "Knowlify mit Samsung-Notes-Import" builds Knowlify, on
+  `claude/keen-lamport-wwnzl5` (it holds everything from `claude/bold-franklin-ac2ko0` up to build-5). The other
+  session's unsaved work on the tablet pages is given up; they are built anew here.
+- 2026-12-26: Tablet and PC get the layout of Samsung Notes (folders at the side, notes as tiles with a preview,
+  tools at the top), with our own icons and name. This replaces Musiton's layout on the PC.
 
 ## Contracts with the other suite apps
 - Timesaver: the crate `trace-client`, pinned to a tag. Its session tells when to change something, such as a
