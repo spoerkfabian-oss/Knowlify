@@ -1,6 +1,7 @@
 package io.github.spoerkfabian.knowlify
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -33,9 +34,11 @@ class StorageRequest(private val activity: ComponentActivity) {
             return
         }
         val app = "package:${activity.packageName}".toUri()
-        val own = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, app)
-        val all = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-        // Some devices only have the page that lists all apps.
-        activity.startActivity(if (own.resolveActivity(activity.packageManager) != null) own else all)
+        try {
+            activity.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, app))
+        } catch (_: ActivityNotFoundException) {
+            // Some devices only have the page that lists all apps.
+            activity.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
     }
 }

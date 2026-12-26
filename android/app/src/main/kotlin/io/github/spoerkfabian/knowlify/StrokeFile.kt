@@ -76,5 +76,5 @@ fun PenStroke.toStroke(fileUnits: Float): Stroke {
         )
         last = point
     }
-    return Stroke(brushOf(marker, color, width.toFloat() / fileUnits), batch.toImmutable())
+    return Stroke(brushOf(marker, color, width.toFloat() / fileUnits), batch)
 }
