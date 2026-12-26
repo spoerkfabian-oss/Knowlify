@@ -3,12 +3,12 @@
 use std::borrow::Cow;
 
 use egui::text::{CCursor, CCursorRange};
-use egui::{Align, Color32, Key, KeyboardShortcut, Layout, Modifiers, RichText, TextEdit};
-use knowlify_core::path::{NoteKind, NotePath};
+use egui::{Align, Key, KeyboardShortcut, Layout, Modifiers, RichText, TextEdit};
+use knowlify_core::path::NotePath;
 
 use crate::app::{Action, App, Import, NewNote, OpenNote, Problem};
 use crate::claude::Claude;
-use crate::{look, monitor, pen_view};
+use crate::{look, monitor, pen_view, tiles};
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -23,9 +23,11 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
         .frame(look::bare(ui.style()))
         .show_separator_line(false)
         .show(ui, |ui| status(ui, app, &mut actions));
-    if app.vault.is_some() {
-        egui::Panel::left("notes")
-            .default_size(260.0)
+    // An open note has the whole window, as on the tablet.
+    let is_home = app.current.is_none() && app.pen.is_none();
+    if app.vault.is_some() && is_home {
+        egui::Panel::left("folders")
+            .default_size(230.0)
             .frame(area)
             .show_separator_line(false)
             .show(ui, |ui| sidebar(ui, app, &mut actions));
@@ -42,6 +44,7 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
             (Some(_), None) if app.pen.is_some() => {
                 if let Some((path, note)) = &app.pen {
                     ui.horizontal(|ui| {
+                        back(ui, &mut actions);
                         ui.heading(path.title());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.weak("Pen note, only to look at here");
@@ -51,11 +54,7 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
                     pen_view::show(ui, path, note, &mut app.pictures.borrow_mut());
                 }
             }
-            (Some(_), None) => {
-                ui.centered_and_justified(|ui| {
-                    ui.weak("Click a note on the left, or create one with “New note”.");
-                });
-            }
+            (Some(_), None) => home(ui, app, &mut actions),
         });
     if let Some(new) = &app.new_note {
         new_note(ui.ctx(), new, &mut actions);
@@ -107,7 +106,12 @@ fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
             actions.push(Action::Refresh);
         }
     });
+    if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft)) {
+        actions.push(Action::Home);
+    }
     if ctx.input_mut(|i| i.consume_shortcut(&ctrl(Key::F))) {
+        // The search is above the tiles.
+        actions.push(Action::Home);
         ctx.memory_mut(|m| m.request_focus(egui::Id::unique(SEARCH_ID)));
     }
 }
@@ -172,78 +176,76 @@ fn status_text(ui: &mut egui::Ui, app: &App) {
 }
 
 fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
-    ui.add_space(4.0);
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.button("New note").on_hover_text("Ctrl+N").clicked() {
-            actions.push(Action::NewNote);
-        }
-        if ui.button("Open folder…").clicked() {
-            actions.push(Action::PickFolder);
-        }
-        let import = ui.button("Import…");
-        if import
-            .on_hover_text("Bring in notes from Samsung Notes")
-            .clicked()
-        {
-            actions.push(Action::PickImport);
-        }
+        ui.add_space(8.0);
+        ui.heading("Knowlify");
     });
-    let mut search = app.search.clone();
-    let field = TextEdit::singleline(&mut search)
-        .id(egui::Id::unique(SEARCH_ID))
-        .hint_text("Search words or #tags")
-        .desired_width(f32::INFINITY);
-    if ui.add(field).changed() {
-        actions.push(Action::Search(search));
-    }
-    let count = match app.found.len() {
-        1 => "1 note".to_owned(),
-        n => format!("{n} notes"),
-    };
-    ui.weak(count);
-    ui.separator();
-    let height = ui.spacing().interact_size.y;
-    egui::ScrollArea::vertical().auto_shrink(false).show_rows(
-        ui,
-        height,
-        app.found.len(),
-        |ui, rows| {
-            for path in &app.found[rows] {
-                list_row(ui, app, path, height, actions);
+    ui.add_space(10.0);
+    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.button("Open folder…").clicked() {
+                actions.push(Action::PickFolder);
             }
-        },
-    );
+            let import = ui.button("Import…");
+            if import
+                .on_hover_text("Bring in notes from Samsung Notes")
+                .clicked()
+            {
+                actions.push(Action::PickImport);
+            }
+        });
+        ui.separator();
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            tiles::folders(ui, app, actions);
+        });
+    });
 }
 
-fn list_row(ui: &mut egui::Ui, app: &App, path: &NotePath, height: f32, actions: &mut Vec<Action>) {
-    let mut label = egui::text::LayoutJob::default();
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let add = |label: &mut egui::text::LayoutJob, text: &str, color: Color32| {
-        label.append(text, 0.0, egui::TextFormat::simple(font.clone(), color));
-    };
-    let open = app.notes.get(path);
-    if open.is_some_and(|n| n.problem.is_some()) {
-        add(&mut label, "! ", ui.visuals().warn_fg_color);
-    }
-    add(&mut label, path.title(), ui.visuals().text_color());
-    if path.kind() == NoteKind::Pen {
-        add(&mut label, "  pen note", ui.visuals().weak_text_color());
-    }
-    if !path.folder().is_empty() {
-        let folder = format!("  {}", path.folder());
-        add(&mut label, &folder, ui.visuals().weak_text_color());
-    }
-    let shown = app.current.as_ref();
-    let shown = shown.or(app.pen.as_ref().map(|(pen, _)| pen));
-    let selected = shown == Some(path);
-    let row = egui::Button::selectable(selected, label)
-        .truncate()
-        .min_size(egui::vec2(ui.available_width(), height));
-    ui.with_layout(Layout::top_down(Align::Min), |ui| {
-        if ui.add(row).clicked() {
-            actions.push(Action::Open(path.clone()));
-        }
+/// The notes of the chosen folder as tiles, with the search above them.
+fn home(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        let folder = app.folder.as_deref().unwrap_or("All notes");
+        ui.heading(folder.rsplit('/').next().unwrap_or(folder));
+        ui.weak(match app.listed.len() {
+            1 => "1 note".to_owned(),
+            n => format!("{n} notes"),
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.button("New note").on_hover_text("Ctrl+N").clicked() {
+                actions.push(Action::NewNote);
+            }
+            let mut search = app.search.clone();
+            let field = TextEdit::singleline(&mut search)
+                .id(egui::Id::unique(SEARCH_ID))
+                .hint_text("Search words or #tags")
+                .desired_width(240.0);
+            if ui.add(field).changed() {
+                actions.push(Action::Search(search));
+            }
+        });
     });
+    ui.add_space(10.0);
+    if !app.listed.is_empty() {
+        tiles::show(ui, app, actions);
+    } else if app.scanned.is_some() {
+        ui.centered_and_justified(|ui| {
+            ui.weak(if app.all == 0 {
+                "Create your first note with “New note”."
+            } else {
+                "Nothing found."
+            });
+        });
+    }
+}
+
+fn back(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    let button = ui.button("‹ Notes");
+    if button.on_hover_text("Alt+Left").clicked() {
+        actions.push(Action::Home);
+    }
 }
 
 fn editor(
@@ -254,6 +256,7 @@ fn editor(
     actions: &mut Vec<Action>,
 ) {
     ui.horizontal(|ui| {
+        back(ui, actions);
         ui.heading(path.title());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (state, color) = match (&note.problem, note.saving, note.doc.is_dirty()) {

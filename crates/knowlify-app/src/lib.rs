@@ -7,5 +7,7 @@ pub mod look;
 pub mod monitor;
 pub mod pen_view;
 pub mod pictures;
-pub mod view;
+pub mod previews;
+pub mod tiles;
+mod view;
 pub mod worker;

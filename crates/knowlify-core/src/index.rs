@@ -65,6 +65,11 @@ impl Index {
         self.notes.is_empty()
     }
 
+    /// All notes, in no particular order.
+    pub fn paths(&self) -> impl Iterator<Item = &NotePath> {
+        self.notes.keys()
+    }
+
     /// Time and size the note had when it was put in.
     pub fn stamp(&self, path: &NotePath) -> Option<FileStamp> {
         self.notes.get(path).map(|e| e.stamp)

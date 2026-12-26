@@ -37,10 +37,11 @@ struct Job {
 }
 
 /// A picture for the screen.
-struct Ready {
-    image: ColorImage,
+pub struct Ready {
+    /// The pixels, made smaller if it was large.
+    pub image: ColorImage,
     /// Size of the original in pixels.
-    size: [u32; 2],
+    pub size: [u32; 2],
 }
 
 /// Where jobs go and answers come from. `None` = the picture is broken.
@@ -150,7 +151,7 @@ fn start(ctx: egui::Context) -> Thread {
             monitor::thread("Pictures");
             // A broken file must not end the program.
             let ready = catch_unwind(AssertUnwindSafe(|| match job.key.1 {
-                None => picture(&job.data),
+                None => picture(&job.data, MAX_SIDE),
                 Some(page) => {
                     if !open
                         .as_ref()
@@ -158,7 +159,8 @@ fn start(ctx: egui::Context) -> Thread {
                     {
                         open = Some((job.data.clone(), Pdf::new(Arc::new(job.data.clone())).ok()?));
                     }
-                    open.as_ref().and_then(|(_, pdf)| pdf_page(pdf, page))
+                    open.as_ref()
+                        .and_then(|(_, pdf)| pdf_page(pdf, page, MAX_SIDE))
                 }
             }));
             if answers.send((job.key, ready.unwrap_or(None))).is_err() {
@@ -173,7 +175,16 @@ fn start(ctx: egui::Context) -> Thread {
     (jobs, done)
 }
 
-fn picture(data: &[u8]) -> Option<Ready> {
+/// The picture `data` or, if a page is given, that page of the PDF `data`; no side is longer than
+/// `side`. Slow. A broken PDF may panic.
+pub fn read(data: &Arc<[u8]>, page: Option<u32>, side: u32) -> Option<Ready> {
+    match page {
+        None => picture(data, side),
+        Some(page) => pdf_page(&Pdf::new(Arc::new(data.clone())).ok()?, page, side),
+    }
+}
+
+fn picture(data: &[u8], side: u32) -> Option<Ready> {
     zone!("Picture");
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data));
     let mut limits = image::Limits::default();
@@ -183,8 +194,8 @@ fn picture(data: &[u8]) -> Option<Ready> {
     reader.limits(limits);
     let mut image = reader.with_guessed_format().ok()?.decode().ok()?;
     let size = [image.width(), image.height()];
-    if size[0].max(size[1]) > MAX_SIDE {
-        image = image.thumbnail(MAX_SIDE, MAX_SIDE);
+    if size[0].max(size[1]) > side {
+        image = image.thumbnail(side, side);
     }
     let image = image.into_rgba8();
     let shown = [image.width() as usize, image.height() as usize];
@@ -194,11 +205,11 @@ fn picture(data: &[u8]) -> Option<Ready> {
     })
 }
 
-fn pdf_page(pdf: &Pdf, page: u32) -> Option<Ready> {
+fn pdf_page(pdf: &Pdf, page: u32, side: u32) -> Option<Ready> {
     zone!("PDF page");
     let page = pdf.pages().get(page as usize)?;
     let (width, height) = page.render_dimensions();
-    let scale = MAX_SIDE as f32 / width.max(height);
+    let scale = side as f32 / width.max(height);
     // Not a number gives false, too.
     if !(width > 0.0 && height > 0.0 && scale.is_finite()) {
         return None;

@@ -87,9 +87,6 @@ fn run() -> anyhow::Result<()> {
     if let Some(demo) = &demo {
         settings = None;
         args.vault = Some(demo.path().to_owned());
-        if args.open.is_none() {
-            args.open = Some(NotePath::existing(demo::FIRST_NOTE)?);
-        }
     }
     let vault = args
         .vault

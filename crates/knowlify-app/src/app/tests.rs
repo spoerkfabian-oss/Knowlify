@@ -48,7 +48,11 @@ fn click(window: &mut Window, label: &str) {
     window.run_steps(4);
 }
 
+/// Clicks a note's tile, after going back to the tiles if a note is open.
 fn open(window: &mut Window, title: &str) {
+    if window.state().current.is_some() || window.state().pen.is_some() {
+        click(window, "‹ Notes");
+    }
     click(window, title);
     wait(window, |app| {
         app.loading.is_none() && app.current.as_ref().is_some_and(|c| c.title() == title)
@@ -112,6 +116,44 @@ fn undo_belongs_to_the_shown_note() {
     w.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     w.run_steps(2);
     assert_eq!(text(&w), "A!");
+}
+
+#[test]
+fn a_deleted_note_is_not_left_without_asking() {
+    let (_dir, mut w) = deleted_with_unsaved_text();
+    click(&mut w, "‹ Notes");
+    assert_eq!(text(&w), "A!");
+    click(&mut w, "Close without saving");
+    assert!(w.state().current.is_none() && w.state().notes.is_empty());
+}
+
+#[test]
+fn a_folder_shows_its_notes_and_takes_new_ones() {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    for (path, bytes) in [("S/b.md", "B"), ("S/K/c.md", "C"), ("Sa/d.md", "D")] {
+        let bytes = Arc::from(bytes.as_bytes());
+        w.state_mut().send(Command::Create(note(path), bytes));
+        wait(&mut w, |app| {
+            app.current.as_ref() == Some(&note(path))
+                && app.folders.contains_key(note(path).folder())
+        });
+    }
+    click(&mut w, "‹ Notes");
+    click(&mut w, "S");
+    let mut listed: Vec<_> = w
+        .state()
+        .listed
+        .iter()
+        .map(|n| n.path.to_string())
+        .collect();
+    listed.sort();
+    assert_eq!(listed, ["S/K/c.md", "S/b.md"]);
+    click(&mut w, "New note");
+    w.state_mut()
+        .execute(Action::NewNoteName("neu".to_owned()), 0.0);
+    click(&mut w, "Create");
+    wait(&mut w, |app| app.new_note.is_none());
+    assert_eq!(read(&dir, "S/neu.md"), "# neu\n\n");
 }
 
 #[test]
@@ -275,7 +317,9 @@ fn searching_filters_the_list() {
     let (_dir, mut w) = window(&[("a.md", "Drache #spiel"), ("b.md", "Musik")]);
     w.state_mut()
         .execute(Action::Search("#spiel".to_owned()), 0.0);
-    wait(&mut w, |app| app.found == [note("a.md")]);
+    wait(&mut w, |app| {
+        app.listed.iter().map(|n| &n.path).eq([&note("a.md")])
+    });
     w.get_by_label("1 note");
     assert!(w.query_by_label("b").is_none());
 }
@@ -313,7 +357,8 @@ fn deleted_with_unsaved_text() -> (tempfile::TempDir, Window) {
 #[test]
 fn a_new_note_never_replaces_unsaved_text_of_a_deleted_one() {
     let (dir, mut w) = deleted_with_unsaved_text();
-    click(&mut w, "New note");
+    w.state_mut().execute(Action::NewNote, 0.0);
+    w.run_steps(2); // The dialog measures itself before it is shown.
     w.state_mut()
         .execute(Action::NewNoteName("a".to_owned()), 0.0);
     click(&mut w, "Create");
@@ -489,7 +534,8 @@ fn a_damaged_pen_note_gives_a_message() {
     let (dir, mut window) = window(&[("Plan.md", "text"), ("Plan.knowlify", "no text at all")]);
     open(&mut window, "Plan");
     write(&mut window, "neu");
-    click(&mut window, "Plan  pen note");
+    let damaged = NotePath::existing("Plan.knowlify").unwrap();
+    window.state_mut().execute(Action::Open(damaged), 0.0);
     wait(&mut window, |app| app.notice.is_some());
     let app = window.state();
     assert!(app.loading.is_none() && app.pen.is_none());

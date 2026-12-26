@@ -1,7 +1,8 @@
 //! The window's state: open notes, search results, and everything an [`Action`] does.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::Arc;
@@ -17,8 +18,9 @@ use trace_client::{frame_mark, zone};
 use crate::claude::{self, Claude};
 use crate::monitor;
 use crate::pictures::Pictures;
+use crate::previews::Previews;
 use crate::view;
-use crate::worker::{Command, Reply, Worker};
+use crate::worker::{Command, Listed, Reply, Worker};
 
 /// Seconds after the last edit until a note is saved by itself.
 const AUTOSAVE_AFTER: f64 = 2.0;
@@ -39,6 +41,10 @@ pub enum Action {
     Refresh,
     /// Search for this text.
     Search(String),
+    /// Show the notes of this folder; `None` = all notes.
+    ShowFolder(Option<String>),
+    /// Leave the shown note and go back to the tiles.
+    Home,
     /// Show a note.
     Open(NotePath),
     /// The text of the shown note is now this.
@@ -192,7 +198,17 @@ pub struct App {
     /// The note that will be shown once it is read.
     loading: Option<NotePath>,
     pub(crate) search: String,
-    pub(crate) found: Vec<NotePath>,
+    found: Vec<Listed>,
+    /// Those of `found` that are in the chosen folder, in the order of the tiles.
+    pub(crate) listed: Vec<Listed>,
+    /// The chosen folder; `None` = all notes.
+    pub(crate) folder: Option<String>,
+    /// Every folder with its number of notes.
+    pub(crate) folders: BTreeMap<String, usize>,
+    /// How many notes there are.
+    pub(crate) all: usize,
+    /// What is on the tiles. The view asks for those it draws.
+    pub(crate) previews: RefCell<Previews>,
     /// Files that could not be read, once the first scan is through.
     pub(crate) scanned: Option<usize>,
     pub(crate) notice: Option<String>,
@@ -230,6 +246,11 @@ impl App {
             loading: None,
             search: String::new(),
             found: Vec::new(),
+            listed: Vec::new(),
+            folder: None,
+            folders: BTreeMap::new(),
+            all: 0,
+            previews: RefCell::default(),
             scanned: None,
             notice: None,
             new_note: None,
@@ -264,11 +285,17 @@ impl App {
         self.loading = None;
         self.search.clear();
         self.found.clear();
+        self.listed.clear();
+        self.folder = None;
+        self.folders.clear();
+        self.all = 0;
         self.notice = None;
         self.new_note = None;
         self.confirm_close = None;
         // Remembered for the next start, which may happen in another folder.
-        self.vault = Some(std::path::absolute(&root).unwrap_or(root));
+        let root = std::path::absolute(&root).unwrap_or(root);
+        self.previews = RefCell::new(Previews::new(root.clone()));
+        self.vault = Some(root);
         self.start_worker();
     }
 
@@ -351,6 +378,11 @@ impl App {
                 self.search.clone_from(&text);
                 self.send(Command::Search(text));
             }
+            Action::ShowFolder(folder) => {
+                self.folder = folder;
+                self.list();
+            }
+            Action::Home => self.home(),
             Action::Open(path) => self.open(path),
             Action::Edit(text) => {
                 if let Some(note) = self.shown_mut() {
@@ -475,6 +507,37 @@ impl App {
         }
     }
 
+    /// Works out which notes are on the tiles: newest first, or the best matches of a search first.
+    fn list(&mut self) {
+        let here = |note: &&Listed| match self.folder.as_deref() {
+            None => true,
+            Some(folder) => note
+                .path
+                .folder()
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')),
+        };
+        self.listed = self.found.iter().filter(here).cloned().collect();
+        if self.search.trim().is_empty() {
+            let time = |note: &Listed| Reverse(note.stamp.and_then(|s| s.modified));
+            self.listed.sort_by_key(time);
+        }
+    }
+
+    fn home(&mut self) {
+        if matches!(self.shown(), Some(n) if n.problem == Some(Problem::Missing)) {
+            // Without a file it has no tile, so there would be no way back to its text.
+            self.confirm_close.clone_from(&self.current);
+            return;
+        }
+        if let Some(path) = self.current.take() {
+            self.save(&path);
+        }
+        self.pen = None;
+        self.loading = None;
+        self.cursor = None;
+    }
+
     fn open(&mut self, path: NotePath) {
         if self.vault.is_none() {
             return;
@@ -544,7 +607,12 @@ impl App {
         let Some(new) = &mut self.new_note else {
             return;
         };
-        match NotePath::for_new(&new.name, NoteKind::Text) {
+        // The new note belongs where the user is looking.
+        let name = match &self.folder {
+            Some(folder) => format!("{folder}/{}", new.name),
+            None => new.name.clone(),
+        };
+        match NotePath::for_new(&name, NoteKind::Text) {
             Ok(path) if self.notes.get(&path).is_some_and(OpenNote::has_unsaved) => {
                 // Its file was deleted, but the text is still here and must not be replaced.
                 self.new_note = None;
@@ -676,10 +744,20 @@ impl App {
                 self.loading = None;
                 self.notice = Some(e.to_string());
             }
-            Reply::Found(search, found) => {
+            Reply::Found {
+                search,
+                notes,
+                folders,
+                all,
+            } => {
+                self.all = all;
+                self.folders = folders;
+                // A folder that is gone cannot be chosen any more.
+                self.folder.take_if(|f| !self.folders.contains_key(f));
                 if search == self.search {
-                    self.found = found;
+                    self.found = notes;
                 }
+                self.list();
             }
             Reply::MonitorRemembered(Ok(())) => {}
             Reply::MonitorRemembered(Err(e)) => {
@@ -976,7 +1054,7 @@ impl App {
     }
 
     fn maybe_screenshot(&mut self, ctx: &egui::Context) {
-        let pictures = self.pictures.borrow().waiting() == 0;
+        let pictures = self.pictures.borrow().waiting() == 0 && self.previews.borrow().is_idle();
         let loaded = self.scanned.is_some() && self.loading.is_none() && pictures;
         let loaded = loaded || self.vault.is_none();
         let Some(shot) = &mut self.screenshot else {

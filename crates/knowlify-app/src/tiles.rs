@@ -1,0 +1,205 @@
+//! The notes as tiles, and the folders beside them.
+
+use egui::{
+    pos2, vec2, Align, Align2, Color32, FontId, Id, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
+};
+
+use knowlify_core::path::NoteKind;
+
+use crate::app::{Action, App};
+use crate::previews::Preview;
+use crate::worker::Listed;
+use crate::{look, pen_view};
+
+/// Narrowest tile.
+const MIN_WIDTH: f32 = 150.0;
+/// Height of the picture on a tile, in its widths.
+const HEIGHT: f32 = 1.28;
+/// Space between two tiles.
+const GAP: f32 = 18.0;
+/// Room for title and folder below the picture.
+const CAPTION: f32 = 44.0;
+
+/// How many tiles are in a row of this width, and how wide they are.
+fn columns(room: f32) -> (usize, f32) {
+    let count = ((room + GAP) / (MIN_WIDTH + GAP)).floor().max(1.0);
+    (count as usize, ((room + GAP) / count - GAP).max(1.0))
+}
+
+/// Draws the tiles of `app.listed`; only the rows that are on the screen.
+pub fn show(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
+    let mut previews = app.previews.borrow_mut();
+    previews.begin(ui.ctx());
+    // The same tiles in another folder begin at the top again.
+    let id = Id::unique(("tiles", &app.folder));
+    ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+    let (count, width) = columns(ui.available_width() - ui.spacing().scroll.allocated_width());
+    let size = vec2(width, width * HEIGHT + CAPTION);
+    let rows = app.listed.len().div_ceil(count);
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink(false)
+        .show_rows(ui, size.y, rows, |ui, rows| {
+            for row in rows {
+                ui.horizontal(|ui| {
+                    for note in app.listed.iter().skip(row * count).take(count) {
+                        let preview = previews.get(ui.ctx(), note);
+                        if tile(ui, app, note, preview, size).clicked() {
+                            actions.push(Action::Open(note.path.clone()));
+                        }
+                    }
+                });
+            }
+        });
+}
+
+fn tile(ui: &mut Ui, app: &App, note: &Listed, preview: Option<&Preview>, size: Vec2) -> Response {
+    let (place, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        let title = note.path.title();
+        let label = match note.path.kind() {
+            NoteKind::Text => title.to_owned(),
+            NoteKind::Pen => format!("{title}, pen note"),
+        };
+        WidgetInfo::labeled(Role::Button, true, label)
+    });
+    if !ui.is_rect_visible(place) {
+        return response;
+    }
+    let picture = Rect::from_min_size(place.min, vec2(size.x, size.x * HEIGHT));
+    let visuals = ui.visuals();
+    let line = if response.hovered() || response.has_focus() {
+        Stroke::new(2.0, visuals.hyperlink_color)
+    } else {
+        visuals.widgets.noninteractive.bg_stroke
+    };
+    let (text, weak, warning) = (
+        visuals.strong_text_color(),
+        visuals.weak_text_color(),
+        visuals.warn_fg_color,
+    );
+    let painter = ui.painter();
+    painter.rect_filled(picture, look::TILE_RADIUS, visuals.faint_bg_color);
+    match preview {
+        Some(Preview::Page(page, pictures)) => {
+            let scale = picture.width() / page.width.max(1) as f32;
+            pen_view::draw_page(ui, page, picture, scale, |media, page| {
+                let picture = pictures.get(&(media.to_owned(), page));
+                picture.map_or(crate::pictures::Picture::Failed, Clone::clone)
+            });
+            round_corners(ui, picture);
+        }
+        Some(Preview::Text(content)) => {
+            let inner = picture.shrink(12.0);
+            let color = ui.visuals().text_color();
+            let font = FontId::proportional(11.0);
+            let galley = painter.layout(content.clone(), font, color, inner.width());
+            painter
+                .with_clip_rect(inner.intersect(ui.clip_rect()))
+                .galley(inner.min, galley, color);
+        }
+        None => {}
+    }
+    painter.rect_stroke(picture, look::TILE_RADIUS, line, StrokeKind::Inside);
+    let problem = app
+        .notes
+        .get(&note.path)
+        .is_some_and(|n| n.problem.is_some());
+    let caption = |top: f32, text: &str, style: TextStyle, color: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            text.to_owned(),
+            style.resolve(ui.style()),
+            color,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(size.x);
+        job.halign = Align::Center;
+        let galley = painter.layout_job(job);
+        let at = pos2(place.center().x, picture.bottom() + top);
+        painter.galley(at, galley, color);
+    };
+    let (title, color) = if problem {
+        (format!("! {}", note.path.title()), warning)
+    } else {
+        (note.path.title().to_owned(), text)
+    };
+    caption(7.0, &title, TextStyle::Body, color);
+    caption(24.0, note.path.folder(), TextStyle::Small, weak);
+    response
+}
+
+/// Hides the corners of what was drawn in `place`: only a filled box can have round ones.
+fn round_corners(ui: &Ui, place: Rect) {
+    /// Enough to cover the corner between the arc and the box.
+    const COVER: f32 = 6.0;
+    let line = Stroke::new(COVER, ui.visuals().panel_fill);
+    let painter = ui.painter_at(place.intersect(ui.clip_rect()));
+    let outside = StrokeKind::Outside;
+    painter.rect_stroke(place, look::TILE_RADIUS, line, outside);
+}
+
+/// Draws the folders to choose from.
+pub fn folders(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
+    egui::ScrollArea::vertical()
+        .id_salt("folders")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            let chosen = app.folder.as_deref();
+            if folder(ui, "All notes", app.all, 0, chosen.is_none()).clicked() {
+                actions.push(Action::ShowFolder(None));
+            }
+            for (path, count) in &app.folders {
+                let (depth, name) = match path.rsplit_once('/') {
+                    Some((above, name)) => (above.split('/').count(), name),
+                    None => (0, path.as_str()),
+                };
+                if folder(ui, name, *count, depth, chosen == Some(path)).clicked() {
+                    actions.push(Action::ShowFolder(Some(path.clone())));
+                }
+            }
+        });
+}
+
+fn folder(ui: &mut Ui, name: &str, count: usize, depth: usize, chosen: bool) -> Response {
+    /// Deeper folders would not fit any more.
+    const MAX_DEPTH: usize = 6;
+    let size = vec2(ui.available_width(), 34.0);
+    let (place, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, name));
+    let visuals = ui.visuals();
+    let (fill, color) = if chosen {
+        (visuals.selection.bg_fill, visuals.selection.stroke.color)
+    } else if response.hovered() || response.has_focus() {
+        (visuals.widgets.hovered.bg_fill, visuals.strong_text_color())
+    } else {
+        (Color32::TRANSPARENT, visuals.text_color())
+    };
+    let painter = ui.painter();
+    painter.rect_filled(place, size.y / 2.0, fill);
+    let font = TextStyle::Body.resolve(ui.style());
+    let right = pos2(place.right() - 14.0, place.center().y);
+    let count = painter.text(right, Align2::RIGHT_CENTER, count, font.clone(), color);
+    let left = place.left() + 14.0 + depth.min(MAX_DEPTH) as f32 * 14.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), font, color);
+    let room = (count.left() - 8.0 - left).max(0.0);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    let galley = painter.layout_job(job);
+    let top = place.center().y - galley.size().y / 2.0;
+    painter.galley(pos2(left, top), galley, color);
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_fill_the_row() {
+        for room in [10.0, 150.0, 400.0, 1234.5] {
+            let (count, width) = columns(room);
+            assert!(count >= 1);
+            let used = count as f32 * (width + GAP) - GAP;
+            assert!((used - room).abs() < 0.1, "{room}: {used}");
+        }
+    }
+}

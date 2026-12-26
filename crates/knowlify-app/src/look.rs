@@ -1,5 +1,5 @@
-//! Knowlify's look, the same as Musiton's: flat, square, gray, one blue. Follows the system's
-//! light or dark setting.
+//! Knowlify's look: calm grays, one blue, round corners, laid out like Samsung Notes. Follows the
+//! system's light or dark setting.
 
 use std::sync::Arc;
 
@@ -7,6 +7,11 @@ use egui::{
     vec2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
     Shadow, Stroke, Style, TextStyle, Theme, Visuals,
 };
+
+/// Corners of the tiles.
+pub const TILE_RADIUS: f32 = 14.0;
+/// Corners of buttons and fields.
+const RADIUS: CornerRadius = CornerRadius::same(9);
 
 /// Name of the font for titles.
 const SEMIBOLD: &str = "semibold";
@@ -57,8 +62,8 @@ fn set_style(style: &mut Style, theme: Theme) {
     v.panel_fill = gray(27, 252);
     v.window_fill = gray(33, 252);
     v.window_stroke = Stroke::new(1.0, gray(62, 200));
-    v.window_corner_radius = CornerRadius::ZERO;
-    v.menu_corner_radius = CornerRadius::ZERO;
+    v.window_corner_radius = CornerRadius::same(14);
+    v.menu_corner_radius = RADIUS;
     v.extreme_bg_color = gray(16, 236);
     v.faint_bg_color = gray(31, 244);
     v.popup_shadow = Shadow {
@@ -88,21 +93,21 @@ fn set_style(style: &mut Style, theme: Theme) {
         state.weak_bg_fill = fill;
         state.bg_stroke = Stroke::NONE;
         state.fg_stroke = Stroke::new(1.0, text);
-        state.corner_radius = CornerRadius::ZERO;
+        state.corner_radius = RADIUS;
         state.expansion = 0.0;
     }
     // Lines between things, and the border of boxes.
     w.noninteractive.bg_stroke = Stroke::new(1.0, gray(44, 218));
     let s = &mut style.spacing;
     s.item_spacing = vec2(6.0, 5.0);
-    s.button_padding = vec2(8.0, 3.0);
-    s.interact_size.y = 22.0;
+    s.button_padding = vec2(12.0, 5.0);
+    s.interact_size.y = 28.0;
     s.menu_margin = Margin::same(5);
     for (text, size) in [
         (TextStyle::Small, 10.5),
         (TextStyle::Body, 12.5),
         (TextStyle::Button, 12.5),
-        (TextStyle::Heading, 17.0),
+        (TextStyle::Heading, 20.0),
     ] {
         let family = if text == TextStyle::Heading {
             FontFamily::Name(SEMIBOLD.into())
@@ -128,7 +133,7 @@ pub fn paint_back(ui: &egui::Ui) {
 pub fn area(style: &Style) -> Frame {
     Frame::new()
         .fill(style.visuals.panel_fill)
-        .inner_margin(Margin::symmetric(8, 6))
+        .inner_margin(Margin::symmetric(12, 6))
         .outer_margin(Margin::same(1))
 }
 

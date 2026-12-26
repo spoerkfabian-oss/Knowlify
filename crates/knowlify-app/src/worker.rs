@@ -3,7 +3,7 @@
 //! Commands are handled in order. While a scan runs, they are handled between two files, so the
 //! window never waits for a scan and a scan never puts an old text over a newer save.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, TryRecvError};
@@ -29,6 +29,15 @@ const MAX_COPIES: u32 = 99;
 
 /// The folder in the vault for notes from Samsung Notes.
 const SAMSUNG_FOLDER: &str = "Samsung Notes";
+
+/// A note as the list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// The note.
+    pub path: NotePath,
+    /// The file's time and size: other ones mean that it has changed.
+    pub stamp: Option<FileStamp>,
+}
 
 /// What the window asks for.
 #[derive(Debug)]
@@ -68,7 +77,17 @@ pub enum Reply {
     /// The vault folder could not be opened; the thread has stopped.
     NoVault(VaultError),
     /// The notes matching the search text (also sent again when the vault changed).
-    Found(String, Vec<NotePath>),
+    Found {
+        /// The search text.
+        search: String,
+        /// The matches, best first.
+        notes: Vec<Listed>,
+        /// The folders of all notes, also of those that do not match, with every note in or below
+        /// them.
+        folders: BTreeMap<String, usize>,
+        /// How many notes there are.
+        all: usize,
+    },
     /// Result of [`Command::RememberMonitor`]; or the reason why it failed.
     MonitorRemembered(Result<(), String>),
     /// [`Command::Remember`] failed; the reason.
@@ -127,6 +146,24 @@ impl Worker {
         });
         Worker { tx, rx }
     }
+}
+
+/// Every folder with the number of notes in or below it.
+fn folders<'a>(notes: impl Iterator<Item = &'a NotePath>) -> BTreeMap<String, usize> {
+    let mut folders = BTreeMap::new();
+    for note in notes {
+        let mut folder = note.folder();
+        while !folder.is_empty() {
+            match folders.get_mut(folder) {
+                Some(count) => *count += 1,
+                None => {
+                    folders.insert(folder.to_owned(), 1);
+                }
+            }
+            folder = folder.rsplit_once('/').map_or("", |(above, _)| above);
+        }
+    }
+    folders
 }
 
 /// A scan in progress.
@@ -287,7 +324,16 @@ impl State {
     fn send_found(&self) {
         zone!("Search");
         let found = self.index.search(&Query::parse(&self.search));
-        (self.reply)(Reply::Found(self.search.clone(), found));
+        let listed = |path: NotePath| Listed {
+            stamp: self.index.stamp(&path),
+            path,
+        };
+        (self.reply)(Reply::Found {
+            search: self.search.clone(),
+            notes: found.into_iter().map(listed).collect(),
+            folders: folders(self.index.paths()),
+            all: self.index.len(),
+        });
     }
 
     fn start_scan(&mut self) {
@@ -396,8 +442,8 @@ mod tests {
     fn search(worker: &Worker, text: &str) -> Vec<String> {
         worker.tx.send(Command::Search(text.to_owned())).unwrap();
         wait(worker, |r| match r {
-            Reply::Found(t, notes) if t == text => {
-                Some(notes.iter().map(|n| n.as_str().to_owned()).collect())
+            Reply::Found { search, notes, .. } if search == text => {
+                Some(notes.iter().map(|n| n.path.to_string()).collect())
             }
             _ => None,
         })
@@ -410,6 +456,13 @@ mod tests {
         }
         let worker = Worker::start(dir.path().to_owned(), || {});
         (dir, worker)
+    }
+
+    #[test]
+    fn a_folder_counts_the_notes_below_it() {
+        let notes = ["a.md", "S/b.md", "S/K/c.md"].map(note);
+        let counted = folders(notes.iter());
+        assert_eq!(counted, [("S".into(), 2), ("S/K".into(), 1)].into());
     }
 
     #[test]

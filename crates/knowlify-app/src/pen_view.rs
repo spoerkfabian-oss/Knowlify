@@ -15,6 +15,8 @@ use crate::pictures::{self, Pictures};
 const MAX_WIDTH: f32 = 900.0;
 /// Thinnest line on the screen.
 const MIN_WIDTH: f32 = 1.0;
+/// Lines up to this width are too fine to show how hard the pen was pressed.
+const FINE: f32 = 1.5;
 /// Gap between two pages.
 const GAP: f32 = 12.0;
 /// Space below the last line of an endless page, in 1/100 mm.
@@ -42,7 +44,9 @@ pub fn show(ui: &mut Ui, path: &NotePath, note: &Notebook, pictures: &mut Pictur
                 let size = vec2(width, page_height(ui, page, scale));
                 if top < visible.max.y && top + size.y > visible.min.y {
                     let place = Rect::from_min_size(corner + vec2(0.0, top), size);
-                    draw_page(ui, note, page, place, scale, pictures);
+                    draw_page(ui, page, place, scale, |media, page| {
+                        pictures.get(ui.ctx(), note, media, page)
+                    });
                 }
                 top += size.y + GAP;
             }
@@ -82,13 +86,13 @@ fn page_height(ui: &Ui, page: &Page, scale: f32) -> f32 {
         .min(longest)
 }
 
-fn draw_page(
+/// Draws `page` into `place`, `scale` points per 1/100 mm. `get` finds the pictures.
+pub fn draw_page(
     ui: &Ui,
-    note: &Notebook,
     page: &Page,
     place: Rect,
     scale: f32,
-    pictures: &mut Pictures,
+    mut get: impl FnMut(&str, Option<u32>) -> pictures::Picture,
 ) {
     // A PDF stays white, and dark ink on it must stay dark.
     let pdf = |i: &Item| matches!(&i.body, Body::Picture(p) if p.page.is_some());
@@ -107,9 +111,7 @@ fn draw_page(
     let visible = painter.clip_rect();
     for item in page.items() {
         if let Body::Picture(picture) = &item.body {
-            draw_picture(&painter, picture, place.min, scale, |media, page| {
-                pictures.get(ui.ctx(), note, media, page)
-            });
+            draw_picture(&painter, picture, place.min, scale, &mut get);
         }
     }
     // The marker lies below the ink.
@@ -202,8 +204,9 @@ fn draw_stroke(
         painter.circle_filled(first, first_width / 2.0, color);
         return;
     }
-    if stroke.tool == Tool::Marker || stroke.color[3] < 255 {
-        // In one piece: where parts of see-through ink overlap, it would be darker.
+    if stroke.tool == Tool::Marker || stroke.color[3] < 255 || full <= FINE {
+        // In one piece: where parts of see-through ink overlap, it would be darker. And fine lines
+        // look the same either way, but are drawn faster like this.
         let way = points.iter().map(|p| p.0).collect();
         painter.add(Shape::line(way, Line::new(full, color)));
         return;
