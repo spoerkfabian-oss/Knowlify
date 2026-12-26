@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
-use knowlify_core::ink::{Body, Changed, Id, Item, Notebook, Point, Stroke, Tool};
+use knowlify_core::ink::{Body, Changed, Id, Item, Notebook, Page, Point, Stroke, Tool};
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::vault::{SaveError, ScanItem, Vault};
 
@@ -56,11 +56,72 @@ pub struct NoteList {
     pub unreadable: u32,
 }
 
+/// A page. All lengths and places are in 1/100 mm from its top left corner.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PageInfo {
+    /// Its name.
+    pub id: String,
+    /// Width, never 0.
+    pub width: u32,
+    /// Height; none = the page grows with what is written.
+    pub height: Option<u32>,
+    /// `blank`, `ruled`, `grid`, `dots`, or something newer.
+    pub paper: String,
+    /// Distance between lines or dots, 0 = none.
+    pub spacing: u32,
+    /// Typed text on the page.
+    pub texts: Vec<PageText>,
+    /// Pictures and PDF pages, from bottom to top.
+    pub pictures: Vec<PagePicture>,
+}
+
+/// Typed text on a page.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PageText {
+    /// Left border.
+    pub x: i32,
+    /// Top border.
+    pub y: i32,
+    /// Lines are broken to fit this width.
+    pub width: u32,
+    /// Size of the letters.
+    pub size: u32,
+    /// Height of a line; none = as the font wants it.
+    pub line: Option<u32>,
+    /// `0xAARRGGBB`
+    pub color: i32,
+    /// The text.
+    pub text: String,
+}
+
+/// A picture or the page of a PDF.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PagePicture {
+    /// Left border, before turning.
+    pub x: i32,
+    /// Top border, before turning.
+    pub y: i32,
+    /// Width.
+    pub width: u32,
+    /// Height.
+    pub height: u32,
+    /// Turned clockwise around its middle, in 1/100 degrees.
+    pub angle: i32,
+    /// Its file, see [`PenNote::media`].
+    pub media: String,
+    /// Which page of a PDF, from 0; none = a picture.
+    pub pdf_page: Option<u32>,
+    /// The visible part in pixels: left, top, right, bottom; none = all.
+    pub crop: Option<Vec<u32>>,
+}
+
 /// A stroke as the app draws it.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PenStroke {
     /// Its name.
     pub id: String,
+    /// The page it is on.
+    pub page: String,
     /// Strokes are drawn in this order, then by id.
     pub at: i64,
     /// Marker or pen.
@@ -104,16 +165,57 @@ fn unpack(bytes: &[u8]) -> Vec<Point> {
         .collect()
 }
 
-fn pen_stroke(item: &Item) -> Option<PenStroke> {
+fn argb([r, g, b, a]: [u8; 4]) -> i32 {
+    i32::from_be_bytes([a, r, g, b])
+}
+
+fn page_info(page: &Page) -> PageInfo {
+    let mut info = PageInfo {
+        id: page.id.as_str().to_owned(),
+        width: page.width.max(1),
+        height: page.height,
+        paper: page.background.kind.clone(),
+        spacing: page.background.spacing.unwrap_or(0),
+        texts: Vec::new(),
+        pictures: Vec::new(),
+    };
+    for item in page.items() {
+        match &item.body {
+            Body::Text(text) => info.texts.push(PageText {
+                x: text.x,
+                y: text.y,
+                width: text.width,
+                size: text.size,
+                line: text.line,
+                color: argb(text.color),
+                text: text.text.clone(),
+            }),
+            Body::Picture(picture) => info.pictures.push(PagePicture {
+                x: picture.x,
+                y: picture.y,
+                width: picture.width,
+                height: picture.height,
+                angle: picture.angle,
+                media: picture.media.clone(),
+                pdf_page: picture.page,
+                crop: picture.crop.map(Vec::from),
+            }),
+            Body::Stroke(_) | Body::Erased(_) | Body::Unknown(_) => {}
+        }
+    }
+    info
+}
+
+fn pen_stroke(page: &Page, item: &Item) -> Option<PenStroke> {
     let Body::Stroke(stroke) = &item.body else {
         return None;
     };
-    let [r, g, b, a] = stroke.color;
     Some(PenStroke {
         id: item.id.as_str().to_owned(),
+        page: page.id.as_str().to_owned(),
         at: item.at,
         marker: stroke.tool == Tool::Marker,
-        color: i32::from_be_bytes([a, r, g, b]),
+        color: argb(stroke.color),
         width: stroke.width,
         points: pack(&stroke.points),
     })
@@ -171,7 +273,7 @@ impl NotesFolder {
         let note = Notebook::new().map_err(failed)?;
         let bytes: Arc<[u8]> = note.to_bytes().map_err(failed)?.into();
         let path = create_free(&self.vault, &path, &bytes).map_err(failed)?;
-        PenNote::new(self.vault.clone(), path, note, bytes)
+        Ok(PenNote::new(self.vault.clone(), path, note, bytes))
     }
 
     /// Opens a pen note of the list.
@@ -179,7 +281,7 @@ impl NotesFolder {
         let path = NotePath::existing(&path).map_err(failed)?;
         let (bytes, _) = self.vault.read(&path).map_err(failed)?;
         let note = Notebook::from_bytes(&bytes).map_err(failed)?;
-        PenNote::new(self.vault.clone(), path, note, bytes)
+        Ok(PenNote::new(self.vault.clone(), path, note, bytes))
     }
 }
 
@@ -195,11 +297,10 @@ fn create_free(vault: &Vault, path: &NotePath, bytes: &[u8]) -> Result<NotePath,
     Err(SaveError::Exists)
 }
 
-/// An open pen note. Shows its first page.
+/// An open pen note.
 #[derive(uniffi::Object)]
 pub struct PenNote {
     vault: Vault,
-    page: Id,
     open: Mutex<Open>,
     /// Held while saving, so two saves never overtake each other.
     saving: Mutex<()>,
@@ -222,20 +323,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl PenNote {
-    fn new(
-        vault: Vault,
-        path: NotePath,
-        note: Notebook,
-        base: Arc<[u8]>,
-    ) -> Result<Arc<Self>, Problem> {
-        let page = note
-            .pages()
-            .first()
-            .map(|p| p.id.clone())
-            .ok_or_else(|| failed("This note has no pages."))?;
-        Ok(Arc::new(PenNote {
+    fn new(vault: Vault, path: NotePath, note: Notebook, base: Arc<[u8]>) -> Arc<Self> {
+        Arc::new(PenNote {
             vault,
-            page,
             open: Mutex::new(Open {
                 path,
                 note,
@@ -244,7 +334,7 @@ impl PenNote {
                 saved: 0,
             }),
             saving: Mutex::new(()),
-        }))
+        })
     }
 
     fn step(&self, step: fn(&mut Notebook) -> Option<Changed>) -> PageChange {
@@ -258,7 +348,7 @@ impl PenNote {
         if let Some(page) = pages.iter().find(|p| p.id == changed.page) {
             for id in changed.items {
                 match page.item(&id) {
-                    Some(item) => change.added.extend(pen_stroke(item)),
+                    Some(item) => change.added.extend(pen_stroke(page, item)),
                     None => change.removed.push(id.as_str().to_owned()),
                 }
             }
@@ -274,18 +364,30 @@ impl PenNote {
         lock(&self.open).path.title().to_owned()
     }
 
-    /// All strokes from bottom to top.
+    /// The pages from top to bottom, without their strokes.
+    pub fn pages(&self) -> Vec<PageInfo> {
+        let open = lock(&self.open);
+        open.note.pages().into_iter().map(page_info).collect()
+    }
+
+    /// All strokes, page by page and from bottom to top.
     pub fn strokes(&self) -> Vec<PenStroke> {
         let open = lock(&self.open);
         let pages = open.note.pages();
+        let of_page = |p: &&Page| p.items().filter_map(|i| pen_stroke(p, i)).collect();
         pages
             .iter()
-            .find(|p| p.id == self.page)
-            .map(|p| p.items().filter_map(pen_stroke).collect())
-            .unwrap_or_default()
+            .flat_map(|p| -> Vec<_> { of_page(p) })
+            .collect()
     }
 
-    /// Adds a finished stroke on top. Its `id` and `at` are ignored; the result has the real
+    /// The content of a picture or PDF file of this note.
+    pub fn media(&self, name: String) -> Option<Vec<u8>> {
+        let file = lock(&self.open).note.media(&name).cloned();
+        file.map(|bytes| bytes.to_vec())
+    }
+
+    /// Adds a finished stroke on top of its page. Its `id` and `at` are ignored; the result has the real
     /// ones and no points. `now` is in milliseconds since 1970.
     pub fn add(&self, stroke: PenStroke, now: i64) -> Result<PenStroke, Problem> {
         let [a, r, g, b] = stroke.color.to_be_bytes();
@@ -295,8 +397,9 @@ impl PenNote {
             Tool::Pen
         };
         let new = Stroke::new(tool, [r, g, b, a], stroke.width, unpack(&stroke.points));
+        let page = Id::try_from(stroke.page.clone()).map_err(failed)?;
         let mut open = lock(&self.open);
-        let id = open.note.add_stroke(&self.page, new, now).map_err(failed)?;
+        let id = open.note.add_stroke(&page, new, now).map_err(failed)?;
         open.edits += 1;
         let pages = open.note.pages();
         let item = pages.iter().find_map(|p| p.item(&id));
@@ -308,12 +411,13 @@ impl PenNote {
         })
     }
 
-    /// Erases strokes in one undo step.
-    pub fn erase(&self, ids: Vec<String>) -> Result<(), Problem> {
+    /// Erases strokes of one page in one undo step.
+    pub fn erase(&self, page: String, ids: Vec<String>) -> Result<(), Problem> {
+        let page = Id::try_from(page).map_err(failed)?;
         let ids: Result<Vec<Id>, _> = ids.into_iter().map(Id::try_from).collect();
         let mut open = lock(&self.open);
         open.note
-            .erase(&self.page, &ids.map_err(failed)?)
+            .erase(&page, &ids.map_err(failed)?)
             .map_err(failed)?;
         open.edits += 1;
         Ok(())
@@ -410,9 +514,18 @@ mod tests {
         (dir, notes)
     }
 
+    impl PenNote {
+        /// Writes on the last page.
+        fn write(&self, x: i32, at: i64) -> PenStroke {
+            let page = self.pages().pop().unwrap().id;
+            self.add(PenStroke { page, ..stroke(x) }, at).unwrap()
+        }
+    }
+
     fn stroke(x: i32) -> PenStroke {
         PenStroke {
             id: String::new(),
+            page: String::new(),
             at: 0,
             marker: x % 2 == 1,
             color: 0x70FF_C107,
@@ -447,9 +560,10 @@ mod tests {
     fn writing_is_there_after_opening_again() {
         let (_dir, notes) = folder();
         let note = notes.create_pen_note("Skizze".into()).unwrap();
-        let first = note.add(stroke(1), 10).unwrap();
-        note.add(stroke(2), 20).unwrap();
-        note.erase(vec![first.id.clone()]).unwrap();
+        let first = note.write(1, 10);
+        note.write(2, 20);
+        note.erase(first.page.clone(), vec![first.id.clone()])
+            .unwrap();
         assert!(note.is_unsaved());
         assert!(!note.save().unwrap());
         assert!(!note.is_unsaved());
@@ -458,6 +572,7 @@ mod tests {
         let mut expected = stroke(2);
         let read = again.strokes();
         expected.id.clone_from(&read[0].id);
+        expected.page.clone_from(&first.page);
         expected.at = 20;
         assert_eq!(read, [expected]);
         assert_eq!(titles(&notes), ["Skizze"]);
@@ -483,8 +598,8 @@ mod tests {
         let (_dir, notes) = folder();
         let here = notes.create_pen_note("A".into()).unwrap();
         let there = notes.open_pen_note("A.knowlify".into()).unwrap();
-        here.add(stroke(1), 1).unwrap();
-        there.add(stroke(2), 2).unwrap();
+        here.write(1, 1);
+        there.write(2, 2);
         assert!(!there.save().unwrap());
         assert!(here.save().unwrap(), "the other stroke must be shown");
         assert_eq!(firsts(&here), [1, 2]);
@@ -499,11 +614,11 @@ mod tests {
         let note = notes.create_pen_note("A".into()).unwrap();
         let file = dir.path().join("Documents/Knowlify/A.knowlify");
         fs::write(&file, "something else").unwrap();
-        note.add(stroke(1), 1).unwrap();
+        note.write(1, 1);
         note.save().unwrap();
         assert_eq!(fs::read(&file).unwrap(), b"something else");
         assert_eq!(note.title(), "A (copy)");
-        note.add(stroke(2), 2).unwrap();
+        note.write(2, 2);
         note.save().unwrap();
         let read = notes.open_pen_note("A (copy).knowlify".into()).unwrap();
         assert_eq!(firsts(&read), [1, 2]);
@@ -516,13 +631,50 @@ mod tests {
         fs::remove_file(dir.path().join("Documents/Knowlify/A.knowlify")).unwrap();
         note.save().unwrap();
         assert!(titles(&notes).is_empty(), "nothing was written");
-        note.add(stroke(1), 1).unwrap();
+        note.write(1, 1);
         note.save().unwrap();
         assert_eq!(titles(&notes), ["A"]);
         dir.close().unwrap();
-        note.add(stroke(2), 2).unwrap();
+        note.write(2, 2);
         assert!(note.save().is_err());
         assert!(note.is_unsaved());
         assert_eq!(firsts(&note), [1, 2]);
+    }
+
+    #[test]
+    fn an_imported_note_shows_pages_texts_and_pictures() {
+        use knowlify_core::ink::{media_name, Background, NewPage, Picture, TextBox};
+        use std::collections::BTreeMap;
+
+        let (dir, notes) = folder();
+        let file: Arc<[u8]> = b"%PDF-"[..].into();
+        let name = media_name(&file).unwrap();
+        let mut pdf = Picture::new([0, 0], [21_000, 29_700], name.clone());
+        pdf.page = Some(2);
+        let text = TextBox::new([1, 2], 3, 4, [1, 2, 3, 255], "Hallo".into());
+        let page = |items| NewPage {
+            width: 21_000,
+            height: Some(29_700),
+            background: Background::blank(),
+            items,
+        };
+        let made = Notebook::from_pages(
+            vec![page(vec![Body::Text(text)]), page(vec![Body::Picture(pdf)])],
+            BTreeMap::from([(name.clone(), file)]),
+            1,
+        );
+        let path = dir.path().join("Documents/Knowlify/A.knowlify");
+        fs::write(path, made.unwrap().to_bytes().unwrap()).unwrap();
+
+        let note = notes.open_pen_note("A.knowlify".into()).unwrap();
+        let pages = note.pages();
+        assert_eq!(pages[0].texts[0].text, "Hallo");
+        assert_eq!(pages[0].texts[0].color, 0xFF01_0203_u32 as i32);
+        assert_eq!(pages[1].pictures[0].pdf_page, Some(2));
+        assert_eq!(note.media(name).as_deref(), Some(&b"%PDF-"[..]));
+        let on_second = note.write(1, 5);
+        assert_eq!(on_second.page, pages[1].id);
+        assert_eq!(note.undo().removed, [on_second.id]);
+        assert_eq!(note.pages(), pages);
     }
 }
