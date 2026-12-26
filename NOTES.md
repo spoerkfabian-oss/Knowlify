@@ -91,8 +91,6 @@
 
 ## Open issues
 - A PDF page that takes very long to draw keeps the other pictures of that note waiting. There is no time limit.
-- The tablet app shows only the first page of a pen note, no typed text and no pictures. Nothing is lost, but imported
-  notes look incomplete there.
 - The installers are not signed: Windows warns before the first start. Uninstalling leaves the entry
   `knowlify` in Claude Code (`claude mcp remove --scope user knowlify` takes it out).
 - The installer's window was never looked at on a real Windows computer; CI installs, updates and
@@ -106,6 +104,8 @@
   review, confirmed in `Vault::look`; low risk, open).
 
 ## History
+- 2026-12-26: PC: notes as tiles with previews, folders at the side, an open note has the whole window. Tablet:
+  note list, saving, all pages with typed text, pictures and PDF pages.
 - 2026-12-24: Timesaver built in, with a switch in the new settings; tables in the import.
 - 2026-12-24: pictures and PDF pages in pen notes: format, import, shown on the desktop.
 - 2026-12-24: Samsung Notes import and pen notes shown on the desktop. Lesson of the review: everything that is

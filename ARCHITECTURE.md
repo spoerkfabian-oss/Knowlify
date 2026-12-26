@@ -19,14 +19,17 @@ crates/
 │  ├─ tools.rs      # the tools, one table for both ways in
 │  ├─ mcp.rs        # JSON-RPC over standard input and output
 │  └─ main.rs       # command line, connect-claude
+├─ knowlify-mobile/ # what the Android app calls (UniFFI): folder, notes, pages, strokes, save
 └─ knowlify-app/    # the window (egui/eframe), binary `knowlify`
    ├─ worker.rs     # one thread that owns Vault and Index; commands in, answers out
    ├─ app.rs        # App (tests in app/tests.rs): open documents, takes in answers, execute(Action)
    ├─ view.rs       # drawing; returns Actions
+   ├─ tiles.rs      # the notes as tiles, the folders beside them
+   ├─ previews.rs   # reads the beginning of each note for its tile, on a thread of its own
    ├─ pen_view.rs   # shows a pen note
    ├─ pictures.rs   # makes pictures and PDF pages ready on a thread of its own
    ├─ monitor.rs    # lets Timesaver measure the window and the threads; on/off in the settings
-   ├─ look.rs       # fonts, colours, spacing (the same look as Musiton)
+   ├─ look.rs       # fonts, colours, spacing
    ├─ claude.rs     # connects Claude Code by running knowlify-cli beside the program
    ├─ demo.rs       # --demo: a made-up vault in a private cache folder
    └─ main.rs       # command line, window, screenshot
@@ -34,7 +37,8 @@ crates/
 
 `packaging/`, `scripts/` and `.github/workflows/installer.yml` make the installers.
 
-Dependencies point one way: `knowlify-app` → `knowlify-core` ← `knowlify-cli`.
+Dependencies point one way: `knowlify-app` → `knowlify-core` ← `knowlify-cli`, and
+`android/` → `knowlify-mobile` → `knowlify-core`. The Android app is described in `android/README.md`.
 
 ## Data flow
 

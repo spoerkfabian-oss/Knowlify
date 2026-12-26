@@ -40,7 +40,7 @@ cargo run --release -- --vault <folder> --open <note.md>
 
 On Linux: `sudo apt install libxkbcommon-dev libwayland-dev`.
 
-The tablet app (so far a pen test that saves nothing) is in [android/](android/README.md).
+The tablet app (a test version: writes and shows pen notes, no sync yet) is in [android/](android/README.md).
 
 ## Timesaver
 Knowlify for Windows and Linux can be measured by [Timesaver](https://github.com/spoerkfabian-oss/Timesaver),

@@ -92,8 +92,13 @@ edits the same notes. Both use `knowlify-core`.
 ### T3 – Android app for the Tab S6 Lite
 - [ ] Pen with pressure and little delay; palm on the screen does not write; eraser, colours, marker
 - [ ] Typed text, images and PDF pages to write on; searching handwriting
-- [ ] Note list, search, folders; installable `.apk`
+- [ ] Note list, search, folders; installable `.apk` (built, being tried on a simulated tablet)
 
 ### T4 – Automatic sync between tablet, Zorin and Windows
 - [ ] Directly between the devices in the same Wi-Fi: no account, no cloud
 - [ ] Changes on two devices at once never lose text or strokes (keep both)
+
+## Wishes, not planned yet
+Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed with the owner before work starts.
+- Look at older versions of a note and bring one back (where they are stored is a file format decision)
+- Own window buttons like Musiton's (`crates/musiton-ui/src/window_bar.rs` there)
