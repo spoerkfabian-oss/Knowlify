@@ -1,6 +1,7 @@
 package io.github.spoerkfabian.knowlify
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,16 +11,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,9 +36,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -47,6 +55,13 @@ private val COLORS = listOf(
     Color(0xFFFFC107),
 )
 
+/** The widths to choose from. */
+private enum class PenSize(val factor: Float, val dot: Dp, @param:StringRes val label: Int) {
+    THIN(0.6f, 6.dp, R.string.thin),
+    MEDIUM(1f, 10.dp, R.string.medium),
+    THICK(2f, 16.dp, R.string.thick),
+}
+
 @StringRes
 private fun label(tool: Tool): Int = when (tool) {
     Tool.PEN -> R.string.pen
@@ -54,11 +69,19 @@ private fun label(tool: Tool): Int = when (tool) {
     Tool.ERASER -> R.string.eraser
 }
 
-/** The open note with its tools. */
+@DrawableRes
+private fun icon(tool: Tool): Int = when (tool) {
+    Tool.PEN -> R.drawable.ic_pen
+    Tool.MARKER -> R.drawable.ic_marker
+    Tool.ERASER -> R.drawable.ic_eraser
+}
+
+/** The open note: title and steps at the top, the tools below, then the pages. */
 @Composable
 fun NoteScreen(desk: Desk, open: OpenNote, dark: Boolean, onDark: (Boolean) -> Unit) {
     var tool by remember { mutableStateOf(Tool.PEN) }
     var color by remember { mutableStateOf(COLORS.first()) }
+    var size by remember { mutableStateOf(PenSize.MEDIUM) }
     var canUndo by remember { mutableStateOf(open.sheet.canUndo) }
     var canRedo by remember { mutableStateOf(open.sheet.canRedo) }
     val context = LocalContext.current
@@ -67,7 +90,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, dark: Boolean, onDark: (Boolean) -> U
             canUndo = open.sheet.canUndo
             canRedo = open.sheet.canRedo
         }
-        val view = PenView(context, open.sheet) {
+        val view = PenView(context, open.sheet, open.images) {
             showSteps()
             desk.changed()
         }
@@ -77,58 +100,60 @@ fun NoteScreen(desk: Desk, open: OpenNote, dark: Boolean, onDark: (Boolean) -> U
         }
         view
     }
-    val close = {
-        view.finishWriting()
-        desk.close()
-    }
-    BackHandler(onBack = close)
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
-        view.finishWriting()
-        desk.saveNow()
-    }
+    BackHandler(onBack = desk::close)
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { desk.saveNow() }
     Column(Modifier.safeDrawingPadding()) {
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val back = stringResource(R.string.back)
-            TextButton(onClick = close, Modifier.semantics { contentDescription = back }) {
-                Text("‹ " + stringResource(R.string.notes))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = desk::close) {
+                Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back))
             }
-            for (choice in Tool.entries) {
-                FilterChip(
-                    selected = tool == choice,
-                    onClick = { tool = choice },
-                    label = { Text(stringResource(label(choice))) },
+            Column(Modifier.weight(1f)) {
+                Text(
+                    open.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium,
                 )
+                SaveLine(open.state, desk::saveNow)
             }
-            COLORS.forEachIndexed { index, choice ->
-                val shown = Color(inkOnPaper(choice.toArgb(), dark))
-                ColorDot(stringResource(R.string.color, index + 1), shown, color == choice) {
-                    color = choice
+            IconButton(onClick = view::undo, enabled = canUndo) {
+                Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.undo))
+            }
+            IconButton(onClick = view::redo, enabled = canRedo) {
+                Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.redo))
+            }
+            IconButton(onClick = { onDark(!dark) }) {
+                Icon(painterResource(R.drawable.ic_dark), stringResource(R.string.dark))
+            }
+        }
+        Surface(
+            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp),
+            CircleShape,
+            MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (choice in Tool.entries) {
+                    Choice(stringResource(label(choice)), tool == choice, { tool = choice }) {
+                        Icon(painterResource(icon(choice)), null)
+                    }
                 }
-            }
-            TextButton(onClick = view::undo, enabled = canUndo) { Text(stringResource(R.string.undo)) }
-            TextButton(onClick = view::redo, enabled = canRedo) { Text(stringResource(R.string.redo)) }
-            FilterChip(
-                selected = dark,
-                onClick = { onDark(!dark) },
-                label = { Text(stringResource(R.string.dark)) },
-            )
-            val state = open.state
-            Text(
-                when (state) {
-                    SaveState.Saved -> stringResource(R.string.saved)
-                    SaveState.Unsaved -> stringResource(R.string.unsaved)
-                    SaveState.Saving -> stringResource(R.string.saving)
-                    is SaveState.Failed -> stringResource(R.string.not_saved, state.reason)
-                },
-                color = if (state is SaveState.Failed) MaterialTheme.colorScheme.error else Color.Unspecified,
-                style = MaterialTheme.typography.labelMedium,
-            )
-            if (state is SaveState.Failed) {
-                TextButton(onClick = desk::saveNow) { Text(stringResource(R.string.try_again)) }
+                VerticalDivider(Modifier.size(1.dp, 28.dp))
+                for (choice in PenSize.entries) {
+                    Choice(stringResource(choice.label), size == choice, { size = choice }) {
+                        Box(Modifier.size(choice.dot).background(MaterialTheme.colorScheme.onSurface, CircleShape))
+                    }
+                }
+                VerticalDivider(Modifier.size(1.dp, 28.dp))
+                COLORS.forEachIndexed { index, choice ->
+                    val shown = Color(inkOnPaper(choice.toArgb(), dark))
+                    Choice(stringResource(R.string.color, index + 1), color == choice, { color = choice }) {
+                        Box(Modifier.size(24.dp).background(shown, CircleShape))
+                    }
+                }
             }
         }
         AndroidView(
@@ -137,6 +162,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, dark: Boolean, onDark: (Boolean) -> U
             update = {
                 it.tool = tool
                 it.penColor = color.toArgb()
+                it.widthFactor = size.factor
                 it.darkPaper = dark
             },
         )
@@ -144,16 +170,37 @@ fun NoteScreen(desk: Desk, open: OpenNote, dark: Boolean, onDark: (Boolean) -> U
 }
 
 @Composable
-private fun ColorDot(name: String, color: Color, selected: Boolean, onClick: () -> Unit) {
+private fun SaveLine(state: SaveState, onRetry: () -> Unit) {
+    val failed = state is SaveState.Failed
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            when (state) {
+                SaveState.Saved -> stringResource(R.string.saved)
+                SaveState.Unsaved -> stringResource(R.string.unsaved)
+                SaveState.Saving -> stringResource(R.string.saving)
+                is SaveState.Failed -> stringResource(R.string.not_saved, state.reason)
+            },
+            color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        if (failed) TextButton(onClick = onRetry) { Text(stringResource(R.string.try_again)) }
+    }
+}
+
+/** One of several things to choose from; a ring marks the chosen one. */
+@Composable
+private fun Choice(name: String, selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
     val ring = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
     Box(
         Modifier
+            .padding(vertical = 4.dp)
             .size(44.dp)
             .clip(CircleShape)
             .selectable(selected = selected, onClick = onClick)
-            .border(3.dp, ring, CircleShape)
-            .padding(8.dp)
-            .background(color, CircleShape)
+            .border(2.dp, ring, CircleShape)
             .semantics { contentDescription = name },
-    )
+        Alignment.Center,
+    ) {
+        content()
+    }
 }

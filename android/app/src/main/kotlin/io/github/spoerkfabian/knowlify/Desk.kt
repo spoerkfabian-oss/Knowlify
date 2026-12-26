@@ -1,9 +1,12 @@
 package io.github.spoerkfabian.knowlify
 
+import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.spoerkfabian.knowlify.core.NoteInfo
 import io.github.spoerkfabian.knowlify.core.NoteList
 import io.github.spoerkfabian.knowlify.core.NotesFolder
 import io.github.spoerkfabian.knowlify.core.PenNote
@@ -19,6 +22,7 @@ import kotlinx.coroutines.withContext
 /** Saved this long after the last stroke, but at the latest [MAX_WAIT_MS] after the first. */
 private const val PAUSE_MS = 2_000L
 private const val MAX_WAIT_MS = 10_000L
+private const val MAX_PREVIEWS = 80
 
 /** How long until the next save if the first change is [unsavedFor] milliseconds old. */
 fun saveDelay(unsavedFor: Long): Long = (MAX_WAIT_MS - unsavedFor).coerceIn(0, PAUSE_MS)
@@ -32,7 +36,7 @@ sealed interface SaveState {
 }
 
 /** The note on the screen. */
-class OpenNote(val note: PenNote, val sheet: Sheet) {
+class OpenNote(val note: PenNote, val sheet: Sheet, val images: Images) {
     var title by mutableStateOf(note.title())
     var state: SaveState by mutableStateOf(SaveState.Saved)
 
@@ -44,7 +48,14 @@ class OpenNote(val note: PenNote, val sheet: Sheet) {
  * The app's state: the list of notes and the open one. Lives as long as the app, so nothing is lost when
  * the window is made anew. Used on the main thread; files are only touched on [files], one job at a time.
  */
-class Desk(private val scope: CoroutineScope, private val files: CoroutineDispatcher) {
+class Desk(
+    private val scope: CoroutineScope,
+    private val files: CoroutineDispatcher,
+    /** Draws the previews, so saving never waits for them. */
+    private val drawing: CoroutineDispatcher,
+    /** For files that are only needed for a moment. */
+    private val cache: File,
+) {
     private var folder: NotesFolder? by mutableStateOf(null)
 
     /** The notes folder is open. */
@@ -61,6 +72,12 @@ class Desk(private val scope: CoroutineScope, private val files: CoroutineDispat
         private set
     var problem: String? by mutableStateOf(null)
         private set
+
+    /** The folder shown in the list; null = all notes, empty = notes outside of folders. */
+    var shownFolder: String? by mutableStateOf(null)
+    var search by mutableStateOf("")
+
+    private val previews = LruCache<String, Bitmap>(MAX_PREVIEWS)
 
     private var timer: Job? = null
     private var unsavedSince: Long? = null
@@ -79,18 +96,43 @@ class Desk(private val scope: CoroutineScope, private val files: CoroutineDispat
         list = withContext(files) { folder.penNotes() }
     }
 
-    fun create(name: String) = show { it.createPenNote(name) }
+    /** Makes a note in the shown folder. */
+    fun create(name: String) {
+        val folder = shownFolder.orEmpty()
+        show { it.createPenNote(if (folder.isEmpty()) name else "$folder/$name") }
+    }
 
     fun open(path: String) = show { it.openPenNote(path) }
 
     private fun show(get: (NotesFolder) -> PenNote) = work {
         val folder = folder ?: return@work
         if (open != null) return@work
-        val (note, strokes) = withContext(files) {
+        lateinit var opened: OpenNote
+        val (note, sheet) = withContext(files) {
             val note = get(folder)
-            note to note.strokes().map { it.toWritten() }
+            val sheet = Sheet(note)
+            for (written in sheet.items) written.box // Takes a while for long notes, so not on the main thread.
+            note to sheet
         }
-        open = OpenNote(note, Sheet(note, strokes))
+        val images = Images(ImageReader(note, cache)) { opened.redraw() }
+        opened = OpenNote(note, sheet, images)
+        open = opened
+    }
+
+    /** A small picture of the note; null if it cannot be opened. */
+    suspend fun preview(note: NoteInfo, dark: Boolean): Bitmap? {
+        val key = "${note.path} ${note.modified} $dark"
+        previews.get(key)?.let { return it }
+        val folder = folder ?: return null
+        val drawn = withContext(drawing) {
+            try {
+                drawPreview(folder.openPenNote(note.path), cache, dark)
+            } catch (_: Problem) {
+                null // Opening the note tells why.
+            }
+        }
+        if (drawn != null) previews.put(key, drawn)
+        return drawn
     }
 
     /** Something was written or erased: saves it soon. */
@@ -138,6 +180,7 @@ class Desk(private val scope: CoroutineScope, private val files: CoroutineDispat
     fun close() = work {
         val note = open ?: return@work
         if (!save(note) || note.note.isUnsaved()) return@work
+        note.images.close()
         open = null
         readList()
     }

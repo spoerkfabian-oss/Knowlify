@@ -5,17 +5,16 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
-import android.graphics.Paint
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.withMatrix
 import androidx.ink.authoring.InProgressStrokeId
 import androidx.ink.authoring.InProgressStrokesFinishedListener
 import androidx.ink.authoring.InProgressStrokesView
-import androidx.ink.brush.Brush
-import androidx.ink.geometry.AffineTransform
+import androidx.ink.geometry.ImmutableAffineTransform
 import androidx.ink.geometry.ImmutableParallelogram
 import androidx.ink.geometry.ImmutableSegment
 import androidx.ink.geometry.ImmutableVec
@@ -23,56 +22,46 @@ import androidx.ink.geometry.Intersection.intersects
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import androidx.input.motionprediction.MotionEventPredictor
-import java.util.concurrent.TimeUnit
+import io.github.spoerkfabian.knowlify.core.PenStroke
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
-/** Width of the page in page units. The page fits the screen's width at zoom 1. */
-private const val PAGE_WIDTH = 1000f
-private const val LINE_DISTANCE = 40f
+/** Widths in 1/100 mm. */
+private const val PEN_WIDTH = 63u
+private const val MARKER_WIDTH = 588u
 
 /** Half the eraser's width on the screen, in density-independent pixels. */
 private const val ERASER_RADIUS_DP = 6f
 private const val MAX_ZOOM = 6f
 
-/** Longest wait for the last strokes when the page is left. */
-private const val FLUSH_MS = 500L
-
-private val DARK_PAPER = Color.rgb(0x1B, 0x1C, 0x1F)
-private val DARK_LINE = Color.rgb(0x35, 0x38, 0x3D)
-private val LIGHT_LINE = Color.rgb(0xD5, 0xDE, 0xE6)
-
-/** A finished stroke. Compared by identity. Strokes lie in the order of [at], then of [id]. */
-class Written(val id: String, val at: Long, val stroke: Stroke, val isMarker: Boolean) {
-    private val onDark by lazy(LazyThreadSafetyMode.NONE) {
-        val brush = stroke.brush
-        stroke.copy(brush.copyWithColorIntArgb(inkOnPaper(brush.colorIntArgb, darkPaper = true)))
-    }
-
-    /** The stroke in the colour that suits the paper. */
-    fun shown(darkPaper: Boolean): Stroke = if (darkPaper) onDark else stroke
-}
+private val DARK_DESK = Color.rgb(0x0B, 0x0B, 0x0D)
+private val LIGHT_DESK = Color.rgb(0xE6, 0xE7, 0xEA)
 
 /**
- * A page to write on. The pen writes or erases, fingers move and zoom the page.
+ * The pages of a note to write on. The pen writes or erases, fingers move and zoom the pages.
  *
  * The stroke being written is drawn by [InProgressStrokesView], which reaches the screen faster than
- * normal drawing. Finished strokes are drawn by the view below it.
+ * normal drawing. Finished strokes are drawn by the view below it. The note gets a stroke as soon as the
+ * pen is lifted, without waiting for the drawing.
  */
 @SuppressLint("ViewConstructor") // Only created from code.
 class PenView(
     context: Context,
-    /** The strokes on the page. */
     val sheet: Sheet,
+    private val images: Images,
     private val onChanged: () -> Unit,
 ) : FrameLayout(context) {
     var tool = Tool.PEN
     var penColor = Color.BLACK
 
+    /** 1 = the usual width of pen and marker. */
+    var widthFactor = 1f
+
     /** Dark paper with light lines; dark ink is shown light on it. */
     var darkPaper = false
         set(value) {
             field = value
-            setBackgroundColor(if (value) DARK_PAPER else Color.WHITE)
+            setBackgroundColor(if (value) DARK_DESK else LIGHT_DESK)
             page.invalidate()
         }
 
@@ -89,12 +78,19 @@ class PenView(
 
     /** The pen's pointer while it touches the screen. */
     private var penPointer: Int? = null
-    private var writing: InProgressStrokeId? = null
+    private var writing: Writing? = null
 
-    /** What was picked when the strokes on their way to the page were begun. */
-    private val begun = mutableMapOf<InProgressStrokeId, Begun>()
+    /** A stroke that is being written: [data] without its points, which are in [log]. */
+    private class Writing(
+        val id: InProgressStrokeId,
+        val page: SheetPage,
+        val data: PenStroke,
+        val log: PointLog,
+        val start: Long,
+    )
 
-    private class Begun(val brush: Brush, val isMarker: Boolean)
+    /** Strokes the note has already, but which the fast layer still draws. */
+    private val arriving = mutableMapOf<InProgressStrokeId, Written>()
 
     /** Touched by the eraser since the pen came down; hidden, and removed in one step at the end. */
     private val erased = mutableSetOf<Written>()
@@ -106,7 +102,6 @@ class PenView(
     private class Fingers(val count: Int, val x: Float, val y: Float, val spread: Float)
 
     init {
-        setBackgroundColor(Color.WHITE)
         addView(page)
         addView(wet)
         // Otherwise the fast drawing surface is only made during the first stroke, which can get lost.
@@ -114,13 +109,8 @@ class PenView(
         wet.addFinishedStrokesListener(
             object : InProgressStrokesFinishedListener {
                 override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
-                    // Quick strokes may arrive together; each one is still undone alone.
-                    for ((id, stroke) in strokes) {
-                        // Drawn in the colour that suits the paper, kept in the colour picked.
-                        val start = checkNotNull(begun.remove(id))
-                        sheet.add(stroke.copy(start.brush), start.isMarker)
-                    }
-                    changed()
+                    for (id in strokes.keys) arriving.remove(id)?.isArriving = false
+                    page.invalidate()
                     wet.removeFinishedStrokes(strokes.keys)
                 }
             },
@@ -140,11 +130,11 @@ class PenView(
     /** Draws the page again after [sheet] was changed from outside. */
     fun refresh() = page.invalidate()
 
-    /** Hands over strokes that are still on their way to the page. Call before the page goes away. */
-    @SuppressLint("RestrictedApi") // Public, and meant for exactly this; the library's version is pinned.
-    fun finishWriting() {
-        if (penPointer != null) endPen(null, canceled = true)
-        wet.flush(FLUSH_MS, TimeUnit.MILLISECONDS, cancelAllInProgress = true)
+    override fun onDetachedFromWindow() {
+        // Whatever the fast layer still holds is drawn by the page from now on.
+        for (written in arriving.values) written.isArriving = false
+        arriving.clear()
+        super.onDetachedFromWindow()
     }
 
     private fun changed() {
@@ -169,8 +159,7 @@ class PenView(
         val fit = width / PAGE_WIDTH
         scale = scale.coerceIn(fit, fit * MAX_ZOOM)
         left = left.coerceIn(minOf(width - PAGE_WIDTH * scale, 0f), 0f) // minOf: rounding
-        val end = sheet.items.maxOfOrNull { it.stroke.shape.computeBoundingBox()?.yMax ?: 0f } ?: 0f
-        top = top.coerceIn(-(end + height / scale) * scale, 0f)
+        top = top.coerceIn(minOf(height - sheet.height * scale, 0f), 0f)
         pageToView.setScale(scale, scale)
         pageToView.postTranslate(left, top)
         page.invalidate()
@@ -225,20 +214,52 @@ class PenView(
         if (role == Role.ERASE) {
             erase(event, index)
         } else {
-            val viewToPage = Matrix().also { pageToView.invert(it) }
-            val brush = brush()
-            val shown = brush.copyWithColorIntArgb(inkOnPaper(brush.colorIntArgb, darkPaper))
-            val id = wet.startStroke(event, pointer, shown, viewToPage)
-            begun[id] = Begun(brush, tool == Tool.MARKER)
-            writing = id
+            startWriting(event, index)
         }
     }
 
-    private fun brush(): Brush = if (tool == Tool.MARKER) {
-        val color = Color.argb(0x70, Color.red(penColor), Color.green(penColor), Color.blue(penColor))
-        brushOf(isMarker = true, color, MARKER_WIDTH)
-    } else {
-        brushOf(isMarker = false, penColor, PEN_WIDTH)
+    private fun startWriting(event: MotionEvent, index: Int) {
+        val pointer = event.getPointerId(index)
+        val on = sheet.pageAt((event.getY(index) - top) / scale) ?: return
+        val isMarker = tool == Tool.MARKER
+        val alpha = if (isMarker) 0x70 else 0xFF
+        val width = (if (isMarker) MARKER_WIDTH else PEN_WIDTH).toFloat() * widthFactor
+        val data = PenStroke(
+            id = "",
+            page = on.id,
+            at = 0,
+            marker = isMarker,
+            color = ColorUtils.setAlphaComponent(penColor, alpha),
+            width = width.roundToInt().toUInt(),
+            points = ByteArray(0),
+        )
+        val shown = brushOf(isMarker, inkOnPaper(data.color, isDark(on, darkPaper)), width / on.fileUnits)
+        val viewToPage = Matrix()
+        viewToPage.setTranslate(-left, -top - on.top * scale)
+        viewToPage.postScale(1 / scale, 1 / scale)
+        val id = wet.startStroke(event, pointer, shown, viewToPage)
+        writing = Writing(id, on, data, PointLog(on.fileUnits), event.eventTime)
+        log(event, index)
+    }
+
+    /** Notes the points of [event] for the stroke being written. */
+    private fun log(event: MotionEvent, index: Int) {
+        val writing = writing ?: return
+        fun add(x: Float, y: Float, pressure: Float, time: Long) = writing.log.add(
+            (x - left) / scale,
+            (y - top) / scale - writing.page.top,
+            pressure,
+            maxOf(0, time - writing.start),
+        )
+        for (h in 0 until event.historySize) {
+            add(
+                event.getHistoricalX(index, h),
+                event.getHistoricalY(index, h),
+                event.getHistoricalPressure(index, h),
+                event.getHistoricalEventTime(h),
+            )
+        }
+        add(event.getX(index), event.getY(index), event.getPressure(index), event.eventTime)
     }
 
     private fun move(event: MotionEvent) {
@@ -246,14 +267,15 @@ class PenView(
         val index = event.findPointerIndex(pointer)
         if (index < 0) return
         palm.penSeen(event.eventTime)
-        val id = writing
-        if (id == null) {
+        val writing = writing
+        if (writing == null) {
             erase(event, index)
             return
         }
+        log(event, index)
         val predicted = predictor.predict()
         try {
-            wet.addToStroke(event, pointer, id, predicted)
+            wet.addToStroke(event, pointer, writing.id, predicted)
         } finally {
             predicted?.recycle()
         }
@@ -271,17 +293,21 @@ class PenView(
     /** [event] is null if the stroke ends without the pen being lifted. */
     private fun endPen(event: MotionEvent?, canceled: Boolean) {
         val pointer = penPointer ?: return
-        val id = writing
+        val written = writing
+        if (event != null && !canceled) log(event, event.findPointerIndex(pointer))
         penPointer = null
         writing = null
         lastErase = null
         if (event != null) palm.penSeen(event.eventTime)
         when {
-            id != null && event != null && !canceled -> wet.finishStroke(event, pointer, id)
-            id != null -> {
-                begun -= id
-                wet.cancelStroke(id, event)
+            written != null && event != null && !canceled -> {
+                wet.finishStroke(event, pointer, written.id)
+                val kept = sheet.add(written.page, written.data.copy(points = written.log.toByteArray()))
+                kept.isArriving = true
+                arriving[written.id] = kept
+                changed()
             }
+            written != null -> wet.cancelStroke(written.id, event)
             else -> {
                 val gone = erased.toSet()
                 erased.clear()
@@ -304,10 +330,16 @@ class PenView(
         lastErase = to
         val radius = ERASER_RADIUS_DP * resources.displayMetrics.density / scale
         val area = ImmutableParallelogram.fromSegmentAndPadding(ImmutableSegment(from, to), radius)
-        val hit = sheet.items.filter {
-            it !in erased && area.intersects(it.stroke.shape, AffineTransform.IDENTITY)
+        var hit = false
+        for (page in sheet.pages) {
+            if (maxOf(from.y, to.y) + radius < page.top || minOf(from.y, to.y) - radius > page.top + page.height) continue
+            // From the page's own places to those on the desk.
+            val toDesk = ImmutableAffineTransform.translate(ImmutableVec(0f, page.top))
+            for (item in page.strokes) {
+                if (item !in erased && area.intersects(item.stroke.shape, toDesk)) hit = erased.add(item) || hit
+            }
         }
-        if (erased.addAll(hit)) page.invalidate()
+        if (hit) page.invalidate()
     }
 
     private fun movePage(event: MotionEvent) {
@@ -335,34 +367,37 @@ class PenView(
         placePage()
     }
 
-    /** Draws the paper and the finished strokes. */
+    /** Draws the pages with everything that is finished. */
     private inner class PageView(context: Context) : View(context) {
         private val renderer = CanvasStrokeRenderer.create()
-        private val line = Paint()
+        private val onPage = Matrix()
 
         override fun onDraw(canvas: Canvas) {
-            line.color = if (darkPaper) DARK_LINE else LIGHT_LINE
-            val firstVisible = -top / scale
-            val lastVisible = firstVisible + height / scale
-            var y = (firstVisible / LINE_DISTANCE).toInt() * LINE_DISTANCE
-            while (y <= lastVisible) {
-                if (y > 0f) canvas.drawLine(0f, y * scale + top, width.toFloat(), y * scale + top, line)
-                y += LINE_DISTANCE
-            }
-            canvas.withMatrix(pageToView) {
-                // Marker below ink, so writing stays readable.
-                drawStrokes(this, firstVisible, lastVisible, markers = true)
-                drawStrokes(this, firstVisible, lastVisible, markers = false)
+            val first = -top / scale
+            val last = first + height / scale
+            for (page in sheet.pages) {
+                if (page.top > last || page.top + page.height < first) continue
+                onPage.set(pageToView)
+                onPage.preTranslate(0f, page.top)
+                canvas.withMatrix(onPage) { drawPage(this, page, first - page.top, last - page.top) }
             }
         }
 
-        private fun drawStrokes(canvas: Canvas, from: Float, to: Float, markers: Boolean) {
-            for (item in sheet.items) {
-                if (item.isMarker != markers || item in erased) continue
-                val box = item.stroke.shape.computeBoundingBox() ?: continue
-                if (box.yMax < from || box.yMin > to) continue
-                renderer.draw(canvas, item.shown(darkPaper), pageToView)
+        private fun drawPage(canvas: Canvas, page: SheetPage, from: Float, to: Float) {
+            val dark = isDark(page, darkPaper)
+            canvas.clipRect(0f, 0f, PAGE_WIDTH, page.height)
+            drawPaper(canvas, page, darkPaper, from, to, scale)
+            for (picture in page.pictures) drawPicture(canvas, page, picture, images.get(picture))
+            // Marker below ink, so writing stays readable.
+            for (markers in listOf(true, false)) {
+                for (item in page.strokes) {
+                    if (item.data.marker != markers || item.isArriving || item in erased) continue
+                    val box = item.box ?: continue
+                    if (box.yMax < from || box.yMin > to) continue
+                    renderer.draw(canvas, item.shown(dark), onPage)
+                }
             }
+            for (text in page.texts) text.draw(canvas, dark)
         }
     }
 }

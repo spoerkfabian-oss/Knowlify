@@ -11,6 +11,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.spoerkfabian.knowlify.core.PenStroke
 import java.io.File
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -124,7 +125,7 @@ class WritingTest {
     @Test
     fun everyWidthWorks() = onNewPage(ownFolder()) { page ->
         act {
-            val view = PenView(page.context, page.sheet) {}
+            val view = PenView(page.context, page.sheet, checkNotNull(desk.open).images) {}
             for (width in 300..2600) view.layout(0, 0, width, 1000)
         }
     }
@@ -163,7 +164,7 @@ class WritingTest {
         drag(pen, MotionEvent.TOOL_TYPE_FINGER, 400f to 700f, 400f to 550f)
         assertEquals(3, strokes(pen))
         act { pen.darkPaper = false }
-        assertEquals("ink keeps the colour picked", 0xFF000000.toInt(), pen.sheet.items.first().stroke.brush.colorIntArgb)
+        assertEquals("ink keeps the colour picked", 0xFF000000.toInt(), pen.sheet.items.first().data.color)
         picture("moved")
     }
 
@@ -180,10 +181,9 @@ class WritingTest {
             drag(pen, STYLUS, 100f to 200f, 800f to 400f)
             act { pen.tool = Tool.MARKER }
             drag(pen, STYLUS, 100f to 350f, 800f to 350f)
-            // Left at once: strokes on their way to the page must not get lost.
-            act { pen.finishWriting() }
+            // Kept as soon as the pen is lifted: the note may be left at once.
             assertEquals(2, strokes(pen))
-            before = pen.sheet.items.map { it.stroke.toFile(it.isMarker) }
+            before = pen.sheet.items.map { it.data }
             picture("before")
         }
         assertEquals(listOf("Test.knowlify"), folder.list()?.toList())
@@ -192,7 +192,12 @@ class WritingTest {
             picture("list")
             act { desk.open("Test.knowlify") }
             val pen = page(scenario)
-            assertEquals(before, pen.sheet.items.map { it.stroke.toFile(it.isMarker) })
+            val after = pen.sheet.items.map { it.data }
+            assertEquals(before.size, after.size)
+            before.zip(after) { written, read ->
+                assertArrayEquals(written.points, read.points)
+                assertEquals(written.copy(points = read.points), read)
+            }
             picture("after")
             closeNote()
         }

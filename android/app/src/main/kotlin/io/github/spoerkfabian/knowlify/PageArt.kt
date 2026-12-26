@@ -1,0 +1,115 @@
+package io.github.spoerkfabian.knowlify
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.style.LineHeightSpan
+import androidx.core.graphics.withSave
+import androidx.core.graphics.withTranslation
+import io.github.spoerkfabian.knowlify.core.PagePicture
+import io.github.spoerkfabian.knowlify.core.PageText
+import kotlin.math.roundToInt
+
+private val DARK_PAPER = Color.rgb(0x1B, 0x1C, 0x1F)
+private val DARK_LINE = Color.rgb(0x35, 0x38, 0x3D)
+private val LIGHT_LINE = Color.rgb(0xD5, 0xDE, 0xE6)
+
+/** Lines closer than this on the screen would only make a gray area. */
+private const val LEAST_SPACING_PX = 3f
+
+/** Typed text, broken into lines, in page units. */
+class TextBlock(info: PageText, fileUnits: Float) {
+    private val x = info.x / fileUnits
+    private val y = info.y / fileUnits
+    private val color = info.color
+    private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        textSize = (info.size.toFloat() / fileUnits).coerceIn(1f, PAGE_WIDTH)
+        // The page is zoomed: letters keep their place in the line at every size.
+        isLinearText = true
+    }
+    private val layout: StaticLayout
+
+    init {
+        val text = SpannableString(info.text)
+        val line = info.line?.let { (it.toFloat() / fileUnits).roundToInt() } ?: 0
+        if (line > 0) text.setSpan(LineHeightSpan.Standard(line), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        val width = (info.width.toFloat() / fileUnits).roundToInt().coerceIn(1, PAGE_WIDTH.toInt())
+        layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+            .build()
+    }
+
+    val bottom: Float get() = y + layout.height
+
+    fun draw(canvas: Canvas, darkPaper: Boolean) {
+        paint.color = inkOnPaper(color, darkPaper)
+        canvas.withTranslation(x, y) { layout.draw(this) }
+    }
+}
+
+/** Whether [page] is drawn dark. */
+fun isDark(page: SheetPage, darkPaper: Boolean): Boolean = darkPaper && !page.isPrinted
+
+/** Draws the paper of [page] and its lines between [from] and [to]. All in page units. */
+fun drawPaper(canvas: Canvas, page: SheetPage, darkPaper: Boolean, from: Float, to: Float, scale: Float) {
+    val dark = isDark(page, darkPaper)
+    val paint = Paint()
+    paint.color = if (dark) DARK_PAPER else Color.WHITE
+    canvas.drawRect(0f, 0f, PAGE_WIDTH, page.height, paint)
+    val step = page.spacing
+    if (step * scale < LEAST_SPACING_PX) return
+    paint.color = if (dark) DARK_LINE else LIGHT_LINE
+    paint.strokeWidth = 1 / scale
+    val end = minOf(to, page.height)
+    val rows = generateSequence(maxOf(1f, (from / step).toInt().toFloat()) * step) { it + step }.takeWhile { it < end }
+    val columns = generateSequence(step) { it + step }.takeWhile { it < PAGE_WIDTH }
+    if (page.paper == "ruled" || page.paper == "grid") {
+        for (y in rows) canvas.drawLine(0f, y, PAGE_WIDTH, y, paint)
+    }
+    if (page.paper == "grid") {
+        for (x in columns) canvas.drawLine(x, maxOf(from, 0f), x, end, paint)
+    }
+    if (page.paper == "dots") {
+        for (y in rows) for (x in columns) canvas.drawCircle(x, y, 1.5f / scale, paint)
+    }
+}
+
+/** Draws [picture]; a frame stands in for it while [image] is not there. */
+fun drawPicture(canvas: Canvas, page: SheetPage, picture: PagePicture, image: Image?) {
+    val left = picture.x / page.fileUnits
+    val top = picture.y / page.fileUnits
+    val place = RectF(
+        left,
+        top,
+        left + picture.width.toFloat() / page.fileUnits,
+        top + picture.height.toFloat() / page.fileUnits,
+    )
+    canvas.withSave {
+        rotate(picture.angle / 100f, place.centerX(), place.centerY())
+        if (image == null) {
+            val frame = Paint().apply {
+                style = Paint.Style.STROKE
+                color = Color.GRAY
+            }
+            drawRect(place, frame)
+        } else {
+            drawBitmap(image.bitmap, image.part(picture.crop), place, Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+    }
+}
+
+/** The part of the bitmap that [crop] (in pixels of the original picture) means; null = all. */
+private fun Image.part(crop: List<UInt>?): Rect? {
+    if (crop == null || crop.size != 4) return null
+    fun x(at: UInt) = (at.toLong() * bitmap.width / width).toInt().coerceIn(0, bitmap.width)
+    fun y(at: UInt) = (at.toLong() * bitmap.height / height).toInt().coerceIn(0, bitmap.height)
+    return Rect(x(crop[0]), y(crop[1]), x(crop[2]), y(crop[3])).takeUnless { it.isEmpty }
+}

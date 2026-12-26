@@ -7,6 +7,8 @@ import kotlinx.coroutines.asCoroutineDispatcher
 
 /** The app's process. */
 class KnowlifyApp : Application() {
+    private fun thread() = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
     /** All state; see [Desk]. */
-    val desk by lazy { Desk(MainScope(), Executors.newSingleThreadExecutor().asCoroutineDispatcher()) }
+    val desk by lazy { Desk(MainScope(), thread(), thread(), cacheDir) }
 }

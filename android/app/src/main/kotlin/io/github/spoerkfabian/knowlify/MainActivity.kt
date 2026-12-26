@@ -1,6 +1,5 @@
 package io.github.spoerkfabian.knowlify
 
-import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -18,9 +17,26 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.edit
 
 private const val DARK = "dark"
+
+private val DARK_COLORS = darkColorScheme(
+    primary = Color(0xFF6CB2FF),
+    onPrimary = Color(0xFF00315C),
+    background = Color(0xFF0B0B0D),
+    surface = Color(0xFF0B0B0D),
+    surfaceContainer = Color(0xFF1D1D21),
+    secondaryContainer = Color(0xFF2C3440),
+)
+private val LIGHT_COLORS = lightColorScheme(
+    primary = Color(0xFF1767C2),
+    background = Color(0xFFF4F4F7),
+    surface = Color(0xFFF4F4F7),
+    surfaceContainer = Color.White,
+    secondaryContainer = Color(0xFFDCE8F7),
+)
 
 /** The app's window: the list of notes, or the open note. */
 class MainActivity : ComponentActivity() {
@@ -34,11 +50,11 @@ class MainActivity : ComponentActivity() {
         var dark by mutableStateOf(settings.getBoolean(DARK, true))
         setContent {
             LaunchedEffect(dark) {
-                val none = Color.TRANSPARENT
+                val none = android.graphics.Color.TRANSPARENT
                 val bars = if (dark) SystemBarStyle.dark(none) else SystemBarStyle.light(none, none)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
-            MaterialTheme(if (dark) darkColorScheme() else lightColorScheme()) {
+            MaterialTheme(if (dark) DARK_COLORS else LIGHT_COLORS) {
                 Surface(Modifier.fillMaxSize()) {
                     Screen(dark) {
                         dark = it
