@@ -31,5 +31,9 @@
     <string name="saved">Saved</string>
     <string name="unsaved">Writing…</string>
     <string name="saving">Saving…</string>
-    <string name="not_saved">NOT saved: %1$s</string>
+    <string name="not_saved">NOT saved, tap to try again: %1$s</string>
+    <string name="unsaved_title">This note cannot be saved</string>
+    <string name="unsaved_text">%1$s\n\nIf you leave now, what you wrote last is lost.</string>
+    <string name="stay">Go back to the note</string>
+    <string name="leave">Leave without saving</string>
 </resources>

@@ -24,7 +24,7 @@ fun drawPreview(note: PenNote, cache: File, darkPaper: Boolean): Bitmap {
     Canvas(bitmap).withScale(scale, scale) {
         drawPaper(this, page, darkPaper, 0f, PREVIEW_HEIGHT / scale, scale)
         ImageReader(note, cache).use { images ->
-            for (picture in page.pictures) drawPicture(this, page, picture, images.read(picture))
+            for (picture in page.pictures) drawPicture(this, picture, placeOf(picture, page), images.read(picture, PREVIEW_WIDTH))
         }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE

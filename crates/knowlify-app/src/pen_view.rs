@@ -15,8 +15,6 @@ use crate::pictures::{self, Pictures};
 const MAX_WIDTH: f32 = 900.0;
 /// Thinnest line on the screen.
 const MIN_WIDTH: f32 = 1.0;
-/// Lines up to this width are too fine to show how hard the pen was pressed.
-const FINE: f32 = 1.5;
 /// Gap between two pages.
 const GAP: f32 = 12.0;
 /// Space below the last line of an endless page, in 1/100 mm.
@@ -86,34 +84,23 @@ fn page_height(ui: &Ui, page: &Page, scale: f32) -> f32 {
         .min(longest)
 }
 
-/// Draws `page` into `place`, `scale` points per 1/100 mm. `get` finds the pictures.
-pub fn draw_page(
+/// Whether `page` is drawn dark. A PDF stays white, and dark ink on it must stay dark.
+pub fn is_dark(page: &Page, dark_mode: bool) -> bool {
+    let pdf = |i: &Item| matches!(&i.body, Body::Picture(p) if p.page.is_some());
+    dark_mode && !page.items().any(pdf)
+}
+
+fn draw_page(
     ui: &Ui,
     page: &Page,
     place: Rect,
     scale: f32,
-    mut get: impl FnMut(&str, Option<u32>) -> pictures::Picture,
+    get: impl FnMut(&str, Option<u32>) -> pictures::Picture,
 ) {
-    // A PDF stays white, and dark ink on it must stay dark.
-    let pdf = |i: &Item| matches!(&i.body, Body::Picture(p) if p.page.is_some());
-    let dark = ui.visuals().dark_mode && !page.items().any(pdf);
+    draw_ground(ui, page, place, scale, get);
+    let dark = is_dark(page, ui.visuals().dark_mode);
     let painter = ui.painter_at(place.intersect(ui.clip_rect()));
-    painter.rect_filled(
-        place,
-        0.0,
-        if dark {
-            Color32::from_gray(35)
-        } else {
-            Color32::WHITE
-        },
-    );
-    draw_paper(&painter, page, place, scale, dark);
     let visible = painter.clip_rect();
-    for item in page.items() {
-        if let Body::Picture(picture) = &item.body {
-            draw_picture(&painter, picture, place.min, scale, &mut get);
-        }
-    }
     // The marker lies below the ink.
     for tool in [Tool::Marker, Tool::Pen] {
         for item in page.items() {
@@ -125,6 +112,41 @@ pub fn draw_page(
             }
         }
     }
+    draw_texts(ui, page, place, scale);
+}
+
+/// Draws what is below the strokes of `page` into `place`, `scale` points per 1/100 mm. `get` finds the
+/// pictures.
+pub fn draw_ground(
+    ui: &Ui,
+    page: &Page,
+    place: Rect,
+    scale: f32,
+    mut get: impl FnMut(&str, Option<u32>) -> pictures::Picture,
+) {
+    let dark = is_dark(page, ui.visuals().dark_mode);
+    let painter = ui.painter_at(place.intersect(ui.clip_rect()));
+    painter.rect_filled(
+        place,
+        0.0,
+        if dark {
+            Color32::from_gray(35)
+        } else {
+            Color32::WHITE
+        },
+    );
+    draw_paper(&painter, page, place, scale, dark);
+    for item in page.items() {
+        if let Body::Picture(picture) = &item.body {
+            draw_picture(&painter, picture, place.min, scale, &mut get);
+        }
+    }
+}
+
+/// Draws the typed text of `page`.
+pub fn draw_texts(ui: &Ui, page: &Page, place: Rect, scale: f32) {
+    let dark = is_dark(page, ui.visuals().dark_mode);
+    let painter = ui.painter_at(place.intersect(ui.clip_rect()));
     for item in page.items() {
         if let Body::Text(text) = &item.body {
             draw_text(&painter, text, place.min, scale, dark);
@@ -179,6 +201,14 @@ fn draw_stroke(
 ) {
     let full = (stroke.width as f32 * scale).max(MIN_WIDTH);
     let at = |p: &Point| corner + vec2(p.x as f32, p.y as f32) * scale;
+    // Most strokes of a long page are off the screen: find that out without collecting points.
+    let mut bounds = Rect::NOTHING;
+    for point in &stroke.points {
+        bounds.extend_with(at(point));
+    }
+    if !bounds.expand(full).intersects(visible) {
+        return;
+    }
     // Points that fall on the same spot of the screen only cost time.
     let mut points: Vec<(Pos2, f32)> = Vec::new();
     for (i, point) in stroke.points.iter().enumerate() {
@@ -195,18 +225,13 @@ fn draw_stroke(
     let Some(&(first, first_width)) = points.first() else {
         return;
     };
-    let bounds = Rect::from_points(&points.iter().map(|p| p.0).collect::<Vec<_>>()).expand(full);
-    if !bounds.intersects(visible) {
-        return;
-    }
     let color = ink_on_paper(stroke.color, dark);
     if points.len() == 1 {
         painter.circle_filled(first, first_width / 2.0, color);
         return;
     }
-    if stroke.tool == Tool::Marker || stroke.color[3] < 255 || full <= FINE {
-        // In one piece: where parts of see-through ink overlap, it would be darker. And fine lines
-        // look the same either way, but are drawn faster like this.
+    if stroke.tool == Tool::Marker || stroke.color[3] < 255 {
+        // In one piece: where parts of see-through ink overlap, it would be darker.
         let way = points.iter().map(|p| p.0).collect();
         painter.add(Shape::line(way, Line::new(full, color)));
         return;
@@ -307,7 +332,7 @@ fn draw_text(painter: &egui::Painter, text: &TextBox, corner: Pos2, scale: f32, 
 
 /// How ink is shown: on dark paper, dark ink becomes light and keeps its hue, as on the tablet. The
 /// note keeps the colour it was written with.
-fn ink_on_paper([r, g, b, a]: [u8; 4], dark: bool) -> Color32 {
+pub fn ink_on_paper([r, g, b, a]: [u8; 4], dark: bool) -> Color32 {
     let parts = [r, g, b].map(|p| f32::from(p) / 255.0);
     let high = parts.iter().copied().fold(0.0, f32::max);
     let low = parts.iter().copied().fold(1.0, f32::min);

@@ -8,14 +8,12 @@ use egui::{
 use knowlify_core::path::NoteKind;
 
 use crate::app::{Action, App};
-use crate::previews::Preview;
+use crate::previews::{Preview, HEIGHT};
 use crate::worker::Listed;
 use crate::{look, pen_view};
 
 /// Narrowest tile.
 const MIN_WIDTH: f32 = 150.0;
-/// Height of the picture on a tile, in its widths.
-const HEIGHT: f32 = 1.28;
 /// Space between two tiles.
 const GAP: f32 = 18.0;
 /// Room for title and folder below the picture.
@@ -82,12 +80,16 @@ fn tile(ui: &mut Ui, app: &App, note: &Listed, preview: Option<&Preview>, size: 
     let painter = ui.painter();
     painter.rect_filled(picture, look::TILE_RADIUS, visuals.faint_bg_color);
     match preview {
-        Some(Preview::Page(page, pictures)) => {
+        Some(Preview::Page(first)) => {
+            let page = &first.page;
             let scale = picture.width() / page.width.max(1) as f32;
-            pen_view::draw_page(ui, page, picture, scale, |media, page| {
-                let picture = pictures.get(&(media.to_owned(), page));
+            pen_view::draw_ground(ui, page, picture, scale, |media, page| {
+                let picture = first.pictures.get(&(media.to_owned(), page));
                 picture.map_or(crate::pictures::Picture::Failed, Clone::clone)
             });
+            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            painter.image(first.ink.id(), picture, whole, Color32::WHITE);
+            pen_view::draw_texts(ui, page, picture, scale);
             round_corners(ui, picture);
         }
         Some(Preview::Text(content)) => {

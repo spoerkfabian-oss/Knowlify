@@ -5,6 +5,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -102,6 +104,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, dark: Boolean, onDark: (Boolean) -> U
     }
     BackHandler(onBack = desk::close)
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { desk.saveNow() }
+    if (desk.mustDecide) UnsavedDialog(open.state, desk::decide)
     Column(Modifier.safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = desk::close) {
@@ -170,21 +173,35 @@ fun NoteScreen(desk: Desk, open: OpenNote, dark: Boolean, onDark: (Boolean) -> U
 }
 
 @Composable
+private fun UnsavedDialog(state: SaveState, onAnswer: (leave: Boolean) -> Unit) {
+    AlertDialog(
+        onDismissRequest = { onAnswer(false) },
+        title = { Text(stringResource(R.string.unsaved_title)) },
+        text = {
+            Text(stringResource(R.string.unsaved_text, (state as? SaveState.Failed)?.reason.orEmpty()))
+        },
+        confirmButton = { TextButton({ onAnswer(false) }) { Text(stringResource(R.string.stay)) } },
+        dismissButton = { TextButton({ onAnswer(true) }) { Text(stringResource(R.string.leave)) } },
+    )
+}
+
+/** Always one line high, so that the page below never moves while someone writes. */
+@Composable
 private fun SaveLine(state: SaveState, onRetry: () -> Unit) {
     val failed = state is SaveState.Failed
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            when (state) {
-                SaveState.Saved -> stringResource(R.string.saved)
-                SaveState.Unsaved -> stringResource(R.string.unsaved)
-                SaveState.Saving -> stringResource(R.string.saving)
-                is SaveState.Failed -> stringResource(R.string.not_saved, state.reason)
-            },
-            color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelMedium,
-        )
-        if (failed) TextButton(onClick = onRetry) { Text(stringResource(R.string.try_again)) }
-    }
+    Text(
+        when (state) {
+            SaveState.Saved -> stringResource(R.string.saved)
+            SaveState.Unsaved -> stringResource(R.string.unsaved)
+            SaveState.Saving -> stringResource(R.string.saving)
+            is SaveState.Failed -> stringResource(R.string.not_saved, state.reason)
+        },
+        Modifier.clickable(enabled = failed, onClickLabel = stringResource(R.string.try_again), onClick = onRetry),
+        color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.labelMedium,
+    )
 }
 
 /** One of several things to choose from; a ring marks the chosen one. */

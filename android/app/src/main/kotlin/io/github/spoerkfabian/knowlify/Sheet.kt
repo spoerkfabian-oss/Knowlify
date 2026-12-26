@@ -126,8 +126,14 @@ class Sheet(private val note: PenNote) {
     /** The page at [y], or the nearest one. */
     fun pageAt(y: Float): SheetPage? = pages.lastOrNull { it.top <= y } ?: pages.firstOrNull()
 
-    /** Puts a stroke on top of its page. [stroke] needs no id. */
-    fun add(page: SheetPage, stroke: PenStroke): Written {
+    /** Puts a stroke on top of its page, or of the first one if its page is gone. [stroke] needs no id. */
+    fun add(stroke: PenStroke): Written {
+        // Looked up only now: the pages may have been read anew since the stroke was begun.
+        val page = pages.find { it.id == stroke.page } ?: pages.first()
+        return addTo(page, stroke.copy(page = page.id))
+    }
+
+    private fun addTo(page: SheetPage, stroke: PenStroke): Written {
         val kept = note.add(stroke, System.currentTimeMillis())
         val written = Written(stroke.copy(id = kept.id, at = kept.at), page.fileUnits)
         page.strokes += written

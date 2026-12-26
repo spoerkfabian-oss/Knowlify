@@ -82,16 +82,20 @@ fun drawPaper(canvas: Canvas, page: SheetPage, darkPaper: Boolean, from: Float, 
     }
 }
 
-/** Draws [picture]; a frame stands in for it while [image] is not there. */
-fun drawPicture(canvas: Canvas, page: SheetPage, picture: PagePicture, image: Image?) {
+/** Where [picture] is on [page], before it is turned. */
+fun placeOf(picture: PagePicture, page: SheetPage): RectF {
     val left = picture.x / page.fileUnits
     val top = picture.y / page.fileUnits
-    val place = RectF(
+    return RectF(
         left,
         top,
         left + picture.width.toFloat() / page.fileUnits,
         top + picture.height.toFloat() / page.fileUnits,
     )
+}
+
+/** Draws [picture] at [place]; a frame stands in for it while [image] is not there. */
+fun drawPicture(canvas: Canvas, picture: PagePicture, place: RectF, image: Image?) {
     canvas.withSave {
         rotate(picture.angle / 100f, place.centerX(), place.centerY())
         if (image == null) {

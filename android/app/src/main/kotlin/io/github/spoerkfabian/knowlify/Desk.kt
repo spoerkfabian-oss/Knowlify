@@ -73,6 +73,10 @@ class Desk(
     var problem: String? by mutableStateOf(null)
         private set
 
+    /** The open note cannot be saved, and the user wants to leave it. */
+    var mustDecide by mutableStateOf(false)
+        private set
+
     /** The folder shown in the list; null = all notes, empty = notes outside of folders. */
     var shownFolder: String? by mutableStateOf(null)
     var search by mutableStateOf("")
@@ -88,8 +92,10 @@ class Desk(
         readList()
     }
 
-    /** Looks for notes that came or went. */
-    fun refresh() = work { readList() }
+    /** Looks for notes that came or went. Does not keep the user from opening one meanwhile. */
+    fun refresh() {
+        scope.launch { readList() }
+    }
 
     private suspend fun readList() {
         val folder = folder ?: return
@@ -176,13 +182,28 @@ class Desk(
         return true
     }
 
-    /** Back to the list, but only once everything is saved. */
+    /** Back to the list, but only once everything is saved. If that fails, the user is asked. */
     fun close() = work {
         val note = open ?: return@work
-        if (!save(note) || note.note.isUnsaved()) return@work
+        if (!save(note)) {
+            mustDecide = true
+        } else if (!note.note.isUnsaved()) {
+            leave(note)
+        }
+    }
+
+    /** The user's answer: leaves the note although not everything is in its file, or stays. */
+    fun decide(leave: Boolean) {
+        mustDecide = false
+        if (leave) open?.let(::leave)
+    }
+
+    private fun leave(note: OpenNote) {
+        timer?.cancel()
+        unsavedSince = null
         note.images.close()
         open = null
-        readList()
+        refresh()
     }
 
     /** Runs one job at a time; what is tapped meanwhile is ignored. */

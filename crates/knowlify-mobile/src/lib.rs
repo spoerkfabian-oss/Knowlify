@@ -315,6 +315,8 @@ struct Open {
     edits: u64,
     /// The value of `edits` that is in the file.
     saved: u64,
+    /// Strokes came from the file, and the app was not told yet.
+    merged: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -332,6 +334,7 @@ impl PenNote {
                 base,
                 edits: 0,
                 saved: 0,
+                merged: false,
             }),
             saving: Mutex::new(()),
         })
@@ -456,12 +459,11 @@ impl PenNote {
     /// erased elsewhere.
     pub fn save(&self) -> Result<bool, Problem> {
         let _one_at_a_time = lock(&self.saving);
-        let mut merged = false;
         for _ in 0..MAX_TRIES {
             let (path, note, base, edits) = {
-                let open = lock(&self.open);
+                let mut open = lock(&self.open);
                 if open.edits == open.saved {
-                    return Ok(merged);
+                    return Ok(std::mem::take(&mut open.merged));
                 }
                 (
                     open.path.clone(),
@@ -482,7 +484,8 @@ impl PenNote {
                         open.note.merge(theirs_note);
                         open.base = theirs;
                         open.edits += 1;
-                        merged = true;
+                        // Remembered, because writing it may still fail.
+                        open.merged = true;
                         continue;
                     }
                     _ => create_free(&self.vault, &path.copy(1), &bytes).map_err(failed)?,
@@ -493,7 +496,7 @@ impl PenNote {
             open.path = path;
             open.base = bytes;
             open.saved = edits;
-            return Ok(merged);
+            return Ok(std::mem::take(&mut open.merged));
         }
         Err(failed(
             "Another program keeps changing this note. Please try again.",

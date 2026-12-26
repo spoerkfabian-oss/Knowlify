@@ -145,6 +145,8 @@ class PenView(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w == 0) return
+        // Only higher or lower: everything stays where it is, also the stroke being written.
+        if (w == oldw && penPointer != null) return
         // The rest of the stroke would land in the wrong place.
         if (penPointer != null) endPen(null, canceled = true)
         // Keeps the same part of the page in view when the tablet is turned.
@@ -302,7 +304,7 @@ class PenView(
         when {
             written != null && event != null && !canceled -> {
                 wet.finishStroke(event, pointer, written.id)
-                val kept = sheet.add(written.page, written.data.copy(points = written.log.toByteArray()))
+                val kept = sheet.add(written.data.copy(points = written.log.toByteArray()))
                 kept.isArriving = true
                 arriving[written.id] = kept
                 changed()
@@ -387,7 +389,13 @@ class PenView(
             val dark = isDark(page, darkPaper)
             canvas.clipRect(0f, 0f, PAGE_WIDTH, page.height)
             drawPaper(canvas, page, darkPaper, from, to, scale)
-            for (picture in page.pictures) drawPicture(canvas, page, picture, images.get(picture))
+            for (picture in page.pictures) {
+                // Only those on the screen, or a page full of photos would not fit into memory.
+                val place = placeOf(picture, page)
+                val reach = hypot(place.width(), place.height()) / 2
+                if (place.centerY() + reach < from || place.centerY() - reach > to) continue
+                drawPicture(canvas, picture, place, images.get(picture, page))
+            }
             // Marker below ink, so writing stays readable.
             for (markers in listOf(true, false)) {
                 for (item in page.strokes) {
