@@ -10,6 +10,7 @@ import io.github.spoerkfabian.knowlify.core.DeletedNote
 import io.github.spoerkfabian.knowlify.core.NoteInfo
 import io.github.spoerkfabian.knowlify.core.NoteList
 import io.github.spoerkfabian.knowlify.core.NotesFolder
+import io.github.spoerkfabian.knowlify.core.PageChange
 import io.github.spoerkfabian.knowlify.core.PenNote
 import io.github.spoerkfabian.knowlify.core.Problem
 import java.io.File
@@ -229,6 +230,28 @@ class Desk(
         return drawn
     }
 
+    /**
+     * Changes the open note with something slow, like reading a file: [change] runs in the background and
+     * [done] afterwards.
+     */
+    fun insert(change: (PenNote) -> PageChange, done: () -> Unit) = work {
+        val note = open ?: return@work
+        try {
+            withContext(drawing) { change(note.note) }
+        } catch (_: OutOfMemoryError) {
+            throw InsertProblem("There is not enough memory for this file.")
+        }
+        note.sheet.reload()
+        note.redraw()
+        changed()
+        done()
+    }
+
+    /** The user has read the message. */
+    fun forgetProblem() {
+        problem = null
+    }
+
     /** Something was written or erased: saves it soon. */
     fun changed() {
         val note = open ?: return
@@ -303,6 +326,8 @@ class Desk(
             try {
                 job()
             } catch (e: Problem) {
+                problem = e.message
+            } catch (e: InsertProblem) {
                 problem = e.message
             } finally {
                 isBusy = false

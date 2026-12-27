@@ -51,6 +51,9 @@ class PenCase(private val store: SharedPreferences) {
     /** Starts as the pen or marker used last; an eraser in hand would surprise. */
     var tool by mutableStateOf(if (store.getBoolean("marker", false)) Tool.MARKER else Tool.PEN)
         private set
+
+    /** What the lasso copied last; also for other notes. */
+    var clipboard: Clipboard? by mutableStateOf(null)
     var pen by mutableStateOf(look("pen", COLORS.first()))
         private set
     var marker by mutableStateOf(look("marker", COLORS.last()))

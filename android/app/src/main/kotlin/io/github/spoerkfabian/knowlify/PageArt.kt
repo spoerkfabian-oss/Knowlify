@@ -24,8 +24,12 @@ private val LIGHT_LINE = Color.rgb(0xD5, 0xDE, 0xE6)
 /** Lines closer than this on the screen would only make a gray area. */
 private const val LEAST_SPACING_PX = 3f
 
+/** A box to tick at the beginning of a line. */
+const val OPEN_BOX = '\u2610'
+const val TICKED_BOX = '\u2611'
+
 /** Typed text, broken into lines, in page units. */
-class TextBlock(info: PageText, fileUnits: Float) {
+class TextBlock(val info: PageText, fileUnits: Float) {
     private val x = info.x / fileUnits
     private val y = info.y / fileUnits
     private val color = info.color
@@ -48,6 +52,27 @@ class TextBlock(info: PageText, fileUnits: Float) {
     }
 
     val bottom: Float get() = y + layout.height
+
+    /** What the letters cover. */
+    val frame: RectF
+        get() {
+            val width = (0 until layout.lineCount).maxOfOrNull { layout.getLineRight(it) } ?: 0f
+            return RectF(x, y, x + maxOf(width, paint.textSize), bottom)
+        }
+
+    /** The text with the box at this place ticked, or no longer; null if there is none. */
+    fun ticked(atX: Float, atY: Float): String? {
+        if (atX - x !in -paint.textSize..paint.textSize * 1.6f || atY !in y..bottom) return null
+        val start = layout.getLineStart(layout.getLineForVertical((atY - y).toInt()))
+        val text = info.text
+        if (start > 0 && text[start - 1] != '\n') return null
+        val new = when (text.getOrNull(start)) {
+            OPEN_BOX -> TICKED_BOX
+            TICKED_BOX -> OPEN_BOX
+            else -> return null
+        }
+        return text.replaceRange(start, start + 1, new.toString())
+    }
 
     fun draw(canvas: Canvas, darkPaper: Boolean) {
         paint.color = inkOnPaper(color, darkPaper)

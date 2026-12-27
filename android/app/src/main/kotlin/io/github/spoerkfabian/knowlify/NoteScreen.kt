@@ -1,6 +1,11 @@
 package io.github.spoerkfabian.knowlify
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,10 +36,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import io.github.spoerkfabian.knowlify.core.PageSize
+import io.github.spoerkfabian.knowlify.core.PageText
+
+/** Width of an inserted picture as a part of the page's. */
+private const val PICTURE_PART = 0.6f
 
 /** The open note: title and steps at the top, the tools below, then the pages. */
 @Composable
 fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark: (Boolean) -> Unit) {
+    var writing by remember { mutableStateOf<Pair<String, PageText>?>(null) }
     var isReading by remember { mutableStateOf(false) }
     var hasSelection by remember { mutableStateOf(false) }
     var canUndo by remember { mutableStateOf(open.sheet.canUndo) }
@@ -50,6 +61,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
             desk.changed()
         }
         view.onSelected = { hasSelection = it }
+        view.onText = { page, text -> writing = page to text }
         open.redraw = {
             showSteps()
             view.refresh()
@@ -57,6 +69,20 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
         view
     }
     BackHandler(onBack = desk::close)
+    val pickPicture = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+        if (uri != null) insertPicture(desk, view, uri) { case.pick(Tool.LASSO) }
+    }
+    val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) insertPdf(desk, view, uri)
+    }
+    writing?.let { (page, text) ->
+        val spacing = open.sheet.pages.find { it.id == page }?.info?.spacing ?: 0u
+        TextDialog(text, spacing, { writing = null }) { new ->
+            writing = null
+            if (new != text) view.change { putText(page, new, System.currentTimeMillis()) }
+        }
+    }
+    desk.problem?.let { ProblemDialog(it, desk::forgetProblem) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { desk.saveNow() }
     if (desk.mustDecide) UnsavedDialog(open.state, desk::decide)
     Column(Modifier.safeDrawingPadding()) {
@@ -72,6 +98,17 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
                     style = MaterialTheme.typography.titleMedium,
                 )
                 SaveLine(open.state, desk::saveNow)
+            }
+            if (!isReading) {
+                PageMenu(view)
+                IconMenu(
+                    R.drawable.ic_add,
+                    R.string.insert,
+                    listOf(
+                        R.string.picture to { pickPicture.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                        R.string.pdf to { pickPdf.launch(arrayOf("application/pdf")) },
+                    ),
+                )
             }
             IconToggleButton(isReading, { isReading = it }) {
                 Icon(painterResource(R.drawable.ic_read), stringResource(R.string.reading))
@@ -90,7 +127,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
             case,
             dark,
             hasSelection,
-            view::changeSelection,
+            view,
             Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp),
         )
         AndroidView(
@@ -106,6 +143,50 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
             },
         )
     }
+}
+
+/** Puts a picture into the middle of the screen. */
+private fun insertPicture(desk: Desk, view: PenView, uri: Uri, done: () -> Unit) {
+    val files = view.context.contentResolver
+    val (page, middle) = view.middle() ?: return
+    desk.insert(
+        { note ->
+            val picture = readPicture(files, uri)
+            val width = (page.info.width.toInt() * PICTURE_PART).toInt()
+            val height = (width.toLong() * picture.height / picture.width).toInt().coerceAtLeast(1)
+            val x = (page.info.width.toInt() - width) / 2
+            val y = ((middle * page.fileUnits).toInt() - height / 2).coerceAtLeast(0)
+            note.addPicture(page.id, x, y, PageSize(width.toUInt(), height.toUInt()), picture.data, System.currentTimeMillis())
+        },
+        done,
+    )
+}
+
+/** Puts the pages of a PDF behind the page in the middle of the screen, or in the place of an empty note. */
+private fun insertPdf(desk: Desk, view: PenView, uri: Uri) {
+    val context = view.context
+    val page = view.pageInView() ?: return
+    val isFirst = view.sheet.pages.size == 1 && page.isEmpty
+    desk.insert(
+        { note ->
+            val pdf = readPdf(context.contentResolver, uri, context.cacheDir)
+            val change = note.insertPdf(page.id, pdf.data, pdf.pages, System.currentTimeMillis())
+            if (isFirst) note.deletePage(page.id) else change
+        },
+        {
+            val index = view.sheet.pages.indexOfFirst { it.id == page.id }
+            view.sheet.pages.getOrNull(index + 1)?.let { view.showPage(it.id) }
+        },
+    )
+}
+
+@Composable
+private fun ProblemDialog(problem: String, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        text = { Text(problem) },
+        confirmButton = { TextButton(onClose) { Text(stringResource(R.string.ok)) } },
+    )
 }
 
 @Composable

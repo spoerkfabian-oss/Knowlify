@@ -2,6 +2,7 @@ package io.github.spoerkfabian.knowlify
 
 import androidx.ink.geometry.Box
 import androidx.ink.strokes.Stroke
+import io.github.spoerkfabian.knowlify.core.Copied
 import io.github.spoerkfabian.knowlify.core.PageChange
 import io.github.spoerkfabian.knowlify.core.PageInfo
 import io.github.spoerkfabian.knowlify.core.PagePicture
@@ -50,7 +51,7 @@ class Written(val data: PenStroke, private val fileUnits: Float) {
 }
 
 /** A page of the open note. Places on it are in page units from its top left corner. */
-class SheetPage(info: PageInfo) {
+class SheetPage(val info: PageInfo) {
     val id: String = info.id
 
     /** How many of the file's units (1/100 mm) make one page unit. */
@@ -62,6 +63,8 @@ class SheetPage(info: PageInfo) {
 
     /** A printed page stays white, or its dark letters could not be told from dark paper. */
     val isPrinted: Boolean = info.pictures.any { it.pdfPage != null }
+
+    val isEmpty: Boolean get() = strokes.isEmpty() && texts.isEmpty() && pictures.isEmpty()
 
     /** From bottom to top. */
     val strokes = mutableListOf<Written>()
@@ -150,33 +153,36 @@ class Sheet(private val note: PenNote) {
     fun replace(strokes: Map<Written, List<PenStroke>>) {
         for (page in pages) {
             val here = strokes.filterKeys { it in page.strokes }
-            if (here.isNotEmpty()) change(page, here, emptyList())
+            if (here.isNotEmpty()) change { replace(page.id, here.map { (old, new) -> Replacement(old.data.id, new) }) }
         }
     }
 
-    /**
-     * Replaces strokes of one page and puts [add] on top of it, in one undo step. Returns the new and
-     * changed strokes.
-     */
-    fun change(page: SheetPage, replace: Map<Written, List<PenStroke>>, add: List<PenStroke>): List<Written> {
-        val replacements = replace.map { (old, new) -> Replacement(old.data.id, new) }
-        val change = note.change(page.id, replacements, add, System.currentTimeMillis())
-        apply(change)
-        val ids = change.added.map { it.id }.toSet()
-        return pages.find { it.id == page.id }?.strokes.orEmpty().filter { it.data.id in ids }
+    /** Changes the note and shows what came of it. Returns the ids of what was touched and is there now. */
+    fun change(change: PenNote.() -> PageChange): List<String> {
+        val done = note.change()
+        apply(done)
+        return done.items
     }
 
-    /** The strokes that a loop along [way] on the page takes: x and y of each of its points in turn. */
-    fun strokesIn(page: SheetPage, way: List<Float>): List<Written> {
-        val ids = note.strokesIn(page.id, way.map { it * page.fileUnits }).toSet()
-        return page.strokes.filter { it.data.id in ids }
+    /** What a loop along [way] on the page takes: x and y of each of its points in turn. */
+    fun itemsIn(page: SheetPage, way: List<Float>): List<String> =
+        note.itemsIn(page.id, way.map { it * page.fileUnits })
+
+    fun copy(page: SheetPage, items: List<String>): Copied = note.copy(page.id, items)
+
+    fun undo() {
+        apply(note.undo())
     }
 
-    fun undo() = apply(note.undo())
-
-    fun redo() = apply(note.redo())
+    fun redo() {
+        apply(note.redo())
+    }
 
     private fun apply(change: PageChange) {
+        if (change.isBig) {
+            reload()
+            return
+        }
         // Changed strokes come back under the same id.
         val gone = change.removed.toSet() + change.added.map { it.id }
         for (page in pages) {

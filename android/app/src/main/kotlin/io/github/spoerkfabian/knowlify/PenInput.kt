@@ -3,7 +3,7 @@ package io.github.spoerkfabian.knowlify
 import android.view.MotionEvent
 
 /** What the user picked in the toolbar. */
-enum class Tool { PEN, MARKER, ERASER, LASSO }
+enum class Tool { PEN, MARKER, ERASER, LASSO, TEXT }
 
 /** What a touch does. */
 enum class Role { WRITE, ERASE, SELECT, MOVE_PAGE }
@@ -24,6 +24,7 @@ private fun writingRoleOf(toolType: Int, buttons: Int, tool: Tool): Role = when 
         val button = buttons and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)
         when {
             tool == Tool.ERASER || button != 0 -> Role.ERASE
+            tool == Tool.TEXT -> Role.MOVE_PAGE
             tool == Tool.LASSO -> Role.SELECT
             else -> Role.WRITE
         }

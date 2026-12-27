@@ -19,6 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,6 +42,7 @@ private fun label(tool: Tool): Int = when (tool) {
     Tool.MARKER -> R.string.marker
     Tool.ERASER -> R.string.eraser
     Tool.LASSO -> R.string.lasso
+    Tool.TEXT -> R.string.text
 }
 
 @DrawableRes
@@ -49,6 +51,7 @@ private fun icon(tool: Tool): Int = when (tool) {
     Tool.MARKER -> R.drawable.ic_marker
     Tool.ERASER -> R.drawable.ic_eraser
     Tool.LASSO -> R.drawable.ic_lasso
+    Tool.TEXT -> R.drawable.ic_text
 }
 
 @StringRes
@@ -60,7 +63,7 @@ private fun label(size: PenSize): Int = when (size) {
 
 /** The tools, and next to them what can be chosen for the one in hand. */
 @Composable
-fun Toolbar(case: PenCase, dark: Boolean, hasSelection: Boolean, onSelection: ((Lasso) -> Unit) -> Unit, modifier: Modifier) {
+fun Toolbar(case: PenCase, dark: Boolean, hasSelection: Boolean, view: PenView, modifier: Modifier) {
     Surface(modifier, CircleShape, MaterialTheme.colorScheme.surfaceContainer) {
         Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
@@ -84,20 +87,35 @@ fun Toolbar(case: PenCase, dark: Boolean, hasSelection: Boolean, onSelection: ((
                     Line()
                     EraserKinds(case)
                 }
-                Tool.LASSO -> if (hasSelection) {
-                    Colors(case, dark, null) { color -> onSelection { it.recolor(color) } }
-                    Line()
-                    IconButton({ onSelection(Lasso::duplicate) }) {
-                        Icon(painterResource(R.drawable.ic_copy), stringResource(R.string.duplicate))
-                    }
-                    IconButton({ onSelection(Lasso::delete) }) {
-                        Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.delete))
-                    }
-                } else {
-                    Text(stringResource(R.string.lasso_hint), Modifier.padding(horizontal = 12.dp))
-                }
+                Tool.LASSO -> if (hasSelection) Selected(case, dark, view) else Hint(R.string.lasso_hint, case, view)
+                Tool.TEXT -> Hint(R.string.text_hint)
             }
         }
+    }
+}
+
+/** What can be done with the chosen things. */
+@Composable
+private fun Selected(case: PenCase, dark: Boolean, view: PenView) {
+    Colors(case, dark, null) { color -> view.changeSelection { it.recolor(color) } }
+    Line()
+    IconButton({ view.changeSelection(Lasso::duplicate) }) {
+        Icon(painterResource(R.drawable.ic_duplicate), stringResource(R.string.duplicate))
+    }
+    IconButton({ view.changeSelection { lasso -> lasso.copy()?.let { case.clipboard = it } } }) {
+        Icon(painterResource(R.drawable.ic_copy), stringResource(R.string.copy))
+    }
+    IconButton({ view.changeSelection(Lasso::delete) }) {
+        Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.delete))
+    }
+}
+
+@Composable
+private fun Hint(@StringRes text: Int, case: PenCase? = null, view: PenView? = null) {
+    Text(stringResource(text), Modifier.padding(horizontal = 12.dp))
+    val clipboard = case?.clipboard
+    if (clipboard != null && view != null) {
+        TextButton({ view.paste(clipboard) }) { Text(stringResource(R.string.paste)) }
     }
 }
 

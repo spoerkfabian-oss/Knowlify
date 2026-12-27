@@ -3,6 +3,8 @@ package io.github.spoerkfabian.knowlify
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -11,6 +13,10 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.spoerkfabian.knowlify.core.PageChange
+import io.github.spoerkfabian.knowlify.core.PageSize
+import io.github.spoerkfabian.knowlify.core.PageText
+import io.github.spoerkfabian.knowlify.core.PenNote
 import io.github.spoerkfabian.knowlify.core.PenStroke
 import java.io.File
 import org.junit.Assert.assertArrayEquals
@@ -241,6 +247,118 @@ class WritingTest {
         act { repeat(4) { pen.undo() } }
         assertEquals(before.xMin, checkNotNull(first().box).xMin, 0.01f)
         assertEquals(2, strokes(pen))
+    }
+
+    private fun tap(view: PenView, x: Float, y: Float) = drag(view, MotionEvent.TOOL_TYPE_FINGER, x to y, x to y)
+
+    @Test
+    fun textIsTypedTickedAndMoved() = onNewPage(ownFolder()) { pen ->
+        var asked: Pair<String, PageText>? = null
+        act { pen.onText = { page, text -> asked = page to text }; pen.tool = Tool.TEXT }
+        tap(pen, 300f, 400f)
+        val (page, empty) = checkNotNull(asked)
+        val list = empty.copy(text = "$OPEN_BOX Milch\n$OPEN_BOX Brot")
+        act { pen.change { putText(page, list, 1) } }
+        fun block() = pen.sheet.pages.first().texts.single()
+        val scale = pen.width / PAGE_WIDTH
+        val size = block().info.size.toFloat() / pen.sheet.pages.first().fileUnits
+        val lineHeight = (block().frame.bottom - block().frame.top) / 2
+        fun box(line: Int) = (block().frame.left + size / 2) * scale to (block().frame.top + lineHeight * (line + 0.5f)) * scale
+        act { pen.isReading = true }
+        box(1).let { (x, y) -> tap(pen, x, y) }
+        assertEquals("$OPEN_BOX Milch\n$TICKED_BOX Brot", block().info.text)
+        picture("checklist")
+        act { pen.isReading = false }
+        asked = null
+        tap(pen, (block().frame.left + size * 3) * scale, box(0).second)
+        assertEquals(block().info, asked?.second)
+
+        var isChosen = false
+        act { pen.onSelected = { isChosen = it }; pen.tool = Tool.LASSO }
+        val before = block().info
+        box(0).let { (x, y) -> drag(pen, STYLUS, x to y, x to y) }
+        assertTrue(isChosen)
+        box(0).let { (x, y) -> drag(pen, STYLUS, x to y, x to y + 100) }
+        assertEquals(before.y + 100 / scale * pen.sheet.pages.first().fileUnits, block().info.y.toFloat(), 2f)
+        assertTrue("still chosen", isChosen)
+        act { pen.undo(); pen.undo(); pen.undo() }
+        assertEquals(0, pen.sheet.pages.first().texts.size)
+    }
+
+    @Test
+    fun pagesPicturesAndPdfsAreInserted() {
+        val folder = ownFolder()
+        val files = instrumentation.targetContext.cacheDir
+        val photo = files.resolve("photo.png").apply {
+            val colors = Bitmap.createBitmap(4000, 2000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
+            outputStream().use { colors.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        val paper = files.resolve("paper.pdf").apply {
+            val pdf = PdfDocument()
+            for (number in 1..3) {
+                val page = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, number).create())
+                page.canvas.drawColor(Color.YELLOW)
+                pdf.finishPage(page)
+            }
+            outputStream().use(pdf::writeTo)
+            pdf.close()
+        }
+        onNewPage(folder) { pen ->
+            val context = pen.context
+            fun insert(change: (PenNote) -> PageChange) {
+                var isDone = false
+                act { desk.insert(change) { isDone = true } }
+                waitUntil { isDone || desk.problem != null }
+                assertNull(desk.problem)
+            }
+            val first = pen.sheet.pages.single().id
+            val picture = readPicture(context.contentResolver, Uri.fromFile(photo))
+            assertEquals(3000 to 1500, picture.width to picture.height)
+            insert { it.addPicture(first, 3000, 3000, PageSize(9000u, 4500u), picture.data, 1) }
+            val pdf = readPdf(context.contentResolver, Uri.fromFile(paper), context.cacheDir)
+            assertEquals(3, pdf.pages.size)
+            assertEquals(21000f, pdf.pages[0].width.toFloat(), 20f)
+            insert { it.insertPdf(first, pdf.data, pdf.pages, 1) }
+            assertEquals(listOf(false, true, true, true), pen.sheet.pages.map { it.isPrinted })
+            act {
+                pen.change { setPaper(listOf(first), "grid", 500u) }
+                pen.change { insertPage(first, 1) }
+                pen.change { deletePage(pen.sheet.pages[2].id) }
+            }
+            assertEquals(listOf("grid", "grid"), pen.sheet.pages.take(2).map { it.info.paper })
+            assertEquals(4, pen.sheet.pages.size)
+            fun colorAt(x: Int, y: Int): Int {
+                val shown = instrumentation.uiAutomation.takeScreenshot()
+                val place = IntArray(2)
+                act { pen.getLocationOnScreen(place) }
+                return shown.getPixel(place[0] + x, place[1] + y)
+            }
+            fun isGreen(color: Int) = Color.green(color) > 200 && Color.red(color) < 90
+            waitUntilShown { isGreen(colorAt(pen.width * 2 / 5, pen.width / 4)) }
+            picture("picture")
+            act { pen.showPage(pen.sheet.pages[2].id) }
+            waitUntilShown { colorAt(pen.width / 2, pen.height / 3).let { Color.red(it) > 200 && Color.blue(it) < 90 } }
+            picture("pdf")
+            // Writing on a page of the PDF.
+            drag(pen, STYLUS, 100f to 200f, 800f to 400f)
+            waitForStrokes(pen, 1)
+            assertEquals(1, pen.sheet.pages[2].strokes.size)
+        }
+        act { desk.open(checkNotNull(desk.list).notes.single().path) }
+        waitUntil { desk.open != null }
+        act { assertEquals(4, checkNotNull(desk.open).sheet.pages.size) }
+        closeNote()
+    }
+
+    /** Waits until the screen shows something; it is looked at from the test's own thread. */
+    private fun waitUntilShown(isShown: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 60_000
+        var held = false
+        while (!held && SystemClock.uptimeMillis() < deadline) {
+            instrumentation.waitForIdleSync()
+            held = isShown()
+        }
+        assertTrue("not shown", held)
     }
 
     /** In shared storage, which has rules of its own for renaming. */

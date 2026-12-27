@@ -6,9 +6,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PointF
+import android.graphics.RectF
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.withMatrix
@@ -18,6 +21,9 @@ import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import androidx.input.motionprediction.MotionEventPredictor
+import io.github.spoerkfabian.knowlify.core.PageChange
+import io.github.spoerkfabian.knowlify.core.PageText
+import io.github.spoerkfabian.knowlify.core.PenNote
 import io.github.spoerkfabian.knowlify.core.PenStroke
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -26,9 +32,14 @@ import kotlin.math.roundToInt
 private const val PEN_WIDTH = 63u
 private const val MARKER_WIDTH = 588u
 
-/** Half the medium eraser's width on the screen, and how close to a corner counts as touching it, in density-independent pixels. */
+/** Half the medium eraser's width on the screen, in density-independent pixels. */
 private const val ERASER_RADIUS_DP = 6f
-private const val CORNER_REACH_DP = 20f
+
+/** A touch shorter than this is a tap. */
+private const val TAP_MS = 350L
+
+/** Where new text is put; its right border is this far from the page's, in page units. */
+private const val TEXT_MARGIN = 40f
 private const val MAX_ZOOM = 6f
 
 private val DARK_DESK = Color.rgb(0x0B, 0x0B, 0x0D)
@@ -79,8 +90,18 @@ class PenView(
 
     var eraserKind by eraser::kind
 
-    /** Told whether strokes are chosen, each time that changes. */
+    /** Told whether something is chosen, each time that changes. */
     var onSelected: (Boolean) -> Unit = {}
+
+    /** Told that the user wants to change a text, or to write a new one: then it has no id. */
+    var onText: (page: String, text: PageText) -> Unit = { _, _ -> }
+
+    /** The pen moves the page like a finger, and a tap does something. */
+    private val isForTaps: Boolean get() = isReading || tool == Tool.TEXT
+
+    /** Where and when a single pointer came down, as long as it may become a tap. */
+    private var tap: PointF? = null
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
     /** Dark paper with light lines; dark ink is shown light on it. */
     var darkPaper = false
@@ -154,7 +175,30 @@ class PenView(
         changed()
     }
 
-    /** Changes the chosen strokes. */
+    /** The page in the middle of the screen. */
+    fun pageInView(): SheetPage? = sheet.pageAt(pageY(height / 2f))
+
+    /** The page in the middle of the screen, and the middle's height on it. */
+    fun middle(): Pair<SheetPage, Float>? = pageInView()?.let { it to pageY(height / 2f) - it.top }
+
+    /** Puts copied things into the middle of the screen. */
+    fun paste(clipboard: Clipboard) = changeSelection { it.paste(clipboard, pageY(height / 2f)) }
+
+    /** Changes the note and draws the pages again. */
+    fun change(change: PenNote.() -> PageChange) {
+        sheet.change(change)
+        lasso.findAgain()
+        placePage()
+        changed()
+    }
+
+    /** Scrolls so that the page [id] begins at the top. */
+    fun showPage(id: String) {
+        shiftY = -(sheet.pages.find { it.id == id } ?: return).top * scale
+        placePage()
+    }
+
+    /** Changes the chosen things. */
     fun changeSelection(change: (Lasso) -> Unit) {
         if (penPointer != null) return
         change(lasso)
@@ -163,7 +207,7 @@ class PenView(
 
     /** Draws the page again after [sheet] was changed from outside. */
     fun refresh() {
-        lasso.forgetOld()
+        lasso.findAgain()
         page.invalidate()
     }
 
@@ -224,6 +268,7 @@ class PenView(
         if (action == MotionEvent.ACTION_DOWN) palm.firstTouch()
         val pointers = (0 until event.pointerCount).map(event::getPointerId)
         palm.touching(pointers, event.eventTime, penDown = penPointer != null)
+        if (isForTaps) lookForTap(event, action) else tap = null
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(event)
             MotionEvent.ACTION_MOVE -> move(event)
@@ -237,6 +282,50 @@ class PenView(
             palm.lifted(event.getPointerId(event.actionIndex))
         }
         return true
+    }
+
+    private fun lookForTap(event: MotionEvent, action: Int) {
+        val start = tap
+        when (action) {
+            MotionEvent.ACTION_DOWN -> tap = PointF(event.x, event.y)
+            MotionEvent.ACTION_MOVE -> if (start != null && hypot(event.x - start.x, event.y - start.y) > slop) tap = null
+            MotionEvent.ACTION_UP -> {
+                tap = null
+                if (start != null && event.eventTime - event.downTime < TAP_MS) tapped(pageX(start.x), pageY(start.y))
+            }
+            else -> tap = null
+        }
+    }
+
+    /** Ticks a box, or lets the user write. */
+    private fun tapped(x: Float, y: Float) {
+        val page = sheet.pageAt(y) ?: return
+        val onPage = y - page.top
+        val block = page.texts.findLast { RectF(it.frame).apply { inset(-TEXT_MARGIN / 2, 0f) }.contains(x, onPage) }
+        val ticked = block?.ticked(x, onPage)
+        when {
+            ticked != null -> change { putText(page.id, block.info.copy(text = ticked), System.currentTimeMillis()) }
+            isReading -> {}
+            block != null -> onText(page.id, block.info)
+            else -> onText(page.id, newText(page, x, onPage))
+        }
+    }
+
+    /** An empty text at this place. On ruled paper it begins at a line. */
+    private fun newText(page: SheetPage, x: Float, y: Float): PageText {
+        val left = x.coerceIn(TEXT_MARGIN, PAGE_WIDTH * 0.6f)
+        val top = if (page.spacing > 0) (y / page.spacing).toInt() * page.spacing else y
+        val style = textStyle(TextSize.MEDIUM, page.info.spacing)
+        return PageText(
+            id = "",
+            x = (left * page.fileUnits).roundToInt(),
+            y = (top * page.fileUnits).roundToInt(),
+            width = ((PAGE_WIDTH - left - TEXT_MARGIN) * page.fileUnits).roundToInt().toUInt(),
+            size = style.size,
+            line = style.line,
+            color = penColor,
+            text = "",
+        )
     }
 
     private fun down(event: MotionEvent) {
@@ -254,8 +343,7 @@ class PenView(
         when (role) {
             Role.WRITE -> startWriting(event, index)
             Role.SELECT -> {
-                val reach = CORNER_REACH_DP * resources.displayMetrics.density / scale
-                lasso.down(pageX(event.getX(index)), pageY(event.getY(index)), reach)
+                lasso.down(pageX(event.getX(index)), pageY(event.getY(index)), pixel())
                 page.invalidate()
             }
             else -> {
@@ -264,6 +352,9 @@ class PenView(
             }
         }
     }
+
+    /** A density-independent pixel in page units. */
+    private fun pixel() = resources.displayMetrics.density / scale
 
     private fun pageX(x: Float) = (x - shiftX) / scale
 
@@ -366,7 +457,7 @@ class PenView(
                 changed()
             }
             written != null -> wet.cancelStroke(written.id, event)
-            role == Role.SELECT -> if (lasso.finish(canceled)) changed() else page.invalidate()
+            role == Role.SELECT -> if (lasso.finish(canceled, pixel())) changed() else page.invalidate()
             role == Role.ERASE -> {
                 eraser.finish(canceled)
                 changed()
@@ -385,13 +476,13 @@ class PenView(
     private fun erase(event: MotionEvent, index: Int) {
         // The pen's button erases with a pen or marker picked, whose width is not the eraser's.
         val factor = if (tool == Tool.ERASER) widthFactor else 1f
-        val radius = ERASER_RADIUS_DP * factor * resources.displayMetrics.density / scale
+        val radius = ERASER_RADIUS_DP * factor * pixel()
         forEachPlace(event, index) { x, y -> eraser.moveTo(x, y, radius) }
         page.invalidate()
     }
 
     private fun movePage(event: MotionEvent) {
-        val moving = (0 until event.pointerCount).filter { isReading || palm.mayMove(event.getPointerId(it)) }
+        val moving = (0 until event.pointerCount).filter { isForTaps || palm.mayMove(event.getPointerId(it)) }
         if (moving.isEmpty()) {
             fingers = null
             return
@@ -433,7 +524,7 @@ class PenView(
                 onPage.preTranslate(0f, page.top)
                 canvas.withMatrix(onPage) { drawPage(this, page, first - page.top, last - page.top) }
             }
-            val pixel = resources.displayMetrics.density / scale
+            val pixel = pixel()
             canvas.withMatrix(pageToView) {
                 lasso.draw(this, HELPER, pixel)
                 val place = eraser.place ?: return@withMatrix
@@ -451,7 +542,7 @@ class PenView(
                 val place = placeOf(picture, page)
                 val reach = hypot(place.width(), place.height()) / 2
                 if (place.centerY() + reach < from || place.centerY() - reach > to) continue
-                drawPicture(canvas, picture, place, images.get(picture, page))
+                moved(canvas, picture.id) { drawPicture(this, picture, place, images.get(picture, page)) }
             }
             // Marker below ink, so writing stays readable.
             for (markers in listOf(true, false)) {
@@ -464,11 +555,17 @@ class PenView(
                     }
                 }
             }
-            for (text in page.texts) text.draw(canvas, dark)
+            for (text in page.texts) moved(canvas, text.info.id) { text.draw(this, dark) }
+        }
+
+        /** Draws the item [id] where the lasso has moved it. */
+        private fun moved(canvas: Canvas, id: String, draw: Canvas.() -> Unit) {
+            val movement = lasso.movementOf(id)
+            if (movement == null) canvas.draw() else canvas.withMatrix(movement, draw)
         }
 
         private fun drawInk(canvas: Canvas, item: Written, dark: Boolean, from: Float, to: Float) {
-            val moved = lasso.movementOf(item)
+            val moved = lasso.movementOf(item.data.id)
             if (moved != null) {
                 val place = Matrix(onPage).apply { preConcat(moved) }
                 canvas.withMatrix(moved) { renderer.draw(this, item.shown(dark), place) }
