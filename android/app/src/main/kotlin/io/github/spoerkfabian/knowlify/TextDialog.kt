@@ -24,6 +24,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.spoerkfabian.knowlify.core.PageText
 
 /** Sizes of typed text in 1/100 mm. */
@@ -83,6 +85,7 @@ fun TextDialog(start: PageText, spacing: UInt, onCancel: () -> Unit, onDone: (Pa
         val style = size?.takeIf { it.size != start.size }?.let { textStyle(it, spacing) }
         onDone(start.copy(text = value.text, size = style?.size ?: start.size, line = if (style != null) style.line else start.line))
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { done() }
     AlertDialog(
         onDismissRequest = ::done,
         title = { Text(stringResource(R.string.text)) },

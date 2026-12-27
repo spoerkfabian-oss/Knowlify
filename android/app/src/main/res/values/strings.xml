@@ -37,6 +37,7 @@
     <string name="page_up">Move page up</string>
     <string name="page_down">Move page down</string>
     <string name="delete_page">Delete page</string>
+    <string name="delete_page_question">Delete this page with everything on it?</string>
     <string name="paper">Paper</string>
     <string name="paper_blank">Blank</string>
     <string name="paper_ruled">Lines</string>

@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use knowlify_core::ink::{
-    Background, Body, Changed, Clip, Id, InkError, Item, NewPage, Notebook, Page, Picture, Point,
-    Rubber, Stroke, TextBox, Tool, Transform,
+    Background, Body, Changed, Clip, Id, InkError, Item, Media, NewPage, Notebook, Page, Picture,
+    Point, Rubber, Stroke, TextBox, Tool, Transform,
 };
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
 use knowlify_core::vault::{Deleted, SaveError, ScanItem, Vault};
@@ -610,8 +610,9 @@ impl PenNote {
     }
 
     fn add_media(&self, data: Vec<u8>) -> Result<String, Problem> {
-        let mut open = lock(&self.open);
-        open.note.add_media(data.into()).map_err(failed)
+        // Before the lock: the user may be writing.
+        let media = Media::new(data).map_err(failed)?;
+        lock(&self.open).note.add_media(media).map_err(failed)
     }
 }
 
@@ -839,11 +840,12 @@ impl PenNote {
                 background: like.background.clone(),
                 items: Vec::new(),
             };
-            note.insert_pages(Some(&after), vec![page], now).map(Some)
+            note.insert_pages(Some(&after), vec![page], false, now)
+                .map(Some)
         })
     }
 
-    /// Puts all pages of a PDF behind the page `after`. `sizes` has the size of each page.
+    /// Puts all pages of a PDF behind the page `after`, or in the place of an empty note. `sizes` has the size of each page.
     pub fn insert_pdf(
         &self,
         after: String,
@@ -864,7 +866,7 @@ impl PenNote {
             }
         };
         let pages = (0..).zip(sizes).map(page).collect();
-        self.edit_pages(|note| note.insert_pages(Some(&after), pages, now).map(Some))
+        self.edit_pages(|note| note.insert_pages(Some(&after), pages, true, now).map(Some))
     }
 
     /// Moves a page one place up or down.
@@ -1138,6 +1140,9 @@ mod tests {
             width: 100,
             height: 200,
         };
+        let mut line = stroke(5);
+        line.page.clone_from(&first.id);
+        note.add(line, 1).unwrap();
         let pdf = note.insert_pdf(first.id.clone(), b"%PDF-1".to_vec(), vec![size; 2], 1);
         assert!(pdf.unwrap().is_big);
         note.insert_page(first.id.clone(), 2).unwrap();

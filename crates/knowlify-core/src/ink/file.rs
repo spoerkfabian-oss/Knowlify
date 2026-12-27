@@ -122,6 +122,22 @@ pub fn media_name(data: &[u8]) -> Option<String> {
     Some(format!("media/{hash}.{ending}"))
 }
 
+/// A picture or PDF to put into a note. Making it takes a moment for large files.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Media {
+    pub(super) name: String,
+    pub(super) data: Arc<[u8]>,
+}
+
+impl Media {
+    /// Fails for a kind of file that is not supported.
+    pub fn new(data: Vec<u8>) -> Result<Self, InkError> {
+        let name = media_name(&data).ok_or(InkError::NoMedia)?;
+        let data = data.into();
+        Ok(Media { name, data })
+    }
+}
+
 fn page_name(id: &Id) -> String {
     format!("pages/{}.json", id.as_str())
 }

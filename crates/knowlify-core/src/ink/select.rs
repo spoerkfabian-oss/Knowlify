@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use super::edit::{is_in_loop, points_in_loop, Place, Transform};
-use super::file::InkError;
+use super::file::{InkError, Media};
 use super::model::{Body, Extra, Id, Item};
 use super::notebook::{Changed, Notebook};
 
@@ -120,8 +120,9 @@ impl Notebook {
         by: &Transform,
         now: i64,
     ) -> Result<Option<Changed>, InkError> {
-        for data in clip.media.values() {
-            self.add_media(data.clone())?;
+        for (name, data) in &clip.media {
+            let (name, data) = (name.clone(), data.clone());
+            self.add_media(Media { name, data })?;
         }
         let bodies = clip.bodies.iter().map(|b| by.apply(b)).collect();
         self.change(page, Vec::new(), bodies, now)
@@ -149,7 +150,7 @@ mod tests {
             time: x,
         });
         let stroke = Stroke::new(Tool::Marker, [1, 2, 3, 112], 60, points.to_vec());
-        let name = n.add_media(b"GIF8"[..].into()).unwrap();
+        let name = n.add_media(Media::new(b"GIF8".to_vec()).unwrap()).unwrap();
         let picture = Picture::new([900, 900], [200, 200], name.clone());
         let mut pdf = Picture::new([0, 0], [2000, 2000], name);
         pdf.page = Some(0);

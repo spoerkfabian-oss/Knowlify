@@ -464,9 +464,12 @@ fn pages_are_added_moved_and_deleted() {
     // There is no room between pages of an imported note, so all are numbered anew.
     let a = page_called(&n, "a");
     let new = vec![titled("d"), titled("e")];
-    assert_eq!(n.insert_pages(Some(&a), new, 2).unwrap(), Changed::Pages);
+    assert_eq!(
+        n.insert_pages(Some(&a), new, true, 2).unwrap(),
+        Changed::Pages
+    );
     seen.push(titles(&n));
-    n.insert_pages(None, vec![titled("f")], 3).unwrap();
+    n.insert_pages(None, vec![titled("f")], true, 3).unwrap();
     seen.push(titles(&n));
     let (f, c) = (page_called(&n, "f"), page_called(&n, "c"));
     n.move_page(&f, Some(&c)).unwrap();
@@ -499,10 +502,61 @@ fn many_pages_fit_in_the_same_place() {
     let mut n = Notebook::from_pages(vec![titled("a"), titled("b")], BTreeMap::new(), 1).unwrap();
     let a = page_called(&n, "a");
     for _ in 0..60 {
-        n.insert_pages(Some(&a), vec![titled("x")], 2).unwrap();
+        n.insert_pages(Some(&a), vec![titled("x")], false, 2)
+            .unwrap();
     }
     let all = titles(&n);
     assert!(all.starts_with("ax") && all.ends_with("xb") && all.len() == 62);
+}
+
+#[test]
+fn pages_take_the_place_of_an_empty_note_only() {
+    let mut n = Notebook::new().unwrap();
+    let p = first_page(&n);
+    let new = || vec![titled("a"), titled("b")];
+    n.insert_pages(Some(&p), new(), true, 2).unwrap();
+    assert_eq!(titles(&n), "ab");
+    n.undo();
+    assert_eq!(first_page(&n), p);
+    n.redo();
+    assert_eq!(titles(&n), "ab");
+    n.undo();
+    n.add_stroke(&p, line(0, 9), 1).unwrap();
+    n.insert_pages(Some(&p), new(), true, 2).unwrap();
+    assert_eq!((n.pages().len(), first_page(&n)), (3, p));
+}
+
+#[test]
+fn a_deleted_page_comes_back_when_written_on() {
+    let first = vec![titled("a"), titled("b"), titled("c")];
+    let mut n = Notebook::from_pages(first, BTreeMap::new(), 1).unwrap();
+    let b = page_called(&n, "b");
+    let mut there = reopen(&n);
+    n.delete_page(&b).unwrap();
+    n.insert_pages(Some(&b), vec![titled("d")], false, 2)
+        .unwrap();
+    assert_eq!(titles(&n), "adc", "in the place of the deleted one");
+
+    // Seen by both: it stays deleted.
+    let mut same = reopen(&n);
+    same.merge(reopen(&there));
+    assert_eq!(titles(&same), "adc");
+    // Written on elsewhere in the meantime.
+    there.add_stroke(&b, line(0, 9), 5).unwrap();
+    let mut here = reopen(&n);
+    here.merge(reopen(&there));
+    there.merge(reopen(&n));
+    assert_eq!(here.to_bytes().unwrap(), there.to_bytes().unwrap());
+    assert_eq!(here.pages().len(), 4);
+    let mut third = reopen(&n);
+    third.merge(reopen(&here));
+    assert_eq!(third.pages().len(), 4);
+    here.delete_page(&b).unwrap();
+    here.merge(reopen(&there));
+    assert_eq!(titles(&here), "adc", "deleted again with the stroke");
+
+    n.add_stroke(&b, line(0, 9), 5).unwrap();
+    assert_eq!(n.pages().len(), 4);
 }
 
 #[test]
@@ -529,16 +583,16 @@ fn the_newest_paper_wins_on_both_devices() {
 fn text_and_pictures_are_changed_like_strokes() {
     let mut n = Notebook::new().unwrap();
     let p = first_page(&n);
-    let png: Arc<[u8]> = b"\x89PNG\r\n\x1a\n"[..].into();
+    let png = Media::new(b"\x89PNG\r\n\x1a\n".to_vec()).unwrap();
     let name = n.add_media(png).unwrap();
     assert!(matches!(
-        n.add_media(b"text"[..].into()),
+        Media::new(b"text".to_vec()),
         Err(InkError::NoMedia)
     ));
     let mut large = vec![0; 200 * 1024 * 1024];
     large[..4].copy_from_slice(b"GIF8");
     assert!(matches!(
-        n.add_media(large.into()),
+        n.add_media(Media::new(large).unwrap()),
         Err(InkError::TooMuchMedia)
     ));
     let picture = Body::Picture(Picture::new([1, 2], [30, 40], name.clone()));

@@ -58,6 +58,7 @@ fun IconMenu(@DrawableRes icon: Int, @StringRes name: Int, entries: List<Pair<In
 /** What can be done with the page in the middle of the screen. */
 @Composable
 fun PageMenu(view: PenView) {
+    var deleting by remember { mutableStateOf<SheetPage?>(null) }
     var choosing by remember { mutableStateOf<SheetPage?>(null) }
 
     /** Does something with the page and shows it again where it is then. */
@@ -81,9 +82,25 @@ fun PageMenu(view: PenView) {
             R.string.paper to { choosing = view.pageInView() },
             R.string.page_up to { act { view.change { movePage(it, false) } } },
             R.string.page_down to { act { view.change { movePage(it, true) } } },
-            R.string.delete_page to { view.pageInView()?.let { page -> view.change { deletePage(page.id) } } },
+            R.string.delete_page to {
+                val page = view.pageInView()
+                if (page?.isEmpty == true) view.change { deletePage(page.id) } else deleting = page
+            },
         ),
     )
+    deleting?.let { page ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            text = { Text(stringResource(R.string.delete_page_question)) },
+            confirmButton = {
+                TextButton({
+                    deleting = null
+                    view.change { deletePage(page.id) }
+                }) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = { TextButton({ deleting = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     choosing?.let { page ->
         PaperDialog(page, { choosing = null }) { kind, spacing, everywhere ->
             choosing = null

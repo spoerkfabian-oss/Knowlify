@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use super::file::{media_name, Content, Head, InkError, PageEntry};
+use super::file::{Content, Head, InkError, Media, PageEntry};
 use super::model::{Background, Body, Extra, Id, Item, Page, Stroke};
 use super::select::erased;
 
@@ -186,7 +186,18 @@ impl Notebook {
         self.content.pages.get_mut(page).ok_or(InkError::NoPage)
     }
 
-    /// Puts a stroke on top of everything on the page. `now` is in milliseconds since 1970.
+    /// Brings a page back that was thrown away, because something is written on it: writing is never
+    /// put where nobody sees it.
+    fn revive(&mut self, page: &Id) {
+        let entry = self.content.head.pages.iter_mut().find(|e| e.id == *page);
+        if let Some(entry) = entry.filter(|e| e.deleted) {
+            entry.deleted = false;
+            entry.rev = entry.rev.saturating_add(1);
+        }
+    }
+
+    /// Puts a stroke on top of everything on the page. `now` is in milliseconds since 1970. A page thrown
+    /// away comes back.
     pub fn add_stroke(&mut self, page: &Id, stroke: Stroke, now: i64) -> Result<Id, InkError> {
         let id = Id::random()?;
         let target = self.page_mut(page)?;
@@ -198,6 +209,7 @@ impl Notebook {
             at: now.max(top.saturating_add(1)),
             body: Body::Stroke(Arc::new(stroke)),
         });
+        self.revive(page);
         self.remember(Step::Items {
             page: page.clone(),
             bodies: vec![(id.clone(), erased())],
@@ -241,15 +253,18 @@ impl Notebook {
     }
 
     /// Puts pages between the page `after` and the next one (`None` = at the beginning).
-    fn place(&mut self, after: Option<&Id>, ids: Vec<Id>) -> Changed {
+    fn place(&self, after: Option<&Id>, ids: Vec<Id>) -> Vec<(Id, i64, bool)> {
         let entries = self.entries();
         let others: Vec<_> = entries
             .into_iter()
             .filter(|e| !ids.contains(&e.id))
             .collect();
-        let index = after.and_then(|after| others.iter().position(|e| e.id == *after));
-        let index = index.map_or(0, |i| i + 1);
-        let step = match Self::room(&others, index, ids.len()) {
+        // Works also if the page `after` was thrown away in the meantime.
+        let after = after.and_then(|after| self.content.head.pages.iter().find(|e| e.id == *after));
+        let index = after.map_or(0, |a| {
+            others.partition_point(|e| (e.pos, &e.id) <= (a.pos, &a.id))
+        });
+        match Self::room(&others, index, ids.len()) {
             Some(places) => ids
                 .into_iter()
                 .zip(places)
@@ -265,18 +280,25 @@ impl Notebook {
                     .map(|(id, pos)| (id, pos, false))
                     .collect()
             }
-        };
-        self.act(Step::Pages(step))
+        }
     }
 
-    /// Puts new pages behind the page `after` (`None` = at the beginning), in one undo step. `now` is in
+    /// Puts new pages behind the page `after` (`None` = at the beginning), in one undo step. If the note is
+    /// only one page with nothing on it and `replace_empty` is set, they take its place. `now` is in
     /// milliseconds since 1970.
     pub fn insert_pages(
         &mut self,
         after: Option<&Id>,
         pages: Vec<NewPage>,
+        replace_empty: bool,
         now: i64,
     ) -> Result<Changed, InkError> {
+        let empty = match self.pages()[..] {
+            [only] if replace_empty && !pages.is_empty() && only.items().next().is_none() => {
+                Some(only.id.clone())
+            }
+            _ => None,
+        };
         let mut made = Vec::new();
         for new in pages {
             made.push(new.make(now)?);
@@ -293,13 +315,23 @@ impl Notebook {
             });
             self.content.pages.insert(page.id.clone(), page);
         }
-        Ok(self.place(after, ids))
+        let mut step = self.place(after, ids);
+        if let Some(empty) = empty {
+            let pos = step.iter().position(|(id, ..)| *id == empty);
+            let pos = pos.map(|i| step.remove(i).1);
+            let old = self.entries().first().map(|e| e.pos);
+            step.extend(pos.or(old).map(|pos| (empty, pos, true)));
+        }
+        Ok(self.act(Step::Pages(step)))
     }
 
     /// Moves a page behind the page `after` (`None` = to the beginning).
     pub fn move_page(&mut self, page: &Id, after: Option<&Id>) -> Option<Changed> {
         let is_there = self.entries().iter().any(|e| e.id == *page);
-        (is_there && after != Some(page)).then(|| self.place(after, vec![page.clone()]))
+        (is_there && after != Some(page)).then(|| {
+            let step = self.place(after, vec![page.clone()]);
+            self.act(Step::Pages(step))
+        })
     }
 
     /// Throws a page away. The last one stays: a note has at least one page.
@@ -322,10 +354,10 @@ impl Notebook {
         (!step.is_empty()).then(|| self.act(Step::Paper(step)))
     }
 
-    /// Adds a picture or PDF for a [`super::Picture`] and returns its name there. Refused if the note
-    /// could then no longer be saved.
-    pub fn add_media(&mut self, data: Arc<[u8]>) -> Result<String, InkError> {
-        let name = media_name(&data).ok_or(InkError::NoMedia)?;
+    /// Adds a picture or PDF and returns its name for a [`super::Picture`]. Refused if the note could then
+    /// no longer be saved.
+    pub fn add_media(&mut self, media: Media) -> Result<String, InkError> {
+        let Media { name, data } = media;
         let other = &mut self.content.other;
         if !other.contains_key(&name) {
             let all: usize = other.values().map(|d| d.len()).sum();
@@ -339,7 +371,8 @@ impl Notebook {
 
     /// Changes items in one undo step: puts others in the place of some (none = erased) and `add` on
     /// top of the page. An item replaced by exactly one stays the same item, so that two devices
-    /// changing it do not end up with two. Items already gone stay gone. `None` if nothing changed.
+    /// changing it do not end up with two. Items already gone stay gone. `None` if nothing changed. A
+    /// page thrown away comes back if something is written on it.
     pub fn change(
         &mut self,
         page: &Id,
@@ -381,6 +414,9 @@ impl Notebook {
         items.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         if bodies.is_empty() {
             return Ok(None);
+        }
+        if bodies.iter().any(|(_, body)| !body.is_erased()) {
+            self.revive(page);
         }
         let page = page.clone();
         Ok(Some(self.act(Step::Items { page, bodies })))
@@ -469,13 +505,37 @@ impl Notebook {
     }
 
     /// Adds what was written in `other`, a version of the same note from another device. Every
-    /// stroke of both sides stays; the result is the same whichever side merges. Undo steps are
+    /// stroke of both sides stays, and a page thrown away on one side comes back if the other side wrote on
+    /// it; the result is the same whichever side merges. Undo steps are
     /// forgotten, because they may no longer fit.
     pub fn merge(&mut self, other: Notebook) {
         self.undo.clear();
         self.redo.clear();
         let mine = &mut self.content;
-        for entry in other.content.head.pages {
+        for mut entry in other.content.head.pages {
+            if let Some(old) = mine.head.pages.iter_mut().find(|e| e.id == entry.id) {
+                let pages = (
+                    mine.pages.get(&entry.id),
+                    other.content.pages.get(&entry.id),
+                );
+                if let (Some(here), Some(there)) = pages {
+                    let is_missed = (old.deleted && !entry.deleted && has_news(there, here))
+                        || (!old.deleted && entry.deleted && has_news(here, there));
+                    if is_missed {
+                        // Newer than both, so that it also comes back on the third device.
+                        let rev = old.rev.max(entry.rev).saturating_add(1);
+                        old.deleted = false;
+                        entry.deleted = false;
+                        old.pos = if entry.rev > old.rev {
+                            entry.pos
+                        } else {
+                            old.pos
+                        };
+                        (old.rev, entry.rev) = (rev, rev);
+                        entry.pos = old.pos;
+                    }
+                }
+            }
             match mine.head.pages.iter_mut().find(|e| e.id == entry.id) {
                 None => mine.head.pages.push(entry),
                 Some(old) => match entry.rev.cmp(&old.rev) {
@@ -509,6 +569,13 @@ impl Notebook {
             }
         }
     }
+}
+
+/// Whether something was written on the page `new` that `old` does not know.
+fn has_news(new: &Page, old: &Page) -> bool {
+    let known: HashMap<&Id, u64> = old.items.iter().map(|i| (&i.id, i.rev)).collect();
+    new.items()
+        .any(|i| known.get(&i.id).is_none_or(|rev| i.rev > *rev))
 }
 
 /// Any fixed order will do, as long as both devices use the same.

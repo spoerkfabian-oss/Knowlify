@@ -79,7 +79,10 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
         val spacing = open.sheet.pages.find { it.id == page }?.info?.spacing ?: 0u
         TextDialog(text, spacing, { writing = null }) { new ->
             writing = null
-            if (new != text) view.change { putText(page, new, System.currentTimeMillis()) }
+            if (new != text) {
+                view.change { putText(page, new, System.currentTimeMillis()) }
+                desk.saveNow() // The app may be about to be left.
+            }
         }
     }
     desk.problem?.let { ProblemDialog(it, desk::forgetProblem) }
@@ -166,12 +169,10 @@ private fun insertPicture(desk: Desk, view: PenView, uri: Uri, done: () -> Unit)
 private fun insertPdf(desk: Desk, view: PenView, uri: Uri) {
     val context = view.context
     val page = view.pageInView() ?: return
-    val isFirst = view.sheet.pages.size == 1 && page.isEmpty
     desk.insert(
         { note ->
             val pdf = readPdf(context.contentResolver, uri, context.cacheDir)
-            val change = note.insertPdf(page.id, pdf.data, pdf.pages, System.currentTimeMillis())
-            if (isFirst) note.deletePage(page.id) else change
+            note.insertPdf(page.id, pdf.data, pdf.pages, System.currentTimeMillis())
         },
         {
             val index = view.sheet.pages.indexOfFirst { it.id == page.id }

@@ -284,10 +284,16 @@ class PenView(
         return true
     }
 
+    /** While the pen is used like a finger, it is no palm. */
+    private fun mayMove(event: MotionEvent, index: Int): Boolean {
+        val isPen = event.getToolType(index) != MotionEvent.TOOL_TYPE_FINGER
+        return isForTaps && isPen || palm.mayMove(event.getPointerId(index))
+    }
+
     private fun lookForTap(event: MotionEvent, action: Int) {
         val start = tap
         when (action) {
-            MotionEvent.ACTION_DOWN -> tap = PointF(event.x, event.y)
+            MotionEvent.ACTION_DOWN -> tap = if (mayMove(event, 0)) PointF(event.x, event.y) else null
             MotionEvent.ACTION_MOVE -> if (start != null && hypot(event.x - start.x, event.y - start.y) > slop) tap = null
             MotionEvent.ACTION_UP -> {
                 tap = null
@@ -482,7 +488,7 @@ class PenView(
     }
 
     private fun movePage(event: MotionEvent) {
-        val moving = (0 until event.pointerCount).filter { isForTaps || palm.mayMove(event.getPointerId(it)) }
+        val moving = (0 until event.pointerCount).filter { mayMove(event, it) }
         if (moving.isEmpty()) {
             fingers = null
             return
