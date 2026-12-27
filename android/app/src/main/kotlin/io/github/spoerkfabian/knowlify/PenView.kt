@@ -73,8 +73,10 @@ class PenView(
     /** From page units to pixels. */
     private val pageToView = Matrix()
     private var scale = 1f
-    private var left = 0f
-    private var top = 0f
+
+    // Not "left" and "top": every view has those already, and the page below would take its own.
+    private var shiftX = 0f
+    private var shiftY = 0f
 
     /** The pen's pointer while it touches the screen. */
     private var penPointer: Int? = null
@@ -152,18 +154,18 @@ class PenView(
         // Keeps the same part of the page in view when the tablet is turned.
         val factor = if (oldw == 0) w / PAGE_WIDTH else w.toFloat() / oldw
         scale *= factor
-        left *= factor
-        top *= factor
+        shiftX *= factor
+        shiftY *= factor
         placePage()
     }
 
     private fun placePage() {
         val fit = width / PAGE_WIDTH
         scale = scale.coerceIn(fit, fit * MAX_ZOOM)
-        left = left.coerceIn(minOf(width - PAGE_WIDTH * scale, 0f), 0f) // minOf: rounding
-        top = top.coerceIn(minOf(height - sheet.height * scale, 0f), 0f)
+        shiftX = shiftX.coerceIn(minOf(width - PAGE_WIDTH * scale, 0f), 0f) // minOf: rounding
+        shiftY = shiftY.coerceIn(minOf(height - sheet.height * scale, 0f), 0f)
         pageToView.setScale(scale, scale)
-        pageToView.postTranslate(left, top)
+        pageToView.postTranslate(shiftX, shiftY)
         page.invalidate()
     }
 
@@ -222,7 +224,7 @@ class PenView(
 
     private fun startWriting(event: MotionEvent, index: Int) {
         val pointer = event.getPointerId(index)
-        val on = sheet.pageAt((event.getY(index) - top) / scale) ?: return
+        val on = sheet.pageAt((event.getY(index) - shiftY) / scale) ?: return
         val isMarker = tool == Tool.MARKER
         val alpha = if (isMarker) 0x70 else 0xFF
         val width = (if (isMarker) MARKER_WIDTH else PEN_WIDTH).toFloat() * widthFactor
@@ -237,7 +239,7 @@ class PenView(
         )
         val shown = brushOf(isMarker, inkOnPaper(data.color, isDark(on, darkPaper)), width / on.fileUnits)
         val viewToPage = Matrix()
-        viewToPage.setTranslate(-left, -top - on.top * scale)
+        viewToPage.setTranslate(-shiftX, -shiftY - on.top * scale)
         viewToPage.postScale(1 / scale, 1 / scale)
         val id = wet.startStroke(event, pointer, shown, viewToPage)
         writing = Writing(id, on, data, PointLog(on.fileUnits), event.eventTime)
@@ -248,8 +250,8 @@ class PenView(
     private fun log(event: MotionEvent, index: Int) {
         val writing = writing ?: return
         fun add(x: Float, y: Float, pressure: Float, time: Long) = writing.log.add(
-            (x - left) / scale,
-            (y - top) / scale - writing.page.top,
+            (x - shiftX) / scale,
+            (y - shiftY) / scale - writing.page.top,
             pressure,
             maxOf(0, time - writing.start),
         )
@@ -327,7 +329,7 @@ class PenView(
     }
 
     private fun eraseTo(x: Float, y: Float) {
-        val to = ImmutableVec((x - left) / scale, (y - top) / scale)
+        val to = ImmutableVec((x - shiftX) / scale, (y - shiftY) / scale)
         val from = lastErase ?: to
         lastErase = to
         val radius = ERASER_RADIUS_DP * resources.displayMetrics.density / scale
@@ -364,8 +366,8 @@ class PenView(
             scale = (scale * spread / last.spread).coerceIn(fit, fit * MAX_ZOOM)
         }
         // The point of the page under the fingers stays under them.
-        left = x - (last.x - left) * scale / before
-        top = y - (last.y - top) * scale / before
+        shiftX = x - (last.x - shiftX) * scale / before
+        shiftY = y - (last.y - shiftY) * scale / before
         placePage()
     }
 
@@ -375,7 +377,7 @@ class PenView(
         private val onPage = Matrix()
 
         override fun onDraw(canvas: Canvas) {
-            val first = -top / scale
+            val first = -shiftY / scale
             val last = first + height / scale
             for (page in sheet.pages) {
                 if (page.top > last || page.top + page.height < first) continue

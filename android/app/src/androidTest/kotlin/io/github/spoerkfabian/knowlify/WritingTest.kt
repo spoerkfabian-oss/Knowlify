@@ -1,6 +1,8 @@
 package io.github.spoerkfabian.knowlify
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -14,6 +16,7 @@ import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val STYLUS = MotionEvent.TOOL_TYPE_STYLUS
@@ -83,10 +86,12 @@ class WritingTest {
 
     private fun picture(name: String) {
         instrumentation.waitForIdleSync()
+        save(instrumentation.uiAutomation.takeScreenshot(), name)
+    }
+
+    private fun save(picture: Bitmap, name: String) {
         val folder = instrumentation.targetContext.filesDir
-        folder.resolve("$name.png").outputStream().use {
-            instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
-        }
+        folder.resolve("$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun act(action: () -> Unit) = instrumentation.runOnMainSync(action)
@@ -98,8 +103,11 @@ class WritingTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             waitUntil { !desk.isBusy }
             act { desk.create("Test") }
-            test(page(scenario))
-            closeNote()
+            try {
+                test(page(scenario))
+            } finally {
+                closeNote() // Or the next test would get this one's note.
+            }
         }
     }
 
@@ -166,6 +174,23 @@ class WritingTest {
         act { pen.darkPaper = false }
         assertEquals("ink keeps the colour picked", 0xFF000000.toInt(), pen.sheet.items.first().data.color)
         picture("moved")
+    }
+
+    @Test
+    fun whatIsFurtherDownIsShownAfterScrolling() = onNewPage(ownFolder()) { pen ->
+        val x = 400f
+        val y = pen.height - 100f
+        drag(pen, STYLUS, 100f to y, 800f to y)
+        // Made anew by redo, so it is drawn by the page and not by the fast layer.
+        act { pen.undo(); pen.redo() }
+        clock += 1000 // Fingers are ignored shortly after the pen.
+        val way = 400f
+        drag(pen, MotionEvent.TOOL_TYPE_FINGER, x to 900f, x to 900f - way)
+        val shown = Bitmap.createBitmap(pen.width, pen.height, Bitmap.Config.ARGB_8888)
+        act { pen.draw(Canvas(shown)) }
+        // The page follows from the finger's second event on.
+        val ink = (-5..way.toInt() / 10).map { Color.luminance(shown.getPixel(x.toInt(), (y - way).toInt() + it)) }
+        assertTrue("light ink on dark paper: $ink", ink.max() > 0.5f)
     }
 
     /** In the real folder's neighbourhood, because shared storage has rules of its own. */

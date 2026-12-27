@@ -105,7 +105,8 @@
 
 ## History
 - 2026-12-26: PC: notes as tiles with previews, folders at the side, an open note has the whole window. Tablet:
-  note list, saving, all pages with typed text, pictures and PDF pages.
+  note list, saving, all pages with typed text, pictures and PDF pages. Lesson: in an `inner class` of a view,
+  `top` and `left` mean that inner view's own, so everything further down was not drawn after scrolling.
 - 2026-12-24: Timesaver built in, with a switch in the new settings; tables in the import.
 - 2026-12-24: pictures and PDF pages in pen notes: format, import, shown on the desktop.
 - 2026-12-24: Samsung Notes import and pen notes shown on the desktop. Lesson of the review: everything that is
