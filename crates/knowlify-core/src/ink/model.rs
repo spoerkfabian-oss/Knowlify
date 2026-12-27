@@ -320,6 +320,19 @@ impl Stroke {
             extra: Extra::new(),
         }
     }
+
+    /// The same pen along other points. Their time starts at 0 again.
+    pub(super) fn with_points(&self, mut points: Vec<Point>) -> Self {
+        let start = points.first().map_or(0, |p| p.time);
+        for point in &mut points {
+            point.time = point.time.saturating_sub(start);
+        }
+        Stroke {
+            points,
+            extra: self.extra.clone(),
+            ..*self
+        }
+    }
 }
 
 /// How a stroke is written to the file: each number as the difference to the one before, which

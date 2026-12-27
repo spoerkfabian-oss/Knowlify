@@ -70,8 +70,10 @@
   and palm apart there. Samsung offers no way to sync with Samsung Notes itself, so notes come over by
   importing exported `.sdocx` files.
 
-- Pen notes: format in `ARCHITECTURE.md`. A finished stroke is never changed, only erased. Measured
-  2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
+- Pen notes: format in `ARCHITECTURE.md`. A stroke that is moved, scaled, recoloured or shortened stays the
+  same item with a higher `rev`, so two devices changing it do not end up with two; one that is cut in two
+  becomes new items at the old place in the order. Moving a stroke on one device and erasing it on the other
+  keeps it. Measured 2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
   The tablet is slower, so saving must not happen on its UI thread.
 
 - Samsung Notes import: checked against eight notes of the owner (Tab S6 Lite; with photos, a PDF and a table)
@@ -104,6 +106,9 @@
   review, confirmed in `Vault::look`; low risk, open).
 
 ## History
+
+- 2026-12-27: tablet: lasso (move, scale, recolour, duplicate, delete), exact and marker-only eraser, any
+  colour; tool, colours and widths are remembered. The lasso does not take pictures or typed text yet.
 - 2026-12-26: PC: notes as tiles with previews, folders at the side, an open note has the whole window. Tablet:
   note list, saving, all pages with typed text, pictures and PDF pages. Lesson: in an `inner class` of a view,
   `top` and `left` mean that inner view's own, so everything further down was not drawn after scrolling.

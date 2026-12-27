@@ -7,6 +7,7 @@ import io.github.spoerkfabian.knowlify.core.PageInfo
 import io.github.spoerkfabian.knowlify.core.PagePicture
 import io.github.spoerkfabian.knowlify.core.PenNote
 import io.github.spoerkfabian.knowlify.core.PenStroke
+import io.github.spoerkfabian.knowlify.core.Replacement
 
 /** Width of every page in page units. The page fits the screen's width at zoom 1. */
 const val PAGE_WIDTH = 1000f
@@ -39,6 +40,10 @@ class Written(val data: PenStroke, private val fileUnits: Float) {
     val bottom: Float by lazy(LazyThreadSafetyMode.PUBLICATION) {
         (data.filePoints().maxOfOrNull { it.y } ?: 0) / fileUnits
     }
+
+    /** Whether [other] looks the same. */
+    fun isLike(other: PenStroke): Boolean =
+        data.copy(points = other.points) == other && data.points.contentEquals(other.points)
 
     /** The stroke in the colour that suits the paper. */
     fun shown(darkPaper: Boolean): Stroke = if (darkPaper) onDark else stroke
@@ -109,7 +114,7 @@ class Sheet(private val note: PenNote) {
         val byId = now.associateBy { it.id }
         for (data in note.strokes()) {
             val page = byId[data.page] ?: continue
-            page.strokes += known[data.id] ?: Written(data, page.fileUnits)
+            page.strokes += known[data.id]?.takeIf { it.isLike(data) } ?: Written(data, page.fileUnits)
         }
         pages = now
         placePages()
@@ -141,15 +146,30 @@ class Sheet(private val note: PenNote) {
         return written
     }
 
-    /** Erases strokes; those of one page in one undo step. */
-    fun remove(items: Set<Written>) {
+    /** Puts others in the place of strokes (none = erased); those of one page in one undo step. */
+    fun replace(strokes: Map<Written, List<PenStroke>>) {
         for (page in pages) {
-            val gone = page.strokes.filter { it in items }
-            if (gone.isEmpty()) continue
-            note.erase(page.id, gone.map { it.data.id })
-            page.strokes.removeAll(gone)
+            val here = strokes.filterKeys { it in page.strokes }
+            if (here.isNotEmpty()) change(page, here, emptyList())
         }
-        placePages()
+    }
+
+    /**
+     * Replaces strokes of one page and puts [add] on top of it, in one undo step. Returns the new and
+     * changed strokes.
+     */
+    fun change(page: SheetPage, replace: Map<Written, List<PenStroke>>, add: List<PenStroke>): List<Written> {
+        val replacements = replace.map { (old, new) -> Replacement(old.data.id, new) }
+        val change = note.change(page.id, replacements, add, System.currentTimeMillis())
+        apply(change)
+        val ids = change.added.map { it.id }.toSet()
+        return pages.find { it.id == page.id }?.strokes.orEmpty().filter { it.data.id in ids }
+    }
+
+    /** The strokes that a loop along [way] on the page takes: x and y of each of its points in turn. */
+    fun strokesIn(page: SheetPage, way: List<Float>): List<Written> {
+        val ids = note.strokesIn(page.id, way.map { it * page.fileUnits }).toSet()
+        return page.strokes.filter { it.data.id in ids }
     }
 
     fun undo() = apply(note.undo())
@@ -157,7 +177,8 @@ class Sheet(private val note: PenNote) {
     fun redo() = apply(note.redo())
 
     private fun apply(change: PageChange) {
-        val gone = change.removed.toSet()
+        // Changed strokes come back under the same id.
+        val gone = change.removed.toSet() + change.added.map { it.id }
         for (page in pages) {
             if (gone.isNotEmpty()) page.strokes.removeAll { it.data.id in gone }
             val added = change.added.filter { it.page == page.id }

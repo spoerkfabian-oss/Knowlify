@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::edit::{is_in_loop, Place};
 use super::file::{Content, Head, InkError, PageEntry};
 use super::model::{Background, Body, Extra, Id, Item, Page, Stroke};
 
@@ -173,23 +174,63 @@ impl Notebook {
         Ok(id)
     }
 
-    /// Erases items in one undo step. Those already gone are skipped.
-    pub fn erase(&mut self, page: &Id, items: &[Id]) -> Result<(), InkError> {
-        let target = self.page_mut(page)?;
-        let step = Step {
-            page: page.clone(),
-            bodies: target
-                .items
-                .iter()
-                .filter(|i| !i.body.is_erased() && items.contains(&i.id))
-                .map(|i| (i.id.clone(), Body::Erased(Extra::new())))
-                .collect(),
-        };
-        if !step.bodies.is_empty() {
-            let back = self.swap(step);
-            self.remember(back);
+    /// Changes strokes in one undo step: puts others in the place of some (none = erased) and `add` on
+    /// top of the page. A stroke replaced by exactly one stays the same item, so that two devices
+    /// changing it do not end up with two. Strokes already gone stay gone. `None` if nothing changed.
+    pub fn change(
+        &mut self,
+        page: &Id,
+        replace: Vec<(Id, Vec<Stroke>)>,
+        add: Vec<Stroke>,
+        now: i64,
+    ) -> Result<Option<Changed>, InkError> {
+        let items = &mut self.page_mut(page)?.items;
+        let top = items.last().map_or(i64::MIN, |i| i.at);
+        let mut bodies = Vec::new();
+        let mut new = Vec::new();
+        for (id, strokes) in replace {
+            let Some(old) = items.iter().find(|i| i.id == id && !i.body.is_erased()) else {
+                continue;
+            };
+            if strokes.len() == 1 {
+                let bodies_now = strokes.into_iter().map(|s| Body::Stroke(Arc::new(s)));
+                bodies.extend(bodies_now.map(|body| (id.clone(), body)));
+                continue;
+            }
+            // The same time keeps them between the same neighbours.
+            new.extend(strokes.into_iter().map(|s| (old.at, s)));
+            bodies.push((id, Body::Erased(Extra::new())));
         }
-        Ok(())
+        let above = now.max(top.saturating_add(1));
+        new.extend((above..).zip(add));
+        for (at, stroke) in new {
+            let id = Id::random()?;
+            // Appears when the step is done.
+            items.push(Item {
+                id: id.clone(),
+                rev: 0,
+                at,
+                body: Body::Erased(Extra::new()),
+            });
+            bodies.push((id, Body::Stroke(Arc::new(stroke))));
+        }
+        items.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+        if bodies.is_empty() {
+            return Ok(None);
+        }
+        let page = page.clone();
+        let back = self.swap(Step { page, bodies });
+        let changed = back.changed();
+        self.remember(back);
+        Ok(Some(changed))
+    }
+
+    /// The strokes of `page` that a loop drawn along `way` takes: those with half of their points in it.
+    pub fn strokes_in(&self, page: &Id, way: &[Place]) -> Vec<Id> {
+        let items = self.content.pages.get(page).map(|p| p.items.as_slice());
+        let hit = |item: &&Item| matches!(&item.body, Body::Stroke(s) if is_in_loop(s, way));
+        let hits = items.unwrap_or_default().iter().filter(hit);
+        hits.map(|i| i.id.clone()).collect()
     }
 
     fn remember(&mut self, step: Step) {

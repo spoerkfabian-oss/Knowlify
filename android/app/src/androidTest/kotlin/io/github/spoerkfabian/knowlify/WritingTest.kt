@@ -15,6 +15,7 @@ import io.github.spoerkfabian.knowlify.core.PenStroke
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,7 +48,7 @@ class WritingTest {
     }
 
     /** Moves a pointer from one point to another, in pixels of [view]. */
-    private fun drag(view: PenView, toolType: Int, from: Pair<Float, Float>, to: Pair<Float, Float>, end: Int = MotionEvent.ACTION_UP) {
+    private fun drag(view: PenView, toolType: Int, from: Pair<Float, Float>, to: Pair<Float, Float>, end: Int = MotionEvent.ACTION_UP, begin: Int = MotionEvent.ACTION_DOWN) {
         val steps = 20
         val down = clock
         clock += 1000
@@ -62,7 +63,7 @@ class WritingTest {
                 size = 0.1f
             }
             val action = when (step) {
-                0 -> MotionEvent.ACTION_DOWN
+                0 -> begin
                 steps + 1 -> end
                 else -> MotionEvent.ACTION_MOVE
             }
@@ -191,6 +192,55 @@ class WritingTest {
         // The page follows from the finger's second event on.
         val ink = (-5..way.toInt() / 10).map { Color.luminance(shown.getPixel(x.toInt(), (y - way).toInt() + it)) }
         assertTrue("light ink on dark paper: $ink", ink.max() > 0.5f)
+    }
+
+    @Test
+    fun theExactEraserLeavesTheRest() = onNewPage(ownFolder()) { pen ->
+        drag(pen, STYLUS, 100f to 200f, 800f to 200f)
+        act { pen.tool = Tool.MARKER }
+        drag(pen, STYLUS, 100f to 300f, 800f to 300f)
+        act { pen.tool = Tool.ERASER; pen.eraserKind = EraserKind(isExact = true, onlyMarker = true) }
+        drag(pen, STYLUS, 400f to 150f, 400f to 350f)
+        assertEquals("the marker in two", listOf(false, true, true), pen.sheet.items.map { it.data.marker })
+        act { pen.eraserKind = EraserKind(isExact = true) }
+        drag(pen, STYLUS, 400f to 150f, 400f to 250f, end = MotionEvent.ACTION_CANCEL)
+        assertEquals("a palm erases nothing", 3, strokes(pen))
+        drag(pen, STYLUS, 400f to 150f, 400f to 250f)
+        assertEquals(4, strokes(pen))
+        picture("cut")
+        act { pen.undo(); pen.undo() }
+        assertEquals("each time one step", 2, strokes(pen))
+    }
+
+    @Test
+    fun aLoopChoosesMovesAndChangesStrokes() = onNewPage(ownFolder()) { pen ->
+        var isChosen = false
+        fun first() = pen.sheet.items.first()
+        drag(pen, STYLUS, 300f to 300f, 400f to 300f)
+        drag(pen, STYLUS, 100f to 800f, 800f to 800f)
+        act { pen.onSelected = { isChosen = it }; pen.tool = Tool.LASSO }
+        // An open loop is closed by itself: a triangle.
+        drag(pen, STYLUS, 200f to 200f, 700f to 250f, end = MotionEvent.ACTION_MOVE)
+        drag(pen, STYLUS, 700f to 250f, 200f to 500f, begin = MotionEvent.ACTION_MOVE)
+        assertTrue(isChosen)
+        picture("chosen")
+        val (id, before) = first().data.id to checkNotNull(first().box)
+        drag(pen, STYLUS, 350f to 300f, 450f to 500f)
+        val after = checkNotNull(first().box)
+        val unit = PAGE_WIDTH / pen.width
+        assertEquals(before.xMin + 100 * unit, after.xMin, 0.5f)
+        assertEquals(before.yMin + 200 * unit, after.yMin, 0.5f)
+        act { pen.changeSelection { it.recolor(0xFFD32F2F.toInt()) } }
+        assertEquals(id to 0xFFD32F2F.toInt(), first().data.id to first().data.color)
+        act { pen.changeSelection(Lasso::duplicate) }
+        assertEquals(3, strokes(pen))
+        picture("copied")
+        act { pen.changeSelection(Lasso::delete) }
+        assertEquals("only the copy", 2, strokes(pen))
+        assertFalse(isChosen)
+        act { repeat(4) { pen.undo() } }
+        assertEquals(before.xMin, checkNotNull(first().box).xMin, 0.01f)
+        assertEquals(2, strokes(pen))
     }
 
     /** In the real folder's neighbourhood, because shared storage has rules of its own. */

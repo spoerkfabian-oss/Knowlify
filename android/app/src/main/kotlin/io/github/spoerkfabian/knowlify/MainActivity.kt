@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
     private val desk by lazy { (application as KnowlifyApp).desk }
     private val storage = StorageRequest(this)
     private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+    private val case by lazy { PenCase(settings) }
     private var mayUseFolder by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,7 +74,7 @@ class MainActivity : ComponentActivity() {
     private fun Screen(dark: Boolean, onDark: (Boolean) -> Unit) {
         val open = desk.open
         when {
-            open != null -> key(open) { NoteScreen(desk, open, dark, onDark) }
+            open != null -> key(open) { NoteScreen(desk, open, case, dark, onDark) }
             desk.isReady -> NoteListScreen(desk, dark, onDark)
             !mayUseFolder -> AccessScreen(storage::ask)
             else -> StartScreen(desk) { desk.start(notesFolder()) }

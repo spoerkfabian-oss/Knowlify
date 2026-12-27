@@ -105,7 +105,7 @@ and icons, not Samsung's.
 
 | Area | Works (tablet) | Block A – daily use | Block B – more tools | Block C – big or unclear |
 |---|---|---|---|---|
-| Pens | pressure pen, marker, 3 widths, 5 colours, stroke eraser, pen button erases | area eraser, "marker only" eraser, any colour, saved favourite pens, lasso (move, scale, copy, recolour, delete) | fountain pen, calligraphy, pencil with tilt, ballpoint, straight marker, mosaic pen, pipette, laser pointer | |
+| Pens | pressure pen, marker, 3 widths, any colour, eraser (whole strokes, exact, marker only), pen button erases, lasso (move, scale, duplicate, recolour, delete) | saved favourite pens, lasso for pictures and text, turning with the lasso, copying to another page or note | fountain pen, calligraphy, pencil with tilt, ballpoint, straight marker, mosaic pen, pipette, laser pointer | |
 | Shapes, text | typed text is shown | type text on the page, check lists | held shapes snap, bold/italic/lists, writing pad with magnifier, straighten lines | handwriting to text, solving sums |
 | Pages, PDF | all pages, pictures and PDFs shown, writing on PDFs | add, move, delete pages; paper (ruled, grid, dots, colour); insert pictures and PDFs | tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
 | Notes | tiles, folders, search in titles, dark mode | rename, move, delete with a 30-day bin, pin, make folders, reading mode | tags, folder colours, sorting, export as PDF, picture and text, share | search in handwriting, lock with password, export to Word and PowerPoint |

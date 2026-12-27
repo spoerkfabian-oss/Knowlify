@@ -1,0 +1,169 @@
+package io.github.spoerkfabian.knowlify
+
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+
+@StringRes
+private fun label(tool: Tool): Int = when (tool) {
+    Tool.PEN -> R.string.pen
+    Tool.MARKER -> R.string.marker
+    Tool.ERASER -> R.string.eraser
+    Tool.LASSO -> R.string.lasso
+}
+
+@DrawableRes
+private fun icon(tool: Tool): Int = when (tool) {
+    Tool.PEN -> R.drawable.ic_pen
+    Tool.MARKER -> R.drawable.ic_marker
+    Tool.ERASER -> R.drawable.ic_eraser
+    Tool.LASSO -> R.drawable.ic_lasso
+}
+
+@StringRes
+private fun label(size: PenSize): Int = when (size) {
+    PenSize.THIN -> R.string.thin
+    PenSize.MEDIUM -> R.string.medium
+    PenSize.THICK -> R.string.thick
+}
+
+/** The tools, and next to them what can be chosen for the one in hand. */
+@Composable
+fun Toolbar(case: PenCase, dark: Boolean, hasSelection: Boolean, onSelection: ((Lasso) -> Unit) -> Unit, modifier: Modifier) {
+    Surface(modifier, CircleShape, MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (choice in Tool.entries) {
+                Choice(stringResource(label(choice)), case.tool == choice, { case.tool = choice }) {
+                    Icon(painterResource(icon(choice)), null)
+                }
+            }
+            Line()
+            when (case.tool) {
+                Tool.PEN, Tool.MARKER -> {
+                    Sizes(case)
+                    Line()
+                    Colors(case, dark, case.look.color, case::pick)
+                }
+                Tool.ERASER -> {
+                    Sizes(case)
+                    Line()
+                    EraserKinds(case)
+                }
+                Tool.LASSO -> if (hasSelection) {
+                    Colors(case, dark, null) { color -> onSelection { it.recolor(color) } }
+                    Line()
+                    IconButton({ onSelection(Lasso::duplicate) }) {
+                        Icon(painterResource(R.drawable.ic_copy), stringResource(R.string.duplicate))
+                    }
+                    IconButton({ onSelection(Lasso::delete) }) {
+                        Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.delete))
+                    }
+                } else {
+                    Text(stringResource(R.string.lasso_hint), Modifier.padding(horizontal = 12.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Line() = VerticalDivider(Modifier.padding(horizontal = 4.dp).size(1.dp, 28.dp))
+
+@Composable
+private fun Sizes(case: PenCase) {
+    for (choice in PenSize.entries) {
+        Choice(stringResource(label(choice)), case.size == choice, { case.pick(choice) }) {
+            val dot = 5.dp + 5.5.dp * choice.ordinal
+            Box(Modifier.size(dot).background(MaterialTheme.colorScheme.onSurface, CircleShape))
+        }
+    }
+}
+
+@Composable
+private fun EraserKinds(case: PenCase) {
+    val kind = case.eraser
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(!kind.isExact, { case.pick(kind.copy(isExact = false)) }, { Text(stringResource(R.string.whole_strokes)) })
+        FilterChip(kind.isExact, { case.pick(kind.copy(isExact = true)) }, { Text(stringResource(R.string.exact)) })
+        FilterChip(
+            kind.onlyMarker,
+            { case.pick(kind.copy(onlyMarker = !kind.onlyMarker)) },
+            { Text(stringResource(R.string.only_marker)) },
+        )
+    }
+}
+
+/** The usual colours, one's own, and a button for any other. */
+@Composable
+private fun Colors(case: PenCase, dark: Boolean, chosen: Int?, onColor: (Int) -> Unit) {
+    var asks by remember { mutableStateOf(false) }
+    // A pen may still have a colour that is no longer among one's own.
+    val more = case.ownColors + listOfNotNull(chosen).filter { it !in COLORS && it !in case.ownColors }
+    (COLORS + more).forEachIndexed { index, color ->
+        Choice(stringResource(R.string.color, index + 1), color == chosen, { onColor(color) }) {
+            Box(Modifier.size(24.dp).background(Color(inkOnPaper(color, dark)), CircleShape))
+        }
+    }
+    IconButton({ asks = true }) {
+        Icon(painterResource(R.drawable.ic_palette), stringResource(R.string.any_color))
+    }
+    if (asks) {
+        ColorDialog(chosen ?: COLORS[1], dark, { asks = false }) {
+            asks = false
+            case.addColor(it)
+            onColor(it)
+        }
+    }
+}
+
+/** One of several things to choose from; a ring marks the chosen one. */
+@Composable
+private fun Choice(name: String, selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+    val ring = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+    Box(
+        Modifier
+            .padding(vertical = 4.dp)
+            .size(44.dp)
+            .clip(CircleShape)
+            .selectable(selected = selected, onClick = onClick)
+            .border(2.dp, ring, CircleShape)
+            .semantics { contentDescription = name },
+        Alignment.Center,
+    ) {
+        content()
+    }
+}

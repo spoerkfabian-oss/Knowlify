@@ -20,6 +20,8 @@ class PenInputTest {
         assertEquals(Role.WRITE, roleOf(pen, 0, Tool.PEN))
         assertEquals(Role.WRITE, roleOf(pen, MotionEvent.BUTTON_PRIMARY, Tool.MARKER))
         assertEquals(Role.ERASE, roleOf(pen, 0, Tool.ERASER))
+        assertEquals(Role.SELECT, roleOf(pen, 0, Tool.LASSO))
+        assertEquals(Role.ERASE, roleOf(pen, MotionEvent.BUTTON_STYLUS_PRIMARY, Tool.LASSO))
         assertEquals(Role.ERASE, roleOf(pen, MotionEvent.BUTTON_STYLUS_PRIMARY, Tool.PEN))
         assertEquals(Role.ERASE, roleOf(MotionEvent.TOOL_TYPE_ERASER, 0, Tool.PEN))
     }

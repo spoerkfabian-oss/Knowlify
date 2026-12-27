@@ -3,10 +3,12 @@
 //! The file is a ZIP archive: `note.json`, one `pages/<id>.json` per page, and later pictures and
 //! PDFs under `media/`. Everything this version does not know is kept and written back.
 
+mod edit;
 mod file;
 mod model;
 mod notebook;
 
+pub use edit::{Place, Rubber, Transform};
 pub(crate) use file::MAX_FILE_MEGABYTES;
 pub use file::{media_name, InkError};
 pub use model::{

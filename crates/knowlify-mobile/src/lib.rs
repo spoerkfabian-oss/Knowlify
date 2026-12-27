@@ -9,7 +9,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
-use knowlify_core::ink::{Body, Changed, Id, Item, Notebook, Page, Point, Stroke, Tool};
+use knowlify_core::ink::{
+    Body, Changed, Id, Item, Notebook, Page, Point, Rubber, Stroke, Tool, Transform,
+};
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::vault::{SaveError, ScanItem, Vault};
 
@@ -135,10 +137,34 @@ pub struct PenStroke {
     pub points: Vec<u8>,
 }
 
-/// What undo or redo changed on the page.
+/// Strokes that take the place of another one.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Replacement {
+    /// The stroke that goes.
+    pub id: String,
+    /// What comes in its place; empty = it is erased.
+    pub strokes: Vec<PenStroke>,
+}
+
+/// A part of the eraser's way on a page, in 1/100 mm.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct EraserStep {
+    /// Where it begins.
+    pub from_x: f32,
+    /// Where it begins.
+    pub from_y: f32,
+    /// Where it ends.
+    pub to_x: f32,
+    /// Where it ends.
+    pub to_y: f32,
+    /// Half the eraser's width.
+    pub radius: f32,
+}
+
+/// What a step changed on the page.
 #[derive(Debug, Default, PartialEq, uniffi::Record)]
 pub struct PageChange {
-    /// Strokes that are there now.
+    /// Strokes that are there now. Those known before have changed.
     pub added: Vec<PenStroke>,
     /// Strokes that are gone.
     pub removed: Vec<String>,
@@ -167,6 +193,46 @@ fn unpack(bytes: &[u8]) -> Vec<Point> {
 
 fn argb([r, g, b, a]: [u8; 4]) -> i32 {
     i32::from_be_bytes([a, r, g, b])
+}
+
+/// A stroke without anything this version does not know.
+fn plain_stroke(stroke: &PenStroke) -> Stroke {
+    let [a, r, g, b] = stroke.color.to_be_bytes();
+    let tool = if stroke.marker {
+        Tool::Marker
+    } else {
+        Tool::Pen
+    };
+    let points = unpack(&stroke.points);
+    Stroke::new(tool, [r, g, b, a], stroke.width, points)
+}
+
+/// What the eraser leaves of `stroke`; none = it does not touch it. Changes nothing in the note.
+#[uniffi::export]
+pub fn cut_stroke(stroke: PenStroke, step: EraserStep) -> Option<Vec<PenStroke>> {
+    let rubber = Rubber {
+        from: [step.from_x, step.from_y],
+        to: [step.to_x, step.to_y],
+        radius: step.radius,
+    };
+    let pieces = rubber.cut(&plain_stroke(&stroke))?;
+    let piece = |s: Stroke| PenStroke {
+        points: pack(&s.points),
+        ..stroke.clone()
+    };
+    Some(pieces.into_iter().map(piece).collect())
+}
+
+/// `stroke` made `scale` times as big around the page's corner, then moved by `x` and `y` (1/100 mm).
+/// Changes nothing in the note.
+#[uniffi::export]
+pub fn move_stroke(stroke: PenStroke, scale: f32, x: f32, y: f32) -> PenStroke {
+    let moved = Transform([scale, 0.0, x, 0.0, scale, y]).apply(&plain_stroke(&stroke));
+    PenStroke {
+        width: moved.width,
+        points: pack(&moved.points),
+        ..stroke
+    }
 }
 
 fn page_info(page: &Page) -> PageInfo {
@@ -342,12 +408,20 @@ impl PenNote {
 
     fn step(&self, step: fn(&mut Notebook) -> Option<Changed>) -> PageChange {
         let mut open = lock(&self.open);
-        let Some(changed) = step(&mut open.note) else {
+        let changed = step(&mut open.note);
+        open.changed(changed)
+    }
+}
+
+impl Open {
+    /// Counts a change and tells what it did.
+    fn changed(&mut self, changed: Option<Changed>) -> PageChange {
+        let Some(changed) = changed else {
             return PageChange::default();
         };
-        open.edits += 1;
+        self.edits += 1;
         let mut change = PageChange::default();
-        let pages = open.note.pages();
+        let pages = self.note.pages();
         if let Some(page) = pages.iter().find(|p| p.id == changed.page) {
             for id in changed.items {
                 match page.item(&id) {
@@ -393,13 +467,7 @@ impl PenNote {
     /// Adds a finished stroke on top of its page. Its `id` and `at` are ignored; the result has the real
     /// ones and no points. `now` is in milliseconds since 1970.
     pub fn add(&self, stroke: PenStroke, now: i64) -> Result<PenStroke, Problem> {
-        let [a, r, g, b] = stroke.color.to_be_bytes();
-        let tool = if stroke.marker {
-            Tool::Marker
-        } else {
-            Tool::Pen
-        };
-        let new = Stroke::new(tool, [r, g, b, a], stroke.width, unpack(&stroke.points));
+        let new = plain_stroke(&stroke);
         let page = Id::try_from(stroke.page.clone()).map_err(failed)?;
         let mut open = lock(&self.open);
         let id = open.note.add_stroke(&page, new, now).map_err(failed)?;
@@ -414,16 +482,51 @@ impl PenNote {
         })
     }
 
-    /// Erases strokes of one page in one undo step.
-    pub fn erase(&self, page: String, ids: Vec<String>) -> Result<(), Problem> {
+    /// Replaces or erases strokes of one page and puts `add` on top of it, in one undo step. A stroke's
+    /// `id` names the one it was made from, or nothing; `now` is in milliseconds since 1970.
+    pub fn change(
+        &self,
+        page: String,
+        replace: Vec<Replacement>,
+        add: Vec<PenStroke>,
+        now: i64,
+    ) -> Result<PageChange, Problem> {
         let page = Id::try_from(page).map_err(failed)?;
-        let ids: Result<Vec<Id>, _> = ids.into_iter().map(Id::try_from).collect();
         let mut open = lock(&self.open);
-        open.note
-            .erase(&page, &ids.map_err(failed)?)
-            .map_err(failed)?;
-        open.edits += 1;
-        Ok(())
+        let pages = open.note.pages();
+        let old = pages.iter().find(|p| p.id == page);
+        let build = |new: PenStroke| {
+            let id = Id::try_from(new.id.clone()).ok();
+            let item = id.and_then(|id| old?.item(&id));
+            let mut stroke = plain_stroke(&new);
+            // Keeps what a newer version wrote with the stroke.
+            if let Some(Body::Stroke(from)) = item.map(|i| &i.body) {
+                let mut kept = Stroke::clone(from);
+                kept.color = stroke.color;
+                kept.width = stroke.width;
+                kept.points = stroke.points;
+                stroke = kept;
+            }
+            stroke
+        };
+        let mut new = Vec::new();
+        for Replacement { id, strokes } in replace {
+            let id = Id::try_from(id).map_err(failed)?;
+            new.push((id, strokes.into_iter().map(build).collect()));
+        }
+        let add = add.into_iter().map(build).collect();
+        let changed = open.note.change(&page, new, add, now).map_err(failed)?;
+        Ok(open.changed(changed))
+    }
+
+    /// The strokes of a page that a loop takes. `way` has x and y of each of its points in turn.
+    pub fn strokes_in(&self, page: String, way: Vec<f32>) -> Vec<String> {
+        let Ok(page) = Id::try_from(page) else {
+            return Vec::new();
+        };
+        let way: Vec<_> = way.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+        let found = lock(&self.open).note.strokes_in(&page, &way);
+        found.iter().map(|id| id.as_str().to_owned()).collect()
     }
 
     /// Takes back the last change.
@@ -565,8 +668,12 @@ mod tests {
         let note = notes.create_pen_note("Skizze".into()).unwrap();
         let first = note.write(1, 10);
         note.write(2, 20);
-        note.erase(first.page.clone(), vec![first.id.clone()])
-            .unwrap();
+        let gone = Replacement {
+            id: first.id.clone(),
+            strokes: vec![],
+        };
+        let change = note.change(first.page.clone(), vec![gone], vec![], 30);
+        assert_eq!(change.unwrap().removed, std::slice::from_ref(&first.id));
         assert!(note.is_unsaved());
         assert!(!note.save().unwrap());
         assert!(!note.is_unsaved());
@@ -584,6 +691,48 @@ mod tests {
         assert_eq!((change.added.len(), change.removed.len()), (1, 0));
         assert_eq!((&change.added[0].id, change.added[0].at), (&first.id, 10));
         assert_eq!(note.redo().removed, [first.id]);
+    }
+
+    #[test]
+    fn strokes_are_cut_moved_and_copied() {
+        let (_dir, notes) = folder();
+        let note = notes.create_pen_note("A".into()).unwrap();
+        let points = [0, 0, 500, 0, 1000, 0, 500, 80];
+        let long = PenStroke {
+            page: note.pages()[0].id.clone(),
+            points: points.into_iter().flat_map(i32::to_le_bytes).collect(),
+            ..stroke(0)
+        };
+        let id = note.add(long, 1).unwrap().id;
+        let page = note.pages()[0].id.clone();
+        let whole = note.strokes().remove(0);
+        let step = |y| EraserStep {
+            from_x: 500.0,
+            from_y: y,
+            to_x: 500.0,
+            to_y: y,
+            radius: 100.0,
+        };
+        assert_eq!(cut_stroke(whole.clone(), step(500.0)), None);
+        let strokes = cut_stroke(whole.clone(), step(0.0)).unwrap();
+        assert_eq!(strokes.len(), 2);
+        let moved = move_stroke(whole.clone(), 2.0, 5.0, 7.0);
+        assert_eq!(moved.width, 126);
+        assert_eq!(unpack(&moved.points)[1].x, 2005);
+
+        let put = |strokes, add| {
+            let id = id.clone();
+            let replace = vec![Replacement { id, strokes }];
+            note.change(page.clone(), replace, add, 2).unwrap()
+        };
+        let change = put(vec![moved.clone()], vec![moved]);
+        assert_eq!((change.added.len(), change.removed.len()), (2, 0));
+        assert_eq!(note.undo().removed.len(), 1);
+        assert_eq!(note.strokes(), [whole]);
+        assert_eq!(put(strokes, vec![]).removed, std::slice::from_ref(&id));
+        assert_eq!(firsts(&note).len(), 2);
+        let way = vec![-9.0, -9.0, 450.0, -9.0, 450.0, 9.0, -9.0, 9.0];
+        assert_eq!(note.strokes_in(page, way).len(), 1);
     }
 
     #[test]

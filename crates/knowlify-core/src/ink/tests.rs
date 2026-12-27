@@ -26,6 +26,11 @@ fn ids(n: &Notebook) -> Vec<Id> {
     n.pages()[0].items().map(|i| i.id.clone()).collect()
 }
 
+fn erase(n: &mut Notebook, page: &Id, items: &[Id]) {
+    let gone = items.iter().map(|id| (id.clone(), vec![])).collect();
+    n.change(page, gone, vec![], 0).unwrap();
+}
+
 fn reopen(n: &Notebook) -> Notebook {
     Notebook::from_bytes(&n.to_bytes().unwrap()).unwrap()
 }
@@ -71,7 +76,7 @@ fn a_saved_note_comes_back_the_same() {
         20,
     )
     .unwrap();
-    n.erase(&p, &[a]).unwrap();
+    erase(&mut n, &p, &[a]);
     let back = reopen(&n);
     assert_eq!(back.pages(), n.pages());
     assert_eq!(back.to_bytes().unwrap(), n.to_bytes().unwrap());
@@ -85,9 +90,9 @@ fn undo_and_redo_go_through_every_change() {
     let b = n.add_stroke(&p, line(1, 2), 5).unwrap(); // the clock was set back
     let c = n.add_stroke(&p, line(2, 3), 30).unwrap();
     assert_eq!(ids(&n), [a.clone(), b.clone(), c.clone()]);
-    n.erase(&p, &[a.clone(), c.clone()]).unwrap();
+    erase(&mut n, &p, &[a.clone(), c.clone()]);
     assert_eq!(ids(&n), std::slice::from_ref(&b));
-    n.erase(&p, std::slice::from_ref(&a)).unwrap(); // already gone: no step
+    erase(&mut n, &p, std::slice::from_ref(&a)); // already gone: no step
     let changed = n.undo().unwrap();
     assert_eq!(
         (changed.page, changed.items),
@@ -116,7 +121,7 @@ fn two_devices_keep_every_stroke() {
     let mut laptop = reopen(&tablet);
     let a = tablet.add_stroke(&p, line(2, 3), 30).unwrap();
     let b = laptop.add_stroke(&p, line(3, 4), 25).unwrap();
-    laptop.erase(&p, &[gone]).unwrap();
+    erase(&mut laptop, &p, &[gone]);
 
     let mut left = reopen(&tablet);
     left.merge(reopen(&laptop));
@@ -139,7 +144,7 @@ fn bringing_an_erased_stroke_back_wins() {
     let mut here = Notebook::new().unwrap();
     let p = first_page(&here);
     let s = here.add_stroke(&p, line(0, 1), 10).unwrap();
-    here.erase(&p, std::slice::from_ref(&s)).unwrap();
+    erase(&mut here, &p, std::slice::from_ref(&s));
     let there = reopen(&here);
     here.undo();
     let mut merged = there;
@@ -251,7 +256,7 @@ fn odd_items_do_no_harm() {
     assert!(matches!(twice, Err(InkError::Damaged(_))));
     let mut n = open(json!([item(u64::MAX)])).unwrap();
     let (p, all) = (first_page(&n), ids(&n));
-    n.erase(&p, &all).unwrap();
+    erase(&mut n, &p, &all);
     assert!(ids(&n).is_empty());
 }
 
@@ -378,4 +383,53 @@ fn text_of_another_version_is_kept() {
     page["items"][0]["font"] = json!("new");
     let read: Page = serde_json::from_value(page.clone()).unwrap();
     assert_eq!(serde_json::to_value(&read).unwrap(), page);
+}
+
+#[test]
+fn a_change_is_one_step_and_keeps_the_order() {
+    let mut n = Notebook::new().unwrap();
+    let p = first_page(&n);
+    let a = n.add_stroke(&p, line(0, 1000), 10).unwrap();
+    let b = n.add_stroke(&p, line(0, 2000), 20).unwrap();
+    let gone = n.add_stroke(&p, line(0, 3000), 30).unwrap();
+    erase(&mut n, &p, std::slice::from_ref(&gone));
+    let pieces = vec![line(0, 100), line(900, 1000)];
+    let replace = vec![(a.clone(), pieces), (gone, vec![line(5, 6)])];
+    let changed = n.change(&p, replace, vec![line(7, 8)], 5).unwrap();
+    assert_eq!(changed.unwrap().items.len(), 4, "one gone, three new");
+    let now = ids(&n);
+    assert_eq!((now.len(), &now[2]), (4, &b), "pieces stay below b");
+    assert_eq!(reopen(&n).pages(), n.pages());
+    n.undo();
+    assert_eq!(ids(&n), [a, b]);
+    n.redo();
+    assert_eq!(ids(&n), now);
+    assert_eq!(n.change(&p, vec![], vec![], 50).unwrap(), None);
+    n.undo();
+    assert_eq!(ids(&n).len(), 2, "nothing changed: no step");
+}
+
+#[test]
+fn a_loop_finds_only_what_is_still_there() {
+    let mut n = Notebook::new().unwrap();
+    let p = first_page(&n);
+    let a = n.add_stroke(&p, line(0, 100), 10).unwrap();
+    let b = n.add_stroke(&p, line(10, 90), 20).unwrap();
+    n.add_stroke(&p, line(5000, 6000), 30).unwrap();
+    erase(&mut n, &p, &[b]);
+    let way = [[-10.0, 0.0], [500.0, 0.0], [500.0, 900.0], [-10.0, 900.0]];
+    assert_eq!(n.strokes_in(&p, &way), [a]);
+}
+
+#[test]
+fn a_stroke_moved_on_two_devices_stays_one() {
+    let mut here = Notebook::new().unwrap();
+    let p = first_page(&here);
+    let a = here.add_stroke(&p, line(0, 1000), 10).unwrap();
+    let mut there = reopen(&here);
+    let to = |x| vec![(a.clone(), vec![line(x, x + 1000)])];
+    here.change(&p, to(50), vec![], 20).unwrap();
+    there.change(&p, to(90), vec![], 30).unwrap();
+    here.merge(there);
+    assert_eq!(ids(&here), [a]);
 }

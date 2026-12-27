@@ -15,10 +15,12 @@ The test version is called "Knowlify (test)" and installs beside the later app.
 | `Desk.kt` | State of the app: list, open note, saving by itself |
 | `NoteList.kt`, `Preview.kt` | Notes as tiles with previews, folders at the side |
 | `StartScreens.kt` | Asks for access; reports a folder that cannot be opened |
-| `NoteScreen.kt` | Tools above the open note |
+| `NoteScreen.kt`, `Toolbar.kt`, `ColorDialog.kt` | The open note with its tools |
+| `PenCase.kt` | What was picked last: tool, colours, widths, kind of eraser |
 | `Sheet.kt`, `StrokeFile.kt` | The note's pages and strokes, between the file's units and the screen's |
 | `PenInput.kt` | Rules: only the pen writes, fingers move the page, the pen's button erases |
 | `PenView.kt` | Turns touches into strokes and draws the pages |
+| `Eraser.kt`, `Lasso.kt` | Erasing (whole strokes or only what is touched); choosing, moving, scaling and changing strokes |
 | `PageArt.kt`, `PaperColor.kt`, `Images.kt` | Paper, typed text, pictures and PDF pages |
 
 Build (needs JDK 21, Gradle 8.14, the Android SDK 36 with an NDK, `ANDROID_HOME` set, `cargo-ndk` and the
@@ -31,6 +33,6 @@ gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 
 The app lands in `app/build/outputs/apk/debug/`. The emulator needs `-PemulatorAbi=x86_64`.
 
-With a device or emulator connected, `gradle :app:connectedDebugAndroidTest` writes, erases, saves and
-opens again with made-up pen and finger events. (`adb shell input stylus` is no use on Android 11: its events
+With a device or emulator connected, `gradle :app:connectedDebugAndroidTest` writes, erases, chooses
+with the lasso, saves and opens again with made-up pen and finger events. (`adb shell input stylus` is no use on Android 11: its events
 do not say that they come from a pen.)

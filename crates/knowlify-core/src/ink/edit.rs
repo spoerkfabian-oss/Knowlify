@@ -1,0 +1,259 @@
+//! Geometry for changing what was written: cutting strokes, finding those in a loop, moving them.
+
+use super::model::{Point, Stroke};
+
+/// A place on the page in 1/100 mm.
+pub type Place = [f32; 2];
+
+/// Shorter rests of a cut stroke are only crumbs, in 1/100 mm.
+const CRUMB: f32 = 15.0;
+/// How often the edge of the eraser is narrowed down; exact to far below 1/100 mm.
+const NARROW: u32 = 12;
+/// Most checks between two points, for absurdly long lines.
+const MAX_CHECKS: f32 = 10_000.0;
+
+fn place(p: &Point) -> Place {
+    [p.x as f32, p.y as f32]
+}
+
+fn distance(a: Place, b: Place) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// The eraser's way from one place to the next: everything closer than `radius` to it.
+#[derive(Debug, Clone, Copy)]
+pub struct Rubber {
+    /// Where the way begins.
+    pub from: Place,
+    /// Where it ends.
+    pub to: Place,
+    /// Half the eraser's width.
+    pub radius: f32,
+}
+
+impl Rubber {
+    fn touches(&self, p: Place) -> bool {
+        let [dx, dy] = [self.to[0] - self.from[0], self.to[1] - self.from[1]];
+        let long = dx * dx + dy * dy;
+        let part = if long > 0.0 {
+            (((p[0] - self.from[0]) * dx + (p[1] - self.from[1]) * dy) / long).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        distance(p, [self.from[0] + part * dx, self.from[1] + part * dy]) <= self.radius
+    }
+
+    /// Whether the line from `a` to `b` could be touched at all.
+    fn is_near(&self, a: Place, b: Place) -> bool {
+        (0..2).all(|i| {
+            a[i].min(b[i]) - self.radius <= self.from[i].max(self.to[i])
+                && a[i].max(b[i]) + self.radius >= self.from[i].min(self.to[i])
+        })
+    }
+
+    /// What is left of `stroke`, in pieces; `None` if it is not touched.
+    pub fn cut(&self, stroke: &Stroke) -> Option<Vec<Stroke>> {
+        let first = stroke.points.first()?;
+        let mut touched = self.touches(place(first));
+        if stroke.points.len() == 1 {
+            return touched.then(Vec::new);
+        }
+        let mut pieces = Vec::new();
+        let mut piece = if touched { Vec::new() } else { vec![*first] };
+        for pair in stroke.points.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            if self.is_near(place(a), place(b)) {
+                self.cut_line(a, b, &mut piece, &mut pieces, &mut touched);
+            }
+            if !self.touches(place(b)) {
+                piece.push(*b);
+            }
+        }
+        if !touched {
+            return None;
+        }
+        pieces.push(piece);
+        let strokes = pieces.into_iter().filter(|p| length(p) >= CRUMB);
+        Some(strokes.map(|points| stroke.with_points(points)).collect())
+    }
+
+    /// Cuts the line from `a` to `b`, whose end is not in `piece` yet.
+    fn cut_line(
+        &self,
+        a: &Point,
+        b: &Point,
+        piece: &mut Vec<Point>,
+        pieces: &mut Vec<Vec<Point>>,
+        touched: &mut bool,
+    ) {
+        let steps = distance(place(a), place(b)) / (self.radius / 2.0).max(1.0);
+        let steps = steps.ceil().clamp(1.0, MAX_CHECKS) as u32;
+        let hit = |part: f32| self.touches(place(&between(a, b, part)));
+        let (mut last, mut was_hit) = (0.0, hit(0.0));
+        for step in 1..=steps {
+            let part = step as f32 / steps as f32;
+            let is_hit = hit(part);
+            if is_hit != was_hit {
+                *touched = true;
+                let (mut kept, mut gone) = if is_hit { (last, part) } else { (part, last) };
+                for _ in 0..NARROW {
+                    let middle = (kept + gone) / 2.0;
+                    if hit(middle) {
+                        gone = middle;
+                    } else {
+                        kept = middle;
+                    }
+                }
+                piece.push(between(a, b, kept));
+                if is_hit {
+                    pieces.push(std::mem::take(piece));
+                }
+            }
+            (last, was_hit) = (part, is_hit);
+        }
+    }
+}
+
+/// The point at `part` (0 to 1) of the line from `a` to `b`.
+fn between(a: &Point, b: &Point, part: f32) -> Point {
+    let mix = |a: i32, b: i32| {
+        let mixed = f64::from(a) + (f64::from(b) - f64::from(a)) * f64::from(part);
+        mixed.round() as i32
+    };
+    Point {
+        x: mix(a.x, b.x),
+        y: mix(a.y, b.y),
+        pressure: mix(a.pressure, b.pressure),
+        time: mix(a.time, b.time),
+    }
+}
+
+fn length(points: &[Point]) -> f32 {
+    let lines = points.windows(2);
+    lines.map(|p| distance(place(&p[0]), place(&p[1]))).sum()
+}
+
+/// Whether at least half of the stroke's points lie in the closed `way`.
+pub(super) fn is_in_loop(stroke: &Stroke, way: &[Place]) -> bool {
+    // Most strokes are far away: this saves going along the whole loop for each of their points.
+    let reach = |i: usize| {
+        let all = way.iter().map(move |p| p[i]);
+        (
+            all.clone().fold(f32::MAX, f32::min),
+            all.fold(f32::MIN, f32::max),
+        )
+    };
+    let (across, down) = (reach(0), reach(1));
+    let inside = |p: &&Point| {
+        let [x, y] = place(p);
+        if x < across.0 || x > across.1 || y < down.0 || y > down.1 {
+            return false;
+        }
+        let ends = way.iter().skip(1).chain(way.first());
+        let crossed = way.iter().zip(ends).filter(|([ax, ay], [bx, by])| {
+            (*ay > y) != (*by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax
+        });
+        crossed.count() % 2 == 1
+    };
+    let count = stroke.points.iter().filter(inside).count();
+    count > 0 && count * 2 >= stroke.points.len()
+}
+
+/// Moves, turns and scales: `x' = a·x + b·y + c`, `y' = d·x + e·y + f`, in 1/100 mm.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transform(pub [f32; 6]);
+
+impl Transform {
+    /// `stroke` in its new place; its width changes with its size.
+    pub fn apply(&self, stroke: &Stroke) -> Stroke {
+        let [a, b, c, d, e, f] = self.0.map(f64::from);
+        let moved = |p: &Point| {
+            let (x, y) = (f64::from(p.x), f64::from(p.y));
+            Point {
+                x: (a * x + b * y + c).round() as i32,
+                y: (d * x + e * y + f).round() as i32,
+                ..*p
+            }
+        };
+        let scale = (a * e - b * d).abs().sqrt();
+        let mut new = stroke.clone();
+        new.points = stroke.points.iter().map(moved).collect();
+        new.width = ((f64::from(stroke.width) * scale).round() as u32).max(1);
+        new
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Tool;
+    use super::*;
+
+    fn line(points: &[[i32; 2]]) -> Stroke {
+        let point = |(i, [x, y]): (usize, &[i32; 2])| Point {
+            x: *x,
+            y: *y,
+            pressure: 500,
+            time: i as i32 * 100,
+        };
+        let points = points.iter().enumerate().map(point).collect();
+        Stroke::new(Tool::Pen, [0, 0, 0, 255], 60, points)
+    }
+
+    fn rubber(from: Place, to: Place) -> Rubber {
+        let radius = 100.0;
+        Rubber { from, to, radius }
+    }
+
+    fn ends(pieces: &[Stroke]) -> Vec<(i32, i32)> {
+        let end = |s: &Stroke| (s.points[0].x, s.points[s.points.len() - 1].x);
+        pieces.iter().map(end).collect()
+    }
+
+    #[test]
+    fn the_eraser_takes_out_only_what_it_touches() {
+        let stroke = line(&[[0, 0], [1000, 0]]);
+        let pieces = rubber([500.0, -300.0], [500.0, 300.0]).cut(&stroke);
+        let pieces = pieces.unwrap();
+        assert_eq!(ends(&pieces), [(0, 399), (601, 1000)]);
+        let second = &pieces[1].points;
+        assert_eq!((second[0].time, second[1].time), (0, 40), "time from 0");
+        assert_eq!((pieces[1].width, second[0].pressure), (60, 500));
+        assert!(rubber([500.0, 101.0], [900.0, 101.0])
+            .cut(&stroke)
+            .is_none());
+    }
+
+    #[test]
+    fn beginnings_ends_dots_and_crumbs_go() {
+        let stroke = line(&[[0, 0], [300, 0], [600, 0], [1000, 0]]);
+        let from_start = rubber([0.0, 0.0], [390.0, 0.0]).cut(&stroke).unwrap();
+        assert_eq!(ends(&from_start), [(491, 1000)]);
+        let to_end = rubber([1000.0, 0.0], [1000.0, 0.0]).cut(&stroke).unwrap();
+        assert_eq!(ends(&to_end), [(0, 899)]);
+        let rest = rubber([110.0, 0.0], [890.0, 0.0]).cut(&stroke).unwrap();
+        assert!(rest.is_empty(), "10 units are only crumbs: {rest:?}");
+        let dot = line(&[[5, 5]]);
+        assert_eq!(rubber([0.0, 0.0], [0.0, 0.0]).cut(&dot), Some(vec![]));
+        assert_eq!(rubber([500.0, 0.0], [500.0, 0.0]).cut(&dot), None);
+    }
+
+    #[test]
+    fn a_loop_takes_strokes_that_are_mostly_inside() {
+        let way = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]];
+        assert!(is_in_loop(&line(&[[10, 10], [90, 90], [150, 90]]), &way));
+        assert!(!is_in_loop(&line(&[[90, 90], [150, 90], [200, 90]]), &way));
+        assert!(!is_in_loop(&line(&[[10, 10]]), &way[..2]));
+        assert!(!is_in_loop(&line(&[[10, 10]]), &[]));
+    }
+
+    #[test]
+    fn strokes_are_moved_turned_and_scaled() {
+        let stroke = line(&[[10, 20], [30, 40]]);
+        let twice = Transform([2.0, 0.0, 5.0, 0.0, 2.0, -5.0]).apply(&stroke);
+        assert_eq!((twice.points[1].x, twice.points[1].y), (65, 75));
+        assert_eq!((twice.width, twice.points[1].time), (120, 100));
+        let quarter = Transform([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]).apply(&stroke);
+        assert_eq!((quarter.points[0].x, quarter.points[0].y), (-20, 10));
+        assert_eq!(quarter.width, 60);
+    }
+}
