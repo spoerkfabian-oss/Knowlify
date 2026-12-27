@@ -8,7 +8,7 @@ use knowlify_core::path::NotePath;
 
 use crate::app::{Action, App, Import, NewNote, OpenNote, Problem};
 use crate::claude::Claude;
-use crate::{look, monitor, pen_view, tiles};
+use crate::{devices_page, look, monitor, pen_view, tiles};
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -68,6 +68,9 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
     if app.show_settings {
         settings_dialog(ui.ctx(), &mut actions);
     }
+    if let (Some(page), Some(state)) = (&app.devices_page, &app.devices) {
+        devices_page::show(ui.ctx(), page, state, &mut actions);
+    }
     if let Some(import) = &app.import {
         import_dialog(ui.ctx(), import, &mut actions);
     }
@@ -84,7 +87,9 @@ fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
     let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     let in_other_field = ctx.memory(|m| {
         m.focused().is_some_and(|id| {
-            id == egui::Id::unique(SEARCH_ID) || id == egui::Id::unique(NEW_NOTE_ID)
+            id == egui::Id::unique(SEARCH_ID)
+                || id == egui::Id::unique(NEW_NOTE_ID)
+                || devices_page::is_field(id)
         })
     });
     ctx.input_mut(|i| {
@@ -130,7 +135,7 @@ fn welcome(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
 
 fn status(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
     /// Kept free for the buttons, so that a long message wraps before it.
-    const BUTTONS: f32 = 200.0;
+    const BUTTONS: f32 = 270.0;
     ui.horizontal_top(|ui| {
         let width = (ui.available_width() - BUTTONS).max(0.0);
         ui.vertical(|ui| {
@@ -148,6 +153,16 @@ fn status(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
             // Without a folder there is no thread that could remember them.
             if app.vault.is_some() && ui.button("Settings…").clicked() {
                 actions.push(Action::ShowSettings);
+            }
+            // Without a state nothing can be remembered, as in the demo.
+            if app.devices.is_some() {
+                let button = ui.button("Devices…");
+                if button
+                    .on_hover_text("Keep the notes alike on your tablet and computers")
+                    .clicked()
+                {
+                    actions.push(Action::ShowDevices);
+                }
             }
         });
     });

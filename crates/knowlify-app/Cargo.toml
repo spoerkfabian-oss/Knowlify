@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 knowlify-core.workspace = true
+knowlify-sync.workspace = true
 anyhow.workspace = true
 egui.workspace = true
 eframe.workspace = true

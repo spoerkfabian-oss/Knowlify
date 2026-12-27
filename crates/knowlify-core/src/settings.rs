@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 /// Name of the file that holds the last vault's path.
 const LAST_VAULT: &str = "last-vault.txt";
 
+/// Name of the file that holds the path of the vault that is kept alike with other devices.
+const SYNCED_VAULT: &str = "synced-vault.txt";
+
 /// Name of the file that says whether Timesaver may watch.
 const MONITOR: &str = "timesaver.txt";
 /// Its content if so.
@@ -26,18 +29,36 @@ pub fn default_folder() -> Option<PathBuf> {
 
 /// The vault that was open last. It may no longer exist.
 pub fn last_vault(folder: &Path) -> Option<PathBuf> {
-    let text = fs::read_to_string(folder.join(LAST_VAULT)).ok()?;
+    read_path(&folder.join(LAST_VAULT))
+}
+
+fn read_path(file: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(file).ok()?;
     let path = text.trim_end_matches(['\r', '\n']);
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
 /// Remembers `vault`.
 pub fn remember_vault(folder: &Path, vault: &Path) -> io::Result<()> {
-    let path = vault
+    write_path(folder, LAST_VAULT, vault)
+}
+
+/// The vault that is kept alike with other devices, if the user wants that.
+pub fn synced_vault(folder: &Path) -> Option<PathBuf> {
+    read_path(&folder.join(SYNCED_VAULT))
+}
+
+/// Remembers which vault is kept alike with other devices; `None` = none.
+pub fn remember_synced(folder: &Path, vault: Option<&Path>) -> io::Result<()> {
+    write_path(folder, SYNCED_VAULT, vault.unwrap_or(Path::new("")))
+}
+
+fn write_path(folder: &Path, file: &str, path: &Path) -> io::Result<()> {
+    let path = path
         .to_str()
         .ok_or_else(|| io::Error::other("the folder name is not valid text"))?;
     fs::create_dir_all(folder)?;
-    fs::write(folder.join(LAST_VAULT), format!("{path}\n"))
+    fs::write(folder.join(file), format!("{path}\n"))
 }
 
 /// Whether Timesaver may watch how fast Knowlify works. Yes, unless the user turned it off; no if
@@ -79,7 +100,12 @@ mod tests {
         assert_eq!(last_vault(&settings), None);
         let vault = dir.path().join("Meine Notizen ü");
         remember_vault(&settings, &vault).unwrap();
-        assert_eq!(last_vault(&settings), Some(vault));
+        assert_eq!(last_vault(&settings), Some(vault.clone()));
+        assert_eq!(synced_vault(&settings), None);
+        remember_synced(&settings, Some(&vault)).unwrap();
+        assert_eq!(synced_vault(&settings), Some(vault));
+        remember_synced(&settings, None).unwrap();
+        assert_eq!(synced_vault(&settings), None);
         fs::write(settings.join(LAST_VAULT), "\n").unwrap();
         assert_eq!(last_vault(&settings), None);
     }

@@ -2309,6 +2309,7 @@ dependencies = [
  "hayro",
  "image",
  "knowlify-core",
+ "knowlify-sync",
  "png",
  "rfd",
  "tempfile",

@@ -605,3 +605,81 @@ fn connecting_claude_asks_first_and_reports_the_result() {
     w.run_steps(2);
     w.get_by_label_contains("Connected.");
 }
+
+/// Tells the window how it stands with the other devices, as the sync would.
+fn devices(window: &mut Window, status: knowlify_sync::engine::Status) {
+    let state = devices::State::On(status);
+    window.state_mut().take(Reply::Devices(state));
+    window.run_steps(2);
+}
+
+#[test]
+fn a_note_from_another_device_shows_up_at_once() {
+    use knowlify_sync::engine::Status;
+    let (dir, mut w) = window(&[("a.md", "alt")]);
+    open(&mut w, "a");
+    devices(&mut w, Status::default());
+    fs::write(dir.path().join("a.md"), "neu").unwrap();
+    fs::write(dir.path().join("b.md"), "B").unwrap();
+    let changes = 1;
+    devices(
+        &mut w,
+        Status {
+            changes,
+            ..Status::default()
+        },
+    );
+    wait(&mut w, |app| {
+        app.all == 2 && app.shown().unwrap().doc.text() == "neu"
+    });
+    // What is not saved yet is never replaced without asking.
+    write(&mut w, "meins");
+    fs::write(dir.path().join("a.md"), "neuer").unwrap();
+    devices(
+        &mut w,
+        Status {
+            changes: 2,
+            ..Status::default()
+        },
+    );
+    wait(&mut w, |app| app.shown().unwrap().problem.is_some());
+    assert_eq!(text(&w), "meins");
+}
+
+#[test]
+fn the_page_about_devices_connects_them() {
+    use knowlify_sync::engine::{Contact, DeviceStatus, Pairing, Status};
+    let (_dir, mut w) = window(&[]);
+    assert!(
+        w.query_by_label("Devices…").is_none(),
+        "nothing to remember it in"
+    );
+    w.state_mut().take(Reply::Devices(devices::State::Off));
+    click(&mut w, "Devices…");
+    w.get_by_label("Turn on");
+    devices(&mut w, Status::default());
+    w.get_by_label("Show a code here");
+    let code = |w: &Window| w.state().devices_page.as_ref().unwrap().code.clone();
+    w.state_mut()
+        .execute(Action::DevicesTyped("482 913".into(), String::new()), 0.0);
+    click(&mut w, "Connect");
+    assert_eq!(code(&w), "", "the code was sent");
+    let mut status = Status {
+        pairing: Pairing::Showing("482913".into()),
+        addresses: vec!["192.168.0.7".into()],
+        ..Status::default()
+    };
+    devices(&mut w, status.clone());
+    w.get_by_label("482 913");
+    status.pairing = Pairing::Done("Tablet".into());
+    status.devices = vec![DeviceStatus {
+        id: "1".into(),
+        name: "Tablet".into(),
+        contact: Contact::Present,
+        last: None,
+    }];
+    devices(&mut w, status);
+    w.get_by_label("connected");
+    click(&mut w, "Close");
+    assert!(w.query_by_label("My devices").is_none());
+}

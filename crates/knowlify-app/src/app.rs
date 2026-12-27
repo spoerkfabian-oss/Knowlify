@@ -16,6 +16,7 @@ use knowlify_core::vault::{ReadError, SaveError};
 use trace_client::{frame_mark, zone};
 
 use crate::claude::{self, Claude};
+use crate::devices;
 use crate::monitor;
 use crate::pictures::Pictures;
 use crate::previews::Previews;
@@ -93,6 +94,14 @@ pub enum Action {
     ShowSettings,
     /// Close the settings.
     CloseSettings,
+    /// Show the page about the other devices.
+    ShowDevices,
+    /// Close it.
+    CloseDevices,
+    /// What is being typed there: the code and the address.
+    DevicesTyped(String, String),
+    /// Something about the other devices.
+    Devices(devices::Ask),
     /// Whether Timesaver may watch how fast Knowlify works.
     Monitor(bool),
     /// Choose Samsung Notes files to import.
@@ -171,6 +180,15 @@ impl Import {
     }
 }
 
+/// The page about the other devices.
+#[derive(Debug, Default)]
+pub struct DevicesPage {
+    /// The code of the other device, as far as it is typed.
+    pub code: String,
+    /// Its address, if it is not found by itself.
+    pub address: String,
+}
+
 /// What happens once every note is saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Leaving {
@@ -223,6 +241,10 @@ pub struct App {
     pub(crate) claude: Option<Claude>,
     /// The settings are shown.
     pub(crate) show_settings: bool,
+    /// The page about the other devices.
+    pub(crate) devices_page: Option<DevicesPage>,
+    /// How it stands with them; `None` = not known (yet).
+    pub(crate) devices: Option<devices::State>,
     connecting: Option<mpsc::Receiver<Result<(), String>>>,
     pub(crate) import: Option<Import>,
     import_picker: Option<mpsc::Receiver<Vec<PathBuf>>>,
@@ -260,6 +282,8 @@ impl App {
             cursor: None,
             claude: None,
             show_settings: false,
+            devices_page: None,
+            devices: None,
             connecting: None,
             import: None,
             import_picker: None,
@@ -303,8 +327,12 @@ impl App {
         if let Some(root) = &self.vault {
             let ctx = self.ctx.clone();
             self.scanned = None;
+            self.devices = None;
             self.worker = Some(Worker::start(root.clone(), move || ctx.request_repaint()));
             self.send(Command::Search(self.search.clone()));
+            if let Some(settings) = self.settings.clone() {
+                self.send(Command::StartDevices(settings));
+            }
         }
     }
 
@@ -460,6 +488,20 @@ impl App {
             Action::CloseClaude => self.claude = None,
             Action::ShowSettings => self.show_settings = true,
             Action::CloseSettings => self.show_settings = false,
+            Action::ShowDevices => self.devices_page = Some(DevicesPage::default()),
+            Action::CloseDevices => {
+                self.devices_page = None;
+                self.send(Command::Devices(devices::Ask::EndPairing));
+            }
+            Action::DevicesTyped(code, address) => {
+                self.devices_page = Some(DevicesPage { code, address });
+            }
+            Action::Devices(ask) => {
+                if self.devices_page.is_some() {
+                    self.devices_page = Some(DevicesPage::default());
+                }
+                self.send(Command::Devices(ask));
+            }
             Action::Monitor(on) => {
                 monitor::set(on);
                 if let Some(settings) = self.settings.clone() {
@@ -759,6 +801,7 @@ impl App {
                 }
                 self.list();
             }
+            Reply::Devices(state) => self.take_devices(state),
             Reply::MonitorRemembered(Ok(())) => {}
             Reply::MonitorRemembered(Err(e)) => {
                 self.notice = Some(format!("Knowlify cannot remember this setting: {e}"));
@@ -814,6 +857,19 @@ impl App {
     fn remember_vault(&mut self) {
         if let Some(settings) = self.settings.clone() {
             self.send(Command::Remember(settings));
+        }
+    }
+
+    fn take_devices(&mut self, state: devices::State) {
+        let changes = |state: &devices::State| match state {
+            devices::State::On(status) => status.changes,
+            _ => 0,
+        };
+        let before = self.devices.as_ref().map_or(0, changes);
+        let has_new_notes = changes(&state) > before;
+        self.devices = Some(state);
+        if has_new_notes {
+            self.refresh();
         }
     }
 

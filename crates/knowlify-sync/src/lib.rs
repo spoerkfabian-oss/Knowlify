@@ -37,6 +37,9 @@ pub enum SyncError {
     /// The other device is busy with a third one.
     #[error("The other device is busy.")]
     Busy,
+    /// Another engine uses the same memory.
+    #[error("Another window of Knowlify is already exchanging the notes.")]
+    InUse,
 }
 
 impl From<snow::Error> for SyncError {

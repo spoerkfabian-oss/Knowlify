@@ -1,6 +1,7 @@
 //! Finds the other devices in the network and keeps the notes alike, on threads of its own.
 
 use std::collections::HashMap;
+use std::fs::{self, File, TryLockError as FileLockError};
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
@@ -142,7 +143,13 @@ struct Shared {
     /// The next beacon must not wait.
     hurry: AtomicBool,
     calls: AtomicUsize,
-    on_change: Box<dyn Fn() + Send + Sync>,
+    /// A look at the notes is planned already.
+    will_look: AtomicBool,
+    /// What the user was told last.
+    shown: Mutex<Option<Status>>,
+    on_change: Box<dyn Fn(Status) + Send + Sync>,
+    /// Locked as long as this is alive.
+    _alone: File,
 }
 
 /// A thread that crashed must not take the others along; everything locked stays valid at every step.
@@ -162,14 +169,23 @@ pub struct Engine {
 
 impl Engine {
     /// Begins. Keys, known devices and what is known about the notes are kept in `folder`, outside the vault.
-    /// `name` is what other devices show for this one. `on_change` is called from other threads each time
-    /// [`Self::status`] may have changed.
+    /// `name` is what other devices show for this one. `on_change` gets each new status, on other threads; it
+    /// must be quick and must not use the engine. Only one engine can use `folder` at a time.
     pub fn start(
         vault: Vault,
         folder: &Path,
         name: String,
-        on_change: impl Fn() + Send + Sync + 'static,
+        on_change: impl Fn(Status) + Send + Sync + 'static,
     ) -> Result<Self, SyncError> {
+        fs::create_dir_all(folder)?;
+        let alone = File::create(folder.join("in-use"))?;
+        match alone.try_lock() {
+            Ok(()) => {}
+            Err(FileLockError::WouldBlock) => return Err(SyncError::InUse),
+            // Where files cannot be locked, there is only one window anyway (Android).
+            Err(FileLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => {}
+            Err(FileLockError::Error(e)) => return Err(e.into()),
+        }
         let known = Known::open(folder)?;
         let keys = known.keys().clone();
         let id = name_of(keys.public());
@@ -192,7 +208,10 @@ impl Engine {
             is_stopped: AtomicBool::new(false),
             hurry: AtomicBool::new(true),
             calls: AtomicUsize::new(0),
+            will_look: AtomicBool::new(false),
+            shown: Mutex::default(),
             on_change: Box::new(on_change),
+            _alone: alone,
         });
         let listen = shared.clone();
         thread::spawn(move || listen.answer_calls(&listener));
@@ -205,10 +224,12 @@ impl Engine {
 
     /// A note was changed on this device: the others get it soon.
     pub fn note_changed(&self) {
-        let _ = self.shared.jobs.send(Job::Look);
+        if !self.shared.will_look.swap(true, Ordering::Relaxed) {
+            let _ = self.shared.jobs.send(Job::Look);
+        }
     }
 
-    /// Shows a new code (see [`Status::pairing`]) for five minutes.
+    /// Shows a new code (see [`Pairing::Showing`]) for five minutes.
     pub fn show_code(&self) -> Result<(), SyncError> {
         let code = new_code()?;
         let mut state = lock(&self.shared.state);
@@ -224,7 +245,8 @@ impl Engine {
     }
 
     /// The user typed the code that another device shows, and maybe where that is.
-    pub fn enter_code(&self, code: String, at: Option<&str>) {
+    pub fn enter_code(&self, code: &str, at: Option<&str>) {
+        let code = code.chars().filter(char::is_ascii_digit).collect();
         let at = at.map(str::trim).filter(|at| !at.is_empty());
         let place = at.and_then(address);
         let mut state = lock(&self.shared.state);
@@ -255,16 +277,14 @@ impl Engine {
         self.shared.tell();
         Ok(())
     }
-
-    /// How it stands.
-    pub fn status(&self) -> Status {
-        self.shared.status()
-    }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        // The lock: from now on `on_change` is not called any more.
+        let shown = lock(&self.shared.shown);
         self.shared.is_stopped.store(true, Ordering::Relaxed);
+        drop(shown);
         let _ = self.shared.jobs.send(Job::Stop);
         // Ends waiting for a call.
         let me = SocketAddr::from((Ipv4Addr::LOCALHOST, self.shared.port));
@@ -295,7 +315,17 @@ impl Shared {
     /// Tells the network and the user that something is new.
     fn tell(&self) {
         self.hurry.store(true, Ordering::Relaxed);
-        (self.on_change)();
+        self.show();
+    }
+
+    /// Tells the user what is new, if anything. Nothing else may be locked.
+    fn show(&self) {
+        let mut shown = lock(&self.shown);
+        let status = self.status();
+        if !self.is_stopped() && shown.as_ref() != Some(&status) {
+            *shown = Some(status.clone());
+            (self.on_change)(status);
+        }
     }
 
     fn status(&self) -> Status {
@@ -341,6 +371,8 @@ impl Shared {
             if self.hurry.swap(false, Ordering::Relaxed) || Instant::now() >= next {
                 next = Instant::now() + BEACON_EVERY;
                 self.send_beacons(socket);
+                // A device may have left, or a code may be too old.
+                self.show();
             }
             match socket.recv_from(&mut buffer) {
                 Ok((len, SocketAddr::V4(from))) => {
@@ -424,7 +456,7 @@ impl Shared {
         }
         drop(state);
         if is_due || !was_present {
-            (self.on_change)();
+            self.show();
         }
     }
 
@@ -449,6 +481,8 @@ impl Shared {
 
     /// Looks for changed notes and tells the others.
     fn look(&self) {
+        // Before looking: what changes from now on needs another look.
+        self.will_look.store(false, Ordering::Relaxed);
         let result = self.look_in(&mut lock(&self.store));
         if let Err(e) = result {
             self.show_problems(vec![e.to_string()]);
@@ -475,7 +509,7 @@ impl Shared {
         if state.problems != problems {
             state.problems = problems;
             drop(state);
-            (self.on_change)();
+            self.show();
         }
     }
 
@@ -668,7 +702,7 @@ impl Shared {
             }
         };
         lock(&self.state).busy.push(id.clone());
-        (self.on_change)();
+        self.show();
         let result = self.look_in(&mut store).and_then(|()| {
             let name = greet(&mut channel, &self.name, false)?;
             lock(&self.known).update(&id, |d| d.name = name)?;

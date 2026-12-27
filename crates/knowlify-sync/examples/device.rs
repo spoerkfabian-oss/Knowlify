@@ -16,24 +16,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let (tx, rx) = mpsc::channel();
     let vault = Vault::open(Path::new(notes))?;
-    let engine = Engine::start(vault, Path::new(memory), name.clone(), move || {
-        let _ = tx.send(());
+    let engine = Engine::start(vault, Path::new(memory), name.clone(), move |status| {
+        let _ = tx.send(status);
     })?;
     match rest {
         [show] if show == "show" => engine.show_code()?,
-        [code, at @ ..] => engine.enter_code(code.clone(), at.first().map(String::as_str)),
+        [code, at @ ..] => engine.enter_code(code, at.first().map(String::as_str)),
         [] => {}
     }
-    let mut last = None;
     loop {
-        // Also looks at the folder now and then, as if the user had saved something.
-        if rx.recv_timeout(Duration::from_secs(1)).is_err() {
-            engine.note_changed();
-        }
-        let status = engine.status();
-        if last.as_ref() != Some(&status) {
-            println!("{status:?}");
-            last = Some(status);
+        match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(status) => println!("{status:?}"),
+            // Looks at the folder now and then, as if the user had saved something.
+            Err(_) => engine.note_changed(),
         }
     }
 }

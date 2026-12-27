@@ -3,6 +3,8 @@
 pub mod app;
 pub mod claude;
 pub mod demo;
+pub mod devices;
+mod devices_page;
 pub mod look;
 pub mod monitor;
 pub mod pen_view;

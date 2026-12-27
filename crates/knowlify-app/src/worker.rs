@@ -6,8 +6,9 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::sync::Arc;
+use std::time::Duration;
 
 use knowlify_core::document::decode;
 use knowlify_core::index::{Index, Query};
@@ -19,10 +20,14 @@ use knowlify_core::vault::{FileStamp, ReadError, SaveError, Scan, ScanItem, Vaul
 use knowlify_core::settings;
 use trace_client::zone;
 
+use crate::devices::{self, Devices};
 use crate::monitor;
 
 /// While scanning, the visible list is refreshed after this many files.
 const REFRESH_EVERY: usize = 500;
+
+/// How often to see whether another window has stopped exchanging notes.
+const TRY_AGAIN: Duration = Duration::from_secs(3);
 
 /// Highest number tried for `Plan (copy 7).md`.
 const MAX_COPIES: u32 = 99;
@@ -69,6 +74,10 @@ pub enum Command {
     RememberMonitor(PathBuf, bool),
     /// Show the notes matching this search from now on.
     Search(String),
+    /// Exchange notes with other devices, if the user wants that; keys and so on are in this settings folder.
+    StartDevices(PathBuf),
+    /// Something about the other devices.
+    Devices(devices::Ask),
 }
 
 /// What the background thread reports.
@@ -105,6 +114,8 @@ pub enum Reply {
     /// Result of [`Command::Import`]: the file's name; the new note and what is missing in it, or
     /// why it did not work.
     Imported(String, Result<(NotePath, Losses), String>),
+    /// How it stands with the other devices.
+    Devices(devices::State),
     /// Result of [`Command::SaveCopy`]: the original note, the bytes, and the copy's name.
     Copied(NotePath, Arc<[u8]>, Result<NotePath, SaveError>),
 }
@@ -121,7 +132,7 @@ pub struct Worker {
 impl Worker {
     /// Starts the thread for the folder `root` and its first scan. `wake` is called after every
     /// reply.
-    pub fn start(root: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
+    pub fn start(root: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, commands) = mpsc::channel();
         let (replies, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -140,7 +151,8 @@ impl Worker {
                 search: String::new(),
                 scan: None,
                 scan_again: false,
-                reply: Box::new(reply),
+                devices: None,
+                reply: Arc::new(reply),
             }
             .run(&commands);
         });
@@ -183,7 +195,8 @@ struct State {
     scan: Option<Running>,
     /// A rescan was asked for while one was running.
     scan_again: bool,
-    reply: Box<dyn Fn(Reply)>,
+    devices: Option<Devices>,
+    reply: Arc<dyn Fn(Reply) + Send + Sync>,
 }
 
 impl State {
@@ -196,6 +209,15 @@ impl State {
                     Ok(command) => Some(command),
                     Err(TryRecvError::Empty) => None,
                     Err(TryRecvError::Disconnected) => return,
+                }
+            } else if self.devices.as_ref().is_some_and(Devices::is_waiting) {
+                match commands.recv_timeout(TRY_AGAIN) {
+                    Ok(command) => Some(command),
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.devices.iter_mut().for_each(Devices::try_again);
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
                 }
             } else {
                 match commands.recv() {
@@ -269,6 +291,16 @@ impl State {
                 self.search = search;
                 self.send_found();
             }
+            Command::StartDevices(settings) => {
+                let reply = self.reply.clone();
+                let report = move |state| reply(Reply::Devices(state));
+                self.devices = Some(Devices::start(settings, self.vault.clone(), report));
+            }
+            Command::Devices(ask) => {
+                if let Some(devices) = &mut self.devices {
+                    devices.handle(ask);
+                }
+            }
         }
     }
 
@@ -283,6 +315,9 @@ impl State {
         self.put(note, stamp, &bytes);
         if let Some(scan) = &mut self.scan {
             scan.seen.insert(note.clone());
+        }
+        if let Some(devices) = &self.devices {
+            devices.note_changed();
         }
         self.send_found();
         Ok(bytes)
@@ -411,7 +446,6 @@ impl State {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::time::Duration;
 
     use super::*;
 

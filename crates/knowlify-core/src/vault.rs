@@ -5,7 +5,7 @@ mod tidy;
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use crate::path::{NoteKind, NotePath};
@@ -25,6 +25,9 @@ const ID: &str = ".knowlify-id";
 
 /// Start of the names of temporary files. Hidden, so the scanner skips leftovers of a crash.
 const TEMP_PREFIX: &str = ".knowlify-";
+
+/// Locked while a note's file is compared and replaced: the window and the sync may save at the same time.
+static REPLACING: Mutex<()> = Mutex::new(());
 
 /// Time and size of a file; if both are unchanged, the file is taken as unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +214,8 @@ impl Vault {
         }
         let target = self.file(note);
         let temp = write_temp(&target, bytes, Some(meta.permissions())).map_err(SaveError::Io)?;
+        // Two threads that both found `base` in the file must not both replace it.
+        let _one_at_a_time = REPLACING.lock().unwrap_or_else(PoisonError::into_inner);
         replace(temp, &target, base, || {
             std::thread::sleep(std::time::Duration::from_millis(100));
         })?;
