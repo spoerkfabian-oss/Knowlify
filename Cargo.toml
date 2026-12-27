@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/knowlify-core", "crates/knowlify-app", "crates/knowlify-cli", "crates/knowlify-mobile"]
+members = ["crates/knowlify-core", "crates/knowlify-app", "crates/knowlify-cli", "crates/knowlify-mobile", "crates/knowlify-sync"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 knowlify-core = { path = "crates/knowlify-core" }
+knowlify-sync = { path = "crates/knowlify-sync" }
 anyhow = "1"
 thiserror = "2"
 tempfile = "3"

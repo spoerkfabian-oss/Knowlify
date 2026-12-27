@@ -174,6 +174,15 @@ impl Vault {
         self.rename(from.as_str(), to.as_str(), between.as_str())
     }
 
+    /// Removes the folder of `note` and those above it as long as they are empty.
+    pub fn remove_empty_folders(&self, note: &NotePath) {
+        let mut folder = note.folder();
+        // Fails for the first one with something in it.
+        while !folder.is_empty() && fs::remove_dir(self.full(folder)).is_ok() {
+            folder = folder.rsplit_once('/').map_or("", |(outer, _)| outer);
+        }
+    }
+
     /// Moves a note into the bin. `now` is in milliseconds since 1970.
     pub fn delete_note(&self, note: &NotePath, now: i64) -> Result<Deleted, MoveError> {
         for at in now..now.saturating_add(i64::from(MAX_COPIES)) {

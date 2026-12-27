@@ -20,6 +20,9 @@ const fn max_megabytes(kind: NoteKind) -> u64 {
     }
 }
 
+/// Hidden file with a random name for this vault, made by [`Vault::id`].
+const ID: &str = ".knowlify-id";
+
 /// Start of the names of temporary files. Hidden, so the scanner skips leftovers of a crash.
 const TEMP_PREFIX: &str = ".knowlify-";
 
@@ -236,6 +239,27 @@ impl Vault {
             Err(e) => return Err(SaveError::Io(e.error)),
         }
         finish(&target)
+    }
+
+    /// A name for this folder that stays with it: the content of a hidden file, `new` if there is none yet.
+    /// If the name is another one than before, or there is none, then this is not the folder it was, for
+    /// example because a drive is not connected, and missing notes were not deleted.
+    pub fn id(&self, new: &str) -> io::Result<String> {
+        let path = self.root.join(ID);
+        match fs::read_to_string(&path) {
+            Ok(id) if !id.trim().is_empty() => return Ok(id.trim().to_owned()),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let temp = write_temp(&path, new.as_bytes(), None)?;
+        temp.persist(&path).map_err(|e| e.error)?;
+        Ok(new.to_owned())
+    }
+
+    /// Whether the note's file is certainly not there, while the vault is.
+    pub fn is_gone(&self, note: &NotePath) -> bool {
+        matches!(self.look(note), Ok(Place::Free))
     }
 
     /// Walks through the vault, one item at a time.

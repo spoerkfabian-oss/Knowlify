@@ -1,0 +1,24 @@
+[package]
+name = "knowlify-sync"
+description = "Knowlify: keeps the notes of several devices in the same network alike"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+knowlify-core.workspace = true
+thiserror.workspace = true
+tempfile.workspace = true
+getrandom = { version = "0.3", features = ["std"] }
+if-addrs = "0.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+snow = { version = "0.10", default-features = false, features = ["std", "use-blake2", "use-chacha20poly1305", "use-curve25519", "use-getrandom"] }
+spake2 = "0.4"
+
+[lints]
+workspace = true

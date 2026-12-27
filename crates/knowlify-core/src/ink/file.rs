@@ -18,7 +18,7 @@ const VERSION: u32 = 1;
 const NOTE: &str = "note.json";
 
 /// Largest file.
-pub(crate) const MAX_FILE_MEGABYTES: u64 = 256;
+pub const MAX_FILE_MEGABYTES: u64 = 256;
 /// Largest text part (the note or one page), unpacked.
 const MAX_JSON: u64 = if cfg!(test) { 16 } else { 128 } * 1024 * 1024; // tests stay quick
 /// Largest sum of all parts, unpacked. Stops files made to fill the memory.
