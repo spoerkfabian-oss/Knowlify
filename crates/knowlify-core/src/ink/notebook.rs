@@ -1,7 +1,7 @@
 //! An open pen note: writing, erasing, undo and redo, and bringing two versions together.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::edit::{is_in_loop, Place};
@@ -188,8 +188,10 @@ impl Notebook {
         let top = items.last().map_or(i64::MIN, |i| i.at);
         let mut bodies = Vec::new();
         let mut new = Vec::new();
+        let there = items.iter().filter(|i| !i.body.is_erased());
+        let there: HashMap<Id, i64> = there.map(|i| (i.id.clone(), i.at)).collect();
         for (id, strokes) in replace {
-            let Some(old) = items.iter().find(|i| i.id == id && !i.body.is_erased()) else {
+            let Some(&at) = there.get(&id) else {
                 continue;
             };
             if strokes.len() == 1 {
@@ -198,11 +200,11 @@ impl Notebook {
                 continue;
             }
             // The same time keeps them between the same neighbours.
-            new.extend(strokes.into_iter().map(|s| (old.at, s)));
+            new.extend(strokes.into_iter().map(|s| (at, s)));
             bodies.push((id, Body::Erased(Extra::new())));
         }
         let above = now.max(top.saturating_add(1));
-        new.extend((above..).zip(add));
+        new.extend((0..).zip(add).map(|(i, s)| (above.saturating_add(i), s)));
         for (at, stroke) in new {
             let id = Id::random()?;
             // Appears when the step is done.
@@ -244,9 +246,14 @@ impl Notebook {
     /// Gives the step's items their content and returns the step that takes it back.
     fn swap(&mut self, mut step: Step) -> Step {
         if let Some(page) = self.content.pages.get_mut(&step.page) {
-            for (id, body) in &mut step.bodies {
-                if let Some(item) = page.items.iter_mut().find(|i| i.id == *id) {
-                    std::mem::swap(&mut item.body, body);
+            let mut bodies: HashMap<&Id, &mut Body> = step
+                .bodies
+                .iter_mut()
+                .map(|(id, body)| (&*id, body))
+                .collect();
+            for item in &mut page.items {
+                if let Some(body) = bodies.get_mut(&item.id) {
+                    std::mem::swap(&mut item.body, *body);
                     item.rev = item.rev.saturating_add(1);
                 }
             }

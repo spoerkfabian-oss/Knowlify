@@ -73,7 +73,8 @@
 - Pen notes: format in `ARCHITECTURE.md`. A stroke that is moved, scaled, recoloured or shortened stays the
   same item with a higher `rev`, so two devices changing it do not end up with two; one that is cut in two
   becomes new items at the old place in the order. Moving a stroke on one device and erasing it on the other
-  keeps it. Measured 2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
+  keeps it. Known: if a stroke is cut in two on both devices, or cut on one and moved on the other, the
+  pieces of both sides stay after merging; nothing is lost, but some ink is there twice. Measured 2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
   The tablet is slower, so saving must not happen on its UI thread.
 
 - Samsung Notes import: checked against eight notes of the owner (Tab S6 Lite; with photos, a PDF and a table)

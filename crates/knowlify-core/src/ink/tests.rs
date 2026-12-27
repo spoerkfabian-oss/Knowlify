@@ -314,6 +314,11 @@ fn measure_a_long_note() {
     let start = std::time::Instant::now();
     Notebook::from_bytes(&bytes).unwrap();
     println!("read: {:?}", start.elapsed());
+    let all = n.pages()[0].items();
+    let all = all.map(|i| (i.id.clone(), vec![line(0, 9)])).collect();
+    let start = std::time::Instant::now();
+    n.change(&p, all, vec![], 0).unwrap();
+    println!("change every stroke: {:?}", start.elapsed());
 }
 
 #[test]

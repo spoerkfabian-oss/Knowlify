@@ -34,7 +34,9 @@ fun withColor(own: List<Int>, color: Int): List<Int> =
 
 /** What was picked in the toolbar. Kept for the next note and the next start. */
 class PenCase(private val store: SharedPreferences) {
-    var tool by mutableStateOf(Tool.PEN)
+    /** Starts as the pen or marker used last; an eraser in hand would surprise. */
+    var tool by mutableStateOf(if (store.getBoolean("marker", false)) Tool.MARKER else Tool.PEN)
+        private set
     var pen by mutableStateOf(look("pen", COLORS.first()))
         private set
     var marker by mutableStateOf(look("marker", COLORS.last()))
@@ -52,11 +54,16 @@ class PenCase(private val store: SharedPreferences) {
 
     private fun look(key: String, color: Int) = PenLook(store.getInt("${key}_color", color), size("${key}_size"))
 
-    /** Pen or marker, whichever was used last. */
+    /** The marker if it is in hand, or else the pen. */
     val look: PenLook get() = if (tool == Tool.MARKER) marker else pen
 
     /** Width of the tool in hand. */
     val size: PenSize get() = if (tool == Tool.ERASER) eraserSize else look.size
+
+    fun pick(tool: Tool) {
+        this.tool = tool
+        if (tool == Tool.PEN || tool == Tool.MARKER) store.edit { putBoolean("marker", tool == Tool.MARKER) }
+    }
 
     fun pick(color: Int) = keep(look.copy(color = color))
 

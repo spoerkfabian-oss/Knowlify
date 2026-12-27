@@ -4,6 +4,7 @@
 //! Everything that touches files must be called from a background thread. The rest is quick and
 //! never waits for a running save.
 
+use std::collections::HashMap;
 use std::fmt::Display;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -423,8 +424,9 @@ impl Open {
         let mut change = PageChange::default();
         let pages = self.note.pages();
         if let Some(page) = pages.iter().find(|p| p.id == changed.page) {
+            let items: HashMap<&Id, &Item> = page.items().map(|i| (&i.id, i)).collect();
             for id in changed.items {
-                match page.item(&id) {
+                match items.get(&id) {
                     Some(item) => change.added.extend(pen_stroke(page, item)),
                     None => change.removed.push(id.as_str().to_owned()),
                 }
@@ -494,10 +496,11 @@ impl PenNote {
         let page = Id::try_from(page).map_err(failed)?;
         let mut open = lock(&self.open);
         let pages = open.note.pages();
-        let old = pages.iter().find(|p| p.id == page);
+        let old = pages.iter().filter(|p| p.id == page);
+        let old: HashMap<&Id, &Item> = old.flat_map(|p| p.items()).map(|i| (&i.id, i)).collect();
         let build = |new: PenStroke| {
             let id = Id::try_from(new.id.clone()).ok();
-            let item = id.and_then(|id| old?.item(&id));
+            let item = id.and_then(|id| old.get(&id));
             let mut stroke = plain_stroke(&new);
             // Keeps what a newer version wrote with the stroke.
             if let Some(Body::Stroke(from)) = item.map(|i| &i.body) {

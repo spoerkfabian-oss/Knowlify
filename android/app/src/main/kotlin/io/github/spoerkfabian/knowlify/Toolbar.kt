@@ -67,7 +67,7 @@ fun Toolbar(case: PenCase, dark: Boolean, hasSelection: Boolean, onSelection: ((
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (choice in Tool.entries) {
-                Choice(stringResource(label(choice)), case.tool == choice, { case.tool = choice }) {
+                Choice(stringResource(label(choice)), case.tool == choice, { case.pick(choice) }) {
                     Icon(painterResource(icon(choice)), null)
                 }
             }

@@ -20,7 +20,7 @@ fn distance(a: Place, b: Place) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// The eraser's way from one place to the next: everything closer than `radius` to it.
+/// The eraser's way from one place to the next. It takes ink whose edge is closer than `radius` to it.
 #[derive(Debug, Clone, Copy)]
 pub struct Rubber {
     /// Where the way begins.
@@ -53,6 +53,13 @@ impl Rubber {
 
     /// What is left of `stroke`, in pieces; `None` if it is not touched.
     pub fn cut(&self, stroke: &Stroke) -> Option<Vec<Stroke>> {
+        // The ends of the pieces are drawn half a width longer, so the gap is as wide as the eraser.
+        let radius = self.radius + stroke.width as f32 / 2.0;
+        Rubber { radius, ..*self }.cut_middle(stroke)
+    }
+
+    /// The same for the line in the middle of the stroke.
+    fn cut_middle(&self, stroke: &Stroke) -> Option<Vec<Stroke>> {
         let first = stroke.points.first()?;
         let mut touched = self.touches(place(first));
         if stroke.points.len() == 1 {
@@ -200,8 +207,19 @@ mod tests {
     }
 
     fn rubber(from: Place, to: Place) -> Rubber {
-        let radius = 100.0;
+        // With half the width of `line` 100 from the middle of the stroke.
+        let radius = 70.0;
         Rubber { from, to, radius }
+    }
+
+    #[test]
+    fn a_wide_marker_is_cut_at_its_edge() {
+        let mut stroke = line(&[[0, 0], [2000, 0]]);
+        stroke.width = 600;
+        let edge = |y| rubber([1000.0, y], [1000.0, y]).cut(&stroke);
+        assert_eq!(edge(371.0), None);
+        assert_eq!(ends(&edge(300.0).unwrap()).len(), 2);
+        assert_eq!(ends(&edge(0.0).unwrap()), [(0, 629), (1371, 2000)]);
     }
 
     fn ends(pieces: &[Stroke]) -> Vec<(i32, i32)> {
