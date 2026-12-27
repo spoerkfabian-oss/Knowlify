@@ -177,6 +177,45 @@ impl NotePath {
     }
 }
 
+/// A folder inside the vault, never the vault itself; parts separated by `/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderPath(String);
+
+impl FolderPath {
+    /// The folder `name`, with the same rules as for a new note.
+    pub fn new(name: &str) -> Result<Self, PathError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(PathError::Empty);
+        }
+        let note = NotePath::for_new(&format!("{name}/x"), NoteKind::Text)?;
+        Ok(FolderPath(note.folder().to_owned()))
+    }
+
+    /// A folder that is there already, whatever it is called.
+    pub fn existing(name: &str) -> Result<Self, PathError> {
+        let note = NotePath::existing(&format!("{name}/x.md"))?;
+        Ok(FolderPath(note.folder().to_owned()))
+    }
+
+    /// The path with `/` between folders.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether this is somewhere below `other`.
+    pub fn is_inside(&self, other: &FolderPath) -> bool {
+        let rest = self.0.strip_prefix(&other.0);
+        rest.is_some_and(|rest| rest.starts_with('/'))
+    }
+}
+
+impl fmt::Display for FolderPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 impl fmt::Display for NotePath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -236,6 +275,24 @@ mod tests {
         }
         assert!(text("Console").is_ok());
         assert!(text("COM10").is_ok());
+    }
+
+    #[test]
+    fn folder_names_follow_the_same_rules() {
+        assert_eq!(FolderPath::new(" a/b.md ").unwrap().as_str(), "a/b.md");
+        assert_eq!(FolderPath::new(""), Err(PathError::Empty));
+        for bad in ["..", "a/../..", "/a", "a/"] {
+            assert_eq!(FolderPath::new(bad), Err(PathError::Outside), "{bad}");
+            assert_eq!(FolderPath::existing(bad), Err(PathError::Outside), "{bad}");
+        }
+        assert!(FolderPath::new(".bin").is_err());
+        assert!(FolderPath::existing("a#b").is_ok());
+        let (a, ab) = (
+            FolderPath::new("a").unwrap(),
+            FolderPath::new("ab").unwrap(),
+        );
+        assert!(!ab.is_inside(&a) && !a.is_inside(&a));
+        assert!(FolderPath::new("a/b").unwrap().is_inside(&a));
     }
 
     #[test]

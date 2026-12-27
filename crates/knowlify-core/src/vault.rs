@@ -1,5 +1,7 @@
 //! The folder with the notes. The only code that reads and writes notes on disk.
 
+mod tidy;
+
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -7,6 +9,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::path::{NoteKind, NotePath};
+
+pub use tidy::{Deleted, MoveError, BIN_TIME};
 
 /// Notes larger than this many megabytes are listed, but not opened or searched.
 const fn max_megabytes(kind: NoteKind) -> u64 {
@@ -133,9 +137,14 @@ impl Vault {
 
     /// Looks at the note's file and its folders without following links.
     fn look(&self, note: &NotePath) -> io::Result<Place> {
+        self.look_at(note.as_str())
+    }
+
+    /// The same for anything in the vault, parts separated by `/`.
+    fn look_at(&self, relative: &str) -> io::Result<Place> {
         let mut path = self.root.clone();
         let mut last = None;
-        for part in note.as_str().split('/') {
+        for part in relative.split('/') {
             path.push(part);
             match fs::symlink_metadata(&path) {
                 Ok(meta) if meta.is_symlink() => return Ok(Place::Link),
