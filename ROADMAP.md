@@ -92,13 +92,33 @@ edits the same notes. Both use `knowlify-core`.
 ### T3 – Android app for the Tab S6 Lite
 - [ ] Pen with pressure and little delay; palm on the screen does not write; eraser, colours, marker
 - [ ] Typed text, images and PDF pages to write on; searching handwriting
-- [ ] Note list, search, folders; installable `.apk` (built, being tried on a simulated tablet)
+- [ ] Note list, search, folders; installable `.apk` (sent to the owner on 2026-12-27; not tried on the real tablet yet)
 
 ### T4 – Automatic sync between tablet, Zorin and Windows
 - [ ] Directly between the devices in the same Wi-Fi: no account, no cloud
 - [ ] Changes on two devices at once never lose text or strokes (keep both)
 
+## Samsung Notes features (list the owner sent on 2026-12-26)
+
+The owner wants all of them except audio (decided on 2026-12-23). Order: what is used daily comes first. Knowlify's own words
+and icons, not Samsung's.
+
+| Area | Works (tablet) | Block A – daily use | Block B – more tools | Block C – big or unclear |
+|---|---|---|---|---|
+| Pens | pressure pen, marker, 3 widths, 5 colours, stroke eraser, pen button erases | area eraser, "marker only" eraser, any colour, saved favourite pens, lasso (move, scale, copy, recolour, delete) | fountain pen, calligraphy, pencil with tilt, ballpoint, straight marker, mosaic pen, pipette, laser pointer | |
+| Shapes, text | typed text is shown | type text on the page, check lists | held shapes snap, bold/italic/lists, writing pad with magnifier, straighten lines | handwriting to text, solving sums |
+| Pages, PDF | all pages, pictures and PDFs shown, writing on PDFs | add, move, delete pages; paper (ruled, grid, dots, colour); insert pictures and PDFs | tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
+| Notes | tiles, folders, search in titles, dark mode | rename, move, delete with a 30-day bin, pin, make folders, reading mode | tags, folder colours, sorting, export as PDF, picture and text, share | search in handwriting, lock with password, export to Word and PowerPoint |
+| Devices | | | | sync in the same Wi-Fi (T4, promised, comes right after block A) |
+
+Not possible, or only in another way (to be told to the owner, not dropped silently): writing on the switched-off
+screen and Samsung's cloud belong to Samsung's own app; the "Galaxy AI" helpers need an AI service (on the PC,
+Claude Code can already read and write text notes); working on one note at the same time over the internet needs a
+server, and the owner chose sync without account or cloud.
+
 ## Wishes, not planned yet
 Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed with the owner before work starts.
 - Look at older versions of a note and bring one back (where they are stored is a file format decision)
 - Own window buttons like Musiton's (`crates/musiton-ui/src/window_bar.rs` there)
+- A well-made page to learn from, like a small book, with everything important
+- More, finer and more varied settings
