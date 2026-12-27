@@ -182,6 +182,12 @@ impl Notebook {
             .collect()
     }
 
+    /// What is on a page, also if that was thrown away.
+    pub fn item(&self, page: &Id, id: &str) -> Option<&Item> {
+        let mut items = self.content.pages.get(page)?.items();
+        items.find(|i| i.id.as_str() == id)
+    }
+
     fn page_mut(&mut self, page: &Id) -> Result<&mut Page, InkError> {
         self.content.pages.get_mut(page).ok_or(InkError::NoPage)
     }
@@ -526,10 +532,10 @@ impl Notebook {
                         let rev = old.rev.max(entry.rev).saturating_add(1);
                         old.deleted = false;
                         entry.deleted = false;
-                        old.pos = if entry.rev > old.rev {
-                            entry.pos
-                        } else {
-                            old.pos
+                        old.pos = match entry.rev.cmp(&old.rev) {
+                            Ordering::Greater => entry.pos,
+                            Ordering::Less => old.pos,
+                            Ordering::Equal => old.pos.max(entry.pos),
                         };
                         (old.rev, entry.rev) = (rev, rev);
                         entry.pos = old.pos;

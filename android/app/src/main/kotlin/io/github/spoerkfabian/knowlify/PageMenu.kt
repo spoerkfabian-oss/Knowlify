@@ -95,6 +95,8 @@ fun PageMenu(view: PenView) {
             confirmButton = {
                 TextButton({
                     deleting = null
+                    // A note has at least one page: an empty one takes the place of the last.
+                    if (view.sheet.pages.size == 1) view.change { insertPage(page.id, System.currentTimeMillis()) }
                     view.change { deletePage(page.id) }
                 }) { Text(stringResource(R.string.delete)) }
             },

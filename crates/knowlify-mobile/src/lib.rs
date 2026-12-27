@@ -598,9 +598,7 @@ impl PenNote {
     ) -> Result<PageChange, Problem> {
         let page = id_of(page)?;
         self.edit_pages(|note| {
-            let pages = note.pages();
-            let items = pages.iter().filter(|p| p.id == page);
-            let old = items.flat_map(|p| p.items()).find(|i| i.id.as_str() == id);
+            let old = note.item(&page, &id);
             let body: Vec<Body> = new(old.map(|i| &i.body)).into_iter().collect();
             match old.map(|i| i.id.clone()) {
                 Some(id) => note.change(&page, vec![(id, body)], Vec::new(), now),
@@ -1184,6 +1182,12 @@ mod tests {
         let change = note.put_text(first.id.clone(), text.clone(), 5).unwrap();
         text.id.clone_from(&change.items[0]);
         text.text = "Brot".into();
+        note.put_text(first.id.clone(), text.clone(), 6).unwrap();
+        assert_eq!(note.pages()[0].texts, std::slice::from_ref(&text));
+        // Another device deleted the page while the text was being changed.
+        note.insert_page(first.id.clone(), 6).unwrap();
+        note.delete_page(first.id.clone()).unwrap();
+        text.text = "Salz".into();
         note.put_text(first.id.clone(), text.clone(), 6).unwrap();
         assert_eq!(note.pages()[0].texts, std::slice::from_ref(&text));
         text.text = " ".into();

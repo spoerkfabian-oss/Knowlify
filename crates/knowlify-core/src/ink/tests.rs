@@ -560,6 +560,23 @@ fn a_deleted_page_comes_back_when_written_on() {
 }
 
 #[test]
+fn a_page_deleted_here_and_moved_there_is_in_the_same_place_on_both() {
+    let first = vec![titled("a"), titled("b"), titled("c")];
+    let mut here = Notebook::from_pages(first, BTreeMap::new(), 1).unwrap();
+    let mut there = reopen(&here);
+    let b = page_called(&here, "b");
+    here.delete_page(&b).unwrap();
+    let c = page_called(&there, "c");
+    there.move_page(&b, Some(&c)).unwrap();
+    there.add_stroke(&b, line(0, 9), 5).unwrap();
+    let old = reopen(&here);
+    here.merge(reopen(&there));
+    there.merge(old);
+    assert_eq!(here.to_bytes().unwrap(), there.to_bytes().unwrap());
+    assert_eq!(here.pages()[2].id, b);
+}
+
+#[test]
 fn the_newest_paper_wins_on_both_devices() {
     let mut here = Notebook::new().unwrap();
     let p = first_page(&here);
