@@ -1,37 +1,64 @@
 //! An open pen note: writing, erasing, undo and redo, and bringing two versions together.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::edit::{is_in_loop, Place};
-use super::file::{Content, Head, InkError, PageEntry};
+use super::file::{media_name, Content, Head, InkError, PageEntry};
 use super::model::{Background, Body, Extra, Id, Item, Page, Stroke};
 
 /// Undo steps kept.
 const MAX_STEPS: usize = 1000;
 
-/// One change: these items of a page had this content before. Doing it swaps them.
+/// Free places between two pages, so that a new one between them changes no other.
+const PAGE_GAP: i64 = 1 << 20;
+
+/// One change. Doing it swaps what it holds with what is there, and so makes the way back.
 #[derive(Debug, Clone, PartialEq)]
-struct Step {
-    page: Id,
-    bodies: Vec<(Id, Body)>,
+enum Step {
+    /// Items of a page and their content.
+    Items { page: Id, bodies: Vec<(Id, Body)> },
+    /// Pages with their place and whether they are deleted.
+    Pages(Vec<(Id, i64, bool)>),
+    /// Pages with their paper.
+    Paper(Vec<(Id, Background)>),
 }
 
-/// What undo or redo changed.
+/// What a change did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Changed {
-    /// The page.
-    pub page: Id,
-    /// The items that appeared or disappeared.
-    pub items: Vec<Id>,
+pub enum Changed {
+    /// Strokes appeared, disappeared or changed.
+    Strokes {
+        /// Their page.
+        page: Id,
+        /// The strokes.
+        items: Vec<Id>,
+    },
+    /// Pages, their paper, or something else than strokes. Everything must be shown anew.
+    Pages,
 }
 
 impl Step {
-    fn changed(&self) -> Changed {
-        Changed {
-            page: self.page.clone(),
-            items: self.bodies.iter().map(|(id, _)| id.clone()).collect(),
+    /// What this step did, if it is the way back.
+    fn changed(&self, content: &Content) -> Changed {
+        let Step::Items { page, bodies } = self else {
+            return Changed::Pages;
+        };
+        let is_ink = |body: &Body| matches!(body, Body::Stroke(_) | Body::Erased(_));
+        let items: HashSet<&Id> = bodies.iter().map(|(id, _)| id).collect();
+        let now = content.pages.get(page).map(|p| p.items.as_slice());
+        let mut now = now
+            .unwrap_or_default()
+            .iter()
+            .filter(|i| items.contains(&i.id));
+        if bodies.iter().all(|(_, body)| is_ink(body)) && now.all(|i| is_ink(&i.body)) {
+            Changed::Strokes {
+                page: page.clone(),
+                items: bodies.iter().map(|(id, _)| id.clone()).collect(),
+            }
+        } else {
+            Changed::Pages
         }
     }
 }
@@ -57,6 +84,25 @@ pub struct NewPage {
     pub items: Vec<Body>,
 }
 
+impl NewPage {
+    /// The page, made at the time `at`.
+    fn make(self, at: i64) -> Result<Page, InkError> {
+        let mut page = Page::endless(Id::random()?);
+        page.width = self.width;
+        page.height = self.height;
+        page.background = self.background;
+        for (above, body) in (0..).zip(self.items) {
+            page.items.push(Item {
+                id: Id::random()?,
+                rev: 1,
+                at: at.saturating_add(above),
+                body,
+            });
+        }
+        Ok(page)
+    }
+}
+
 impl Notebook {
     /// A new note with these pages, made at the time `at` (milliseconds since 1970). `media` are the
     /// pictures and PDFs by their [`super::media_name`].
@@ -68,18 +114,7 @@ impl Notebook {
         let mut head = Head::new(Id::random()?);
         let mut made = BTreeMap::new();
         for (pos, new) in (0..).zip(pages) {
-            let mut page = Page::endless(Id::random()?);
-            page.width = new.width;
-            page.height = new.height;
-            page.background = new.background;
-            for (above, body) in (0..).zip(new.items) {
-                page.items.push(Item {
-                    id: Id::random()?,
-                    rev: 1,
-                    at: at.saturating_add(above),
-                    body,
-                });
-            }
+            let page = new.make(at)?;
             head.pages.push(PageEntry {
                 id: page.id.clone(),
                 pos,
@@ -138,15 +173,8 @@ impl Notebook {
 
     /// The pages in order.
     pub fn pages(&self) -> Vec<&Page> {
-        let mut list: Vec<&PageEntry> = self
-            .content
-            .head
-            .pages
-            .iter()
-            .filter(|e| !e.deleted)
-            .collect();
-        list.sort_by_key(|e| (e.pos, &e.id));
-        list.into_iter()
+        let entries = self.entries().into_iter();
+        entries
             .filter_map(|e| self.content.pages.get(&e.id))
             .collect()
     }
@@ -167,21 +195,145 @@ impl Notebook {
             at: now.max(top.saturating_add(1)),
             body: Body::Stroke(Arc::new(stroke)),
         });
-        self.remember(Step {
+        self.remember(Step::Items {
             page: page.clone(),
             bodies: vec![(id.clone(), Body::Erased(Extra::new()))],
         });
         Ok(id)
     }
 
-    /// Changes strokes in one undo step: puts others in the place of some (none = erased) and `add` on
-    /// top of the page. A stroke replaced by exactly one stays the same item, so that two devices
-    /// changing it do not end up with two. Strokes already gone stay gone. `None` if nothing changed.
+    /// Does a step that was not done before.
+    fn act(&mut self, step: Step) -> Changed {
+        let back = self.swap(step);
+        let changed = back.changed(&self.content);
+        self.remember(back);
+        changed
+    }
+
+    /// The entries of the pages that are there, in order.
+    fn entries(&self) -> Vec<&PageEntry> {
+        let head = self.content.head.pages.iter();
+        let mut list: Vec<_> = head
+            .filter(|e| !e.deleted && self.content.pages.contains_key(&e.id))
+            .collect();
+        list.sort_by_key(|e| (e.pos, &e.id));
+        list
+    }
+
+    /// The place for `count` pages before the page number `index`; `None` if there is no room.
+    fn room(entries: &[&PageEntry], index: usize, count: usize) -> Option<Vec<i64>> {
+        let count = i64::try_from(count).ok()?;
+        let before = index.checked_sub(1).and_then(|i| entries.get(i));
+        let (first, step) = match (before, entries.get(index)) {
+            (Some(a), Some(b)) => {
+                let step = b.pos.checked_sub(a.pos)? / (count + 1);
+                (a.pos.checked_add(step)?, step)
+            }
+            (Some(a), None) => (a.pos.checked_add(PAGE_GAP)?, PAGE_GAP),
+            (None, Some(b)) => (b.pos.checked_sub(PAGE_GAP.checked_mul(count)?)?, PAGE_GAP),
+            (None, None) => (0, PAGE_GAP),
+        };
+        first.checked_add(step.checked_mul(count)?)?;
+        (step > 0).then(|| (0..count).map(|i| first + i * step).collect())
+    }
+
+    /// Puts pages between the page `after` and the next one (`None` = at the beginning).
+    fn place(&mut self, after: Option<&Id>, ids: Vec<Id>) -> Changed {
+        let entries = self.entries();
+        let others: Vec<_> = entries
+            .into_iter()
+            .filter(|e| !ids.contains(&e.id))
+            .collect();
+        let index = after.and_then(|after| others.iter().position(|e| e.id == *after));
+        let index = index.map_or(0, |i| i + 1);
+        let step = match Self::room(&others, index, ids.len()) {
+            Some(places) => ids
+                .into_iter()
+                .zip(places)
+                .map(|(id, pos)| (id, pos, false))
+                .collect(),
+            None => {
+                let mut order: Vec<Id> = others.iter().map(|e| e.id.clone()).collect();
+                order.splice(index..index, ids);
+                let places = (0..).step_by(PAGE_GAP as usize);
+                order
+                    .into_iter()
+                    .zip(places)
+                    .map(|(id, pos)| (id, pos, false))
+                    .collect()
+            }
+        };
+        self.act(Step::Pages(step))
+    }
+
+    /// Puts new pages behind the page `after` (`None` = at the beginning), in one undo step. `now` is in
+    /// milliseconds since 1970.
+    pub fn insert_pages(
+        &mut self,
+        after: Option<&Id>,
+        pages: Vec<NewPage>,
+        now: i64,
+    ) -> Result<Changed, InkError> {
+        let mut made = Vec::new();
+        for new in pages {
+            made.push(new.make(now)?);
+        }
+        let ids: Vec<Id> = made.iter().map(|p| p.id.clone()).collect();
+        for page in made {
+            self.content.head.pages.push(PageEntry {
+                id: page.id.clone(),
+                pos: 0,
+                rev: 0,
+                // Appears when the step is done.
+                deleted: true,
+                extra: serde_json::Map::new(),
+            });
+            self.content.pages.insert(page.id.clone(), page);
+        }
+        Ok(self.place(after, ids))
+    }
+
+    /// Moves a page behind the page `after` (`None` = to the beginning).
+    pub fn move_page(&mut self, page: &Id, after: Option<&Id>) -> Option<Changed> {
+        let is_there = self.entries().iter().any(|e| e.id == *page);
+        (is_there && after != Some(page)).then(|| self.place(after, vec![page.clone()]))
+    }
+
+    /// Throws a page away. The last one stays: a note has at least one page.
+    pub fn delete_page(&mut self, page: &Id) -> Option<Changed> {
+        let entries = self.entries();
+        let entry = entries.iter().find(|e| e.id == *page)?;
+        let step = Step::Pages(vec![(page.clone(), entry.pos, true)]);
+        (entries.len() > 1).then(|| self.act(step))
+    }
+
+    /// Gives these pages another paper.
+    pub fn set_paper(&mut self, pages: &[Id], paper: &Background) -> Option<Changed> {
+        let differs =
+            |p: &Page| (&p.background.kind, p.background.spacing) != (&paper.kind, paper.spacing);
+        let old = pages.iter().filter_map(|id| self.content.pages.get(id));
+        let step: Vec<_> = old
+            .filter(|p| differs(p))
+            .map(|p| (p.id.clone(), paper.clone()))
+            .collect();
+        (!step.is_empty()).then(|| self.act(Step::Paper(step)))
+    }
+
+    /// Adds a picture or PDF for a [`super::Picture`] and returns its name there.
+    pub fn add_media(&mut self, data: Arc<[u8]>) -> Option<String> {
+        let name = media_name(&data)?;
+        self.content.other.entry(name.clone()).or_insert(data);
+        Some(name)
+    }
+
+    /// Changes items in one undo step: puts others in the place of some (none = erased) and `add` on
+    /// top of the page. An item replaced by exactly one stays the same item, so that two devices
+    /// changing it do not end up with two. Items already gone stay gone. `None` if nothing changed.
     pub fn change(
         &mut self,
         page: &Id,
-        replace: Vec<(Id, Vec<Stroke>)>,
-        add: Vec<Stroke>,
+        replace: Vec<(Id, Vec<Body>)>,
+        add: Vec<Body>,
         now: i64,
     ) -> Result<Option<Changed>, InkError> {
         let items = &mut self.page_mut(page)?.items;
@@ -190,22 +342,21 @@ impl Notebook {
         let mut new = Vec::new();
         let there = items.iter().filter(|i| !i.body.is_erased());
         let there: HashMap<Id, i64> = there.map(|i| (i.id.clone(), i.at)).collect();
-        for (id, strokes) in replace {
+        for (id, mut others) in replace {
             let Some(&at) = there.get(&id) else {
                 continue;
             };
-            if strokes.len() == 1 {
-                let bodies_now = strokes.into_iter().map(|s| Body::Stroke(Arc::new(s)));
-                bodies.extend(bodies_now.map(|body| (id.clone(), body)));
+            if others.len() == 1 {
+                bodies.extend(others.pop().map(|body| (id, body)));
                 continue;
             }
             // The same time keeps them between the same neighbours.
-            new.extend(strokes.into_iter().map(|s| (at, s)));
+            new.extend(others.into_iter().map(|b| (at, b)));
             bodies.push((id, Body::Erased(Extra::new())));
         }
         let above = now.max(top.saturating_add(1));
-        new.extend((0..).zip(add).map(|(i, s)| (above.saturating_add(i), s)));
-        for (at, stroke) in new {
+        new.extend((0..).zip(add).map(|(i, b)| (above.saturating_add(i), b)));
+        for (at, body) in new {
             let id = Id::random()?;
             // Appears when the step is done.
             items.push(Item {
@@ -214,17 +365,14 @@ impl Notebook {
                 at,
                 body: Body::Erased(Extra::new()),
             });
-            bodies.push((id, Body::Stroke(Arc::new(stroke))));
+            bodies.push((id, body));
         }
         items.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
         if bodies.is_empty() {
             return Ok(None);
         }
         let page = page.clone();
-        let back = self.swap(Step { page, bodies });
-        let changed = back.changed();
-        self.remember(back);
-        Ok(Some(changed))
+        Ok(Some(self.act(Step::Items { page, bodies })))
     }
 
     /// The strokes of `page` that a loop drawn along `way` takes: those with half of their points in it.
@@ -243,18 +391,36 @@ impl Notebook {
         }
     }
 
-    /// Gives the step's items their content and returns the step that takes it back.
+    /// Does the step and returns the one that takes it back.
     fn swap(&mut self, mut step: Step) -> Step {
-        if let Some(page) = self.content.pages.get_mut(&step.page) {
-            let mut bodies: HashMap<&Id, &mut Body> = step
-                .bodies
-                .iter_mut()
-                .map(|(id, body)| (&*id, body))
-                .collect();
-            for item in &mut page.items {
-                if let Some(body) = bodies.get_mut(&item.id) {
-                    std::mem::swap(&mut item.body, *body);
-                    item.rev = item.rev.saturating_add(1);
+        let content = &mut self.content;
+        match &mut step {
+            Step::Items { page, bodies } => {
+                let mut bodies: HashMap<&Id, &mut Body> =
+                    bodies.iter_mut().map(|(id, body)| (&*id, body)).collect();
+                let items = content.pages.get_mut(page).map(|p| &mut p.items);
+                for item in items.into_iter().flatten() {
+                    if let Some(body) = bodies.get_mut(&item.id) {
+                        std::mem::swap(&mut item.body, *body);
+                        item.rev = item.rev.saturating_add(1);
+                    }
+                }
+            }
+            Step::Pages(pages) => {
+                for (id, pos, deleted) in pages {
+                    if let Some(entry) = content.head.pages.iter_mut().find(|e| e.id == *id) {
+                        std::mem::swap(&mut entry.pos, pos);
+                        std::mem::swap(&mut entry.deleted, deleted);
+                        entry.rev = entry.rev.saturating_add(1);
+                    }
+                }
+            }
+            Step::Paper(pages) => {
+                for (id, paper) in pages {
+                    if let Some(page) = content.pages.get_mut(id) {
+                        std::mem::swap(&mut page.background, paper);
+                        page.background.rev = paper.rev.saturating_add(1);
+                    }
                 }
             }
         }
@@ -265,7 +431,7 @@ impl Notebook {
     pub fn undo(&mut self) -> Option<Changed> {
         let step = self.undo.pop()?;
         let back = self.swap(step);
-        let changed = back.changed();
+        let changed = back.changed(&self.content);
         self.redo.push(back);
         Some(changed)
     }
@@ -274,7 +440,7 @@ impl Notebook {
     pub fn redo(&mut self) -> Option<Changed> {
         let step = self.redo.pop()?;
         let back = self.swap(step);
-        let changed = back.changed();
+        let changed = back.changed(&self.content);
         self.undo.push(back);
         Some(changed)
     }
@@ -385,7 +551,7 @@ fn merge_page(mine: &mut Page, theirs: Page) {
         }
     }
     (mine.width, mine.height) = (mine.width, mine.height).max((theirs.width, theirs.height));
-    let paper = |b: &Background| (b.kind.clone(), b.spacing);
+    let paper = |b: &Background| (b.rev, b.kind.clone(), b.spacing);
     match paper(&theirs.background).cmp(&paper(&mine.background)) {
         Ordering::Greater => mine.background = theirs.background,
         Ordering::Less => {}

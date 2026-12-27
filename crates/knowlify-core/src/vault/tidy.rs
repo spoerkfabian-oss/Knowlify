@@ -13,8 +13,17 @@ use crate::path::{FolderPath, NoteKind, NotePath};
 /// scanner skips them.
 const BIN: &str = ".knowlify-bin";
 
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
 /// How long deleted notes are kept, in milliseconds.
-pub const BIN_TIME: i64 = 30 * 24 * 60 * 60 * 1000;
+pub const BIN_TIME: i64 = 30 * DAY;
+
+/// Notes are deleted for good only after they were seen to be too old on this many different days. So a
+/// clock that was wrong for a while, when deleting or later, costs no note.
+const EXPIRED_DAYS: usize = 7;
+
+/// Empty hidden file in a folder of the bin for each such day: `.expired-<days since 1970>`.
+const EXPIRED: &str = ".expired-";
 
 /// Highest number tried for `Plan (copy 7).md`.
 const MAX_COPIES: u32 = 99;
@@ -54,6 +63,31 @@ pub struct Deleted {
 impl Deleted {
     fn in_bin(&self) -> String {
         format!("{BIN}/{}/{}", self.at, self.was)
+    }
+}
+
+/// Looks at a folder of the bin made at the time `at`.
+fn clean(at: i64, folder: &Path, now: i64) -> io::Result<()> {
+    let is_old = now.saturating_sub(at) >= BIN_TIME;
+    let mut days = 0;
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|n| n.starts_with(EXPIRED)) {
+            if is_old {
+                days += 1;
+            } else {
+                // The clock was wrong then or is wrong now.
+                fs::remove_file(entry.path())?;
+            }
+        }
+    }
+    if days >= EXPIRED_DAYS {
+        fs::remove_dir_all(folder)
+    } else if is_old {
+        fs::File::create(folder.join(format!("{EXPIRED}{}", now / DAY))).map(drop)
+    } else {
+        Ok(())
     }
 }
 
@@ -203,14 +237,24 @@ impl Vault {
         Err(MoveError::Taken(note.was.as_str().to_owned()))
     }
 
-    /// Deletes what was put into the bin at the time `until` or before, for good.
-    pub fn empty_bin(&self, until: i64) -> io::Result<()> {
-        for (at, path) in self.bin_folders()? {
-            if at <= until {
-                fs::remove_dir_all(path)?;
-            }
+    /// Deletes everything in the bin for good.
+    pub fn empty_bin(&self) -> io::Result<()> {
+        for (_, path) in self.bin_folders()? {
+            fs::remove_dir_all(path)?;
         }
         Ok(())
+    }
+
+    /// Deletes for good what has been in the bin for longer than [`BIN_TIME`], as seen on several days. To be
+    /// called about once a day. What cannot be deleted stays for the next time.
+    pub fn clean_bin(&self, now: i64) -> io::Result<()> {
+        let mut result = Ok(());
+        for (at, path) in self.bin_folders()? {
+            if let Err(e) = clean(at, &path, now) {
+                result = Err(e);
+            }
+        }
+        result
     }
 
     /// All folders, also empty ones, but no hidden ones and no links.
@@ -381,9 +425,9 @@ mod tests {
         assert_eq!(back, note("x/a (copy).md"));
         assert!(vault.restore_note(&bin[2]).is_err());
 
-        vault.empty_bin(101).unwrap();
-        assert_eq!(vault.deleted_notes().unwrap(), bin[..1]);
         vault.restore_note(&bin[0]).unwrap();
+        vault.empty_bin().unwrap();
+        assert_eq!(vault.deleted_notes().unwrap(), []);
         let now = [
             ("b.md", "b.md"),
             ("x/a (copy).md", "x/a.md"),
@@ -392,6 +436,29 @@ mod tests {
         assert_eq!(all(&vault), pairs(&now));
         dir.close().unwrap();
         assert!(vault.delete_note(&note("b.md"), 1).is_err());
+    }
+
+    #[test]
+    fn a_wrong_clock_costs_no_note() {
+        let (_dir, vault) = vault(&["a.md", "b.md"]);
+        let count = |now| {
+            vault.clean_bin(now).unwrap();
+            vault.clean_bin(now + 5).unwrap();
+            vault.deleted_notes().unwrap().len()
+        };
+        let today = 1000 * DAY;
+        vault.delete_note(&note("a.md"), 5).unwrap(); // a clock without battery
+        vault.delete_note(&note("b.md"), today).unwrap();
+        assert_eq!(count(today), 2);
+        assert_eq!(count(9000 * DAY), 2, "a clock far ahead");
+        for day in 1..5 {
+            assert_eq!(count(today + day * DAY), 2);
+        }
+        assert_eq!(count(today + 7 * DAY), 1, "seen on seven days");
+        for day in 30..36 {
+            assert_eq!(count(today + day * DAY), 1);
+        }
+        assert_eq!(count(today + 36 * DAY), 0, "the seventh day");
     }
 
     #[test]
@@ -437,7 +504,8 @@ mod tests {
         assert!(vault.folders().is_empty());
         std::os::unix::fs::symlink(elsewhere.path(), dir.path().join(BIN)).unwrap();
         fs::create_dir(elsewhere.path().join("1")).unwrap();
-        vault.empty_bin(9).unwrap();
+        vault.empty_bin().unwrap();
+        vault.clean_bin(BIN_TIME * 2).unwrap();
         assert!(elsewhere.path().join("1").exists());
         assert!(vault.delete_note(&note("a.md"), 1).is_err());
         assert_eq!(all(&vault), pairs(&[("a.md", "a.md")]));

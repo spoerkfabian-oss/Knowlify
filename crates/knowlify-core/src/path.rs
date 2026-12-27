@@ -141,6 +141,19 @@ impl NotePath {
         Ok(NotePath(format!("{name}{}", kind.ending())))
     }
 
+    /// The path for a note called `name` in `folder` (empty = the vault itself), which is there already
+    /// and may have a name that new folders may not have.
+    pub fn new_in(folder: &str, name: &str, kind: NoteKind) -> Result<Self, PathError> {
+        if name.contains('/') {
+            return Err(PathError::BadCharacter('/'));
+        }
+        let name = NotePath::for_new(name, kind)?;
+        if folder.is_empty() {
+            return Ok(name);
+        }
+        NotePath::existing(&format!("{folder}/{name}"))
+    }
+
     /// The path with `/` between folders.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -190,6 +203,18 @@ impl FolderPath {
         }
         let note = NotePath::for_new(&format!("{name}/x"), NoteKind::Text)?;
         Ok(FolderPath(note.folder().to_owned()))
+    }
+
+    /// The folder `name` in `outer` (empty = the vault itself), which is there already.
+    pub fn new_in(outer: &str, name: &str) -> Result<Self, PathError> {
+        if name.contains('/') {
+            return Err(PathError::BadCharacter('/'));
+        }
+        let name = FolderPath::new(name)?;
+        if outer.is_empty() {
+            return Ok(name);
+        }
+        FolderPath::existing(&format!("{outer}/{name}"))
     }
 
     /// A folder that is there already, whatever it is called.
@@ -287,6 +312,14 @@ mod tests {
         }
         assert!(FolderPath::new(".bin").is_err());
         assert!(FolderPath::existing("a#b").is_ok());
+        let inner = FolderPath::new_in("C# notes", " x ").unwrap();
+        assert_eq!(inner.as_str(), "C# notes/x");
+        let inner = NotePath::new_in("C# notes", "x", NoteKind::Pen).unwrap();
+        assert_eq!(inner.as_str(), "C# notes/x.knowlify");
+        for (outer, name) in [("a", "b/c"), ("a", ".."), ("..", "a"), ("", "a#"), ("", "")] {
+            assert!(FolderPath::new_in(outer, name).is_err(), "{outer} {name}");
+            assert!(NotePath::new_in(outer, name, NoteKind::Pen).is_err());
+        }
         let (a, ab) = (
             FolderPath::new("a").unwrap(),
             FolderPath::new("ab").unwrap(),

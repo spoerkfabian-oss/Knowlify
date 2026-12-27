@@ -55,8 +55,15 @@ pub struct Background {
     /// Distance between lines or dots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spacing: Option<u32>,
+    /// Grows with each change; missing = never changed.
+    #[serde(default, skip_serializing_if = "is_unchanged")]
+    pub(super) rev: u64,
     #[serde(flatten)]
     pub(super) extra: Extra,
+}
+
+fn is_unchanged(rev: &u64) -> bool {
+    *rev == 0
 }
 
 impl Background {
@@ -65,6 +72,7 @@ impl Background {
         Background {
             kind: "ruled".to_owned(),
             spacing: Some(840),
+            rev: 0,
             extra: Extra::new(),
         }
     }
@@ -74,6 +82,7 @@ impl Background {
         Background {
             kind: "blank".to_owned(),
             spacing: None,
+            rev: 0,
             extra: Extra::new(),
         }
     }
@@ -83,6 +92,7 @@ impl Background {
         Background {
             kind: kind.to_owned(),
             spacing: Some(spacing),
+            rev: 0,
             extra: Extra::new(),
         }
     }

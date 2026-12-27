@@ -14,7 +14,7 @@ use knowlify_core::ink::{
     Body, Changed, Id, Item, Notebook, Page, Point, Rubber, Stroke, Tool, Transform,
 };
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
-use knowlify_core::vault::{Deleted, SaveError, ScanItem, Vault, BIN_TIME};
+use knowlify_core::vault::{Deleted, SaveError, ScanItem, Vault};
 
 uniffi::setup_scaffolding!();
 
@@ -96,6 +96,8 @@ pub struct PageInfo {
 /// Typed text on a page.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PageText {
+    /// Its name; empty = it is new.
+    pub id: String,
     /// Left border.
     pub x: i32,
     /// Top border.
@@ -115,6 +117,8 @@ pub struct PageText {
 /// A picture or the page of a PDF.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct PagePicture {
+    /// Its name; empty = it is new.
+    pub id: String,
     /// Left border, before turning.
     pub x: i32,
     /// Top border, before turning.
@@ -184,6 +188,8 @@ pub struct PageChange {
     pub added: Vec<PenStroke>,
     /// Strokes that are gone.
     pub removed: Vec<String>,
+    /// Pages, texts or pictures changed: everything must be asked for again.
+    pub is_big: bool,
 }
 
 fn pack(points: &[Point]) -> Vec<u8> {
@@ -264,6 +270,7 @@ fn page_info(page: &Page) -> PageInfo {
     for item in page.items() {
         match &item.body {
             Body::Text(text) => info.texts.push(PageText {
+                id: item.id.as_str().to_owned(),
                 x: text.x,
                 y: text.y,
                 width: text.width,
@@ -273,6 +280,7 @@ fn page_info(page: &Page) -> PageInfo {
                 text: text.text.clone(),
             }),
             Body::Picture(picture) => info.pictures.push(PagePicture {
+                id: item.id.as_str().to_owned(),
                 x: picture.x,
                 y: picture.y,
                 width: picture.width,
@@ -350,9 +358,10 @@ impl NotesFolder {
         list
     }
 
-    /// Makes an empty pen note called `name`, or `name (copy)` and so on if that exists.
-    pub fn create_pen_note(&self, name: String) -> Result<Arc<PenNote>, Problem> {
-        let path = NotePath::for_new(&name, NoteKind::Pen).map_err(failed)?;
+    /// Makes an empty pen note called `name` in `folder` (empty = the notes folder itself), or
+    /// `name (copy)` and so on if that exists.
+    pub fn create_pen_note(&self, folder: String, name: String) -> Result<Arc<PenNote>, Problem> {
+        let path = NotePath::new_in(&folder, &name, NoteKind::Pen).map_err(failed)?;
         let note = Notebook::new().map_err(failed)?;
         let bytes: Arc<[u8]> = note.to_bytes().map_err(failed)?.into();
         let path = create_free(&self.vault, &path, &bytes).map_err(failed)?;
@@ -374,19 +383,20 @@ impl NotesFolder {
     /// Gives a pen note another name in the same folder. Returns its new path.
     pub fn rename_note(&self, path: String, title: String) -> Result<String, Problem> {
         let from = NotePath::existing(&path).map_err(failed)?;
-        if title.contains('/') {
-            return Err(failed("A name must not contain \"/\"."));
-        }
-        // Checked on its own, because the folder may have a name that is not allowed for new ones.
-        let new = NotePath::for_new(&title, from.kind()).map_err(failed)?;
-        self.put_note(&from, from.folder(), new.as_str())
+        let to = NotePath::new_in(from.folder(), &title, from.kind()).map_err(failed)?;
+        self.put_note(&from, &to)
     }
 
     /// Puts a note into another folder; empty = the notes folder itself. Returns its new path.
     pub fn move_note(&self, path: String, folder: String) -> Result<String, Problem> {
         let from = NotePath::existing(&path).map_err(failed)?;
         let name = path.rsplit('/').next().unwrap_or(&path);
-        self.put_note(&from, &folder, name)
+        let to = if folder.is_empty() {
+            NotePath::existing(name)
+        } else {
+            NotePath::existing(&format!("{folder}/{name}"))
+        };
+        self.put_note(&from, &to.map_err(failed)?)
     }
 
     /// Moves a note into the bin.
@@ -396,11 +406,14 @@ impl NotesFolder {
         Ok(())
     }
 
-    /// All notes in the bin, also text notes, last deleted first. Those older than 30 days are deleted for good.
-    pub fn deleted_notes(&self, now: i64) -> Result<Vec<DeletedNote>, Problem> {
-        self.vault
-            .empty_bin(now.saturating_sub(BIN_TIME))
-            .map_err(failed)?;
+    /// Deletes for good what has been in the bin for 30 days and some more. To be called once a day.
+    pub fn clean_bin(&self, now: i64) {
+        // What cannot be deleted now stays for the next time.
+        let _ = self.vault.clean_bin(now);
+    }
+
+    /// All notes in the bin, also text notes, last deleted first.
+    pub fn deleted_notes(&self) -> Result<Vec<DeletedNote>, Problem> {
         let all = self.vault.deleted_notes().map_err(failed)?;
         let info = |Deleted { was, at }| DeletedNote {
             path: was.as_str().to_owned(),
@@ -420,27 +433,20 @@ impl NotesFolder {
 
     /// Deletes everything in the bin for good.
     pub fn empty_bin(&self) -> Result<(), Problem> {
-        self.vault.empty_bin(i64::MAX).map_err(failed)
+        self.vault.empty_bin().map_err(failed)
     }
 
-    /// Makes a folder; `/` separates folders inside each other.
-    pub fn create_folder(&self, name: String) -> Result<String, Problem> {
-        let folder = FolderPath::new(&name).map_err(failed)?;
-        self.vault.create_folder(&folder).map_err(failed)?;
-        Ok(folder.as_str().to_owned())
+    /// Makes a folder in `outer` (empty = the notes folder itself).
+    pub fn create_folder(&self, outer: String, name: String) -> Result<(), Problem> {
+        let folder = FolderPath::new_in(&outer, &name).map_err(failed)?;
+        self.vault.create_folder(&folder).map_err(failed)
     }
 
     /// Gives a folder another name in the same place. Returns its new path.
     pub fn rename_folder(&self, folder: String, name: String) -> Result<String, Problem> {
         let from = FolderPath::existing(&folder).map_err(failed)?;
-        if name.contains('/') {
-            return Err(failed("A name must not contain \"/\"."));
-        }
-        let name = FolderPath::new(&name).map_err(failed)?;
-        let to = match folder.rsplit_once('/') {
-            Some((outer, _)) => FolderPath::existing(&format!("{outer}/{name}")).map_err(failed)?,
-            None => name,
-        };
+        let outer = folder.rsplit_once('/').map_or("", |(outer, _)| outer);
+        let to = FolderPath::new_in(outer, &name).map_err(failed)?;
         self.vault.rename_folder(&from, &to).map_err(failed)?;
         Ok(to.as_str().to_owned())
     }
@@ -455,14 +461,8 @@ impl NotesFolder {
 }
 
 impl NotesFolder {
-    fn put_note(&self, from: &NotePath, folder: &str, name: &str) -> Result<String, Problem> {
-        let to = if folder.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{folder}/{name}")
-        };
-        let to = NotePath::existing(&to).map_err(failed)?;
-        self.vault.rename_note(from, &to).map_err(failed)?;
+    fn put_note(&self, from: &NotePath, to: &NotePath) -> Result<String, Problem> {
+        self.vault.rename_note(from, to).map_err(failed)?;
         Ok(to.as_str().to_owned())
     }
 }
@@ -537,10 +537,14 @@ impl Open {
         };
         self.edits += 1;
         let mut change = PageChange::default();
+        let Changed::Strokes { page, items: ids } = changed else {
+            change.is_big = true;
+            return change;
+        };
         let pages = self.note.pages();
-        if let Some(page) = pages.iter().find(|p| p.id == changed.page) {
+        if let Some(page) = pages.iter().find(|p| p.id == page) {
             let items: HashMap<&Id, &Item> = page.items().map(|i| (&i.id, i)).collect();
-            for id in changed.items {
+            for id in ids {
                 match items.get(&id) {
                     Some(item) => change.added.extend(pen_stroke(page, item)),
                     None => change.removed.push(id.as_str().to_owned()),
@@ -625,7 +629,7 @@ impl PenNote {
                 kept.points = stroke.points;
                 stroke = kept;
             }
-            stroke
+            Body::Stroke(Arc::new(stroke))
         };
         let mut new = Vec::new();
         for Replacement { id, strokes } in replace {
@@ -783,7 +787,9 @@ mod tests {
     #[test]
     fn writing_is_there_after_opening_again() {
         let (_dir, notes) = folder();
-        let note = notes.create_pen_note("Skizze".into()).unwrap();
+        let note = notes
+            .create_pen_note(String::new(), "Skizze".into())
+            .unwrap();
         let first = note.write(1, 10);
         note.write(2, 20);
         let gone = Replacement {
@@ -814,7 +820,7 @@ mod tests {
     #[test]
     fn strokes_are_cut_moved_and_copied() {
         let (_dir, notes) = folder();
-        let note = notes.create_pen_note("A".into()).unwrap();
+        let note = notes.create_pen_note(String::new(), "A".into()).unwrap();
         let points = [0, 0, 500, 0, 1000, 0, 500, 80];
         let long = PenStroke {
             page: note.pages()[0].id.clone(),
@@ -857,17 +863,19 @@ mod tests {
     fn a_new_note_gets_a_free_name() {
         let (_dir, notes) = folder();
         for title in ["A", "A (copy)", "A (copy 2)"] {
-            let note = notes.create_pen_note("A".into()).unwrap();
+            let note = notes.create_pen_note(String::new(), "A".into()).unwrap();
             assert_eq!(note.title(), title);
         }
-        assert!(notes.create_pen_note("a/../b".into()).is_err());
+        assert!(notes
+            .create_pen_note(String::new(), "a/../b".into())
+            .is_err());
     }
 
     #[test]
     fn notes_and_folders_are_tidied_up() {
         let (_dir, notes) = folder();
-        notes.create_pen_note("A".into()).unwrap();
-        notes.create_folder("Schule".into()).unwrap();
+        notes.create_pen_note(String::new(), "A".into()).unwrap();
+        notes.create_folder(String::new(), "Schule".into()).unwrap();
         let path = notes.rename_note("A.knowlify".into(), " Mathe ".into());
         let path = notes.move_note(path.unwrap(), "Schule".into()).unwrap();
         assert_eq!(path, "Schule/Mathe.knowlify");
@@ -880,18 +888,19 @@ mod tests {
 
         assert!(notes.delete_folder("Uni".into(), 1000).unwrap());
         assert!(notes.pen_notes().folders.is_empty());
-        let bin = notes.deleted_notes(1000 + BIN_TIME - 1).unwrap();
+        let bin = notes.deleted_notes().unwrap();
         assert_eq!((bin.len(), &*bin[0].title, bin[0].at), (1, "Mathe", 1000));
         let back = notes.restore_note(bin[0].clone()).unwrap();
         assert_eq!(back, "Uni/Mathe.knowlify");
         notes.delete_note(back, 2000).unwrap();
-        assert!(notes.deleted_notes(2000 + BIN_TIME).unwrap().is_empty());
+        notes.empty_bin().unwrap();
+        assert!(notes.deleted_notes().unwrap().is_empty());
     }
 
     #[test]
     fn two_devices_writing_in_one_file_keep_all_strokes() {
         let (_dir, notes) = folder();
-        let here = notes.create_pen_note("A".into()).unwrap();
+        let here = notes.create_pen_note(String::new(), "A".into()).unwrap();
         let there = notes.open_pen_note("A.knowlify".into()).unwrap();
         here.write(1, 1);
         there.write(2, 2);
@@ -906,7 +915,7 @@ mod tests {
     #[test]
     fn a_file_that_became_something_else_is_left_alone() {
         let (dir, notes) = folder();
-        let note = notes.create_pen_note("A".into()).unwrap();
+        let note = notes.create_pen_note(String::new(), "A".into()).unwrap();
         let file = dir.path().join("Documents/Knowlify/A.knowlify");
         fs::write(&file, "something else").unwrap();
         note.write(1, 1);
@@ -922,7 +931,7 @@ mod tests {
     #[test]
     fn a_deleted_file_is_made_again_when_something_is_written() {
         let (dir, notes) = folder();
-        let note = notes.create_pen_note("A".into()).unwrap();
+        let note = notes.create_pen_note(String::new(), "A".into()).unwrap();
         fs::remove_file(dir.path().join("Documents/Knowlify/A.knowlify")).unwrap();
         note.save().unwrap();
         assert!(titles(&notes).is_empty(), "nothing was written");

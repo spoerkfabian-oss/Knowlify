@@ -52,7 +52,7 @@ fn damaged(reason: impl ToString) -> InkError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct PageEntry {
     pub id: Id,
-    /// Pages are sorted by this, then by id.
+    /// Pages are sorted by this, then by id. There may be gaps.
     pub pos: i64,
     pub rev: u64,
     /// The page was thrown away; its content stays in the file.

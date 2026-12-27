@@ -87,7 +87,7 @@ fun NoteListScreen(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
             }
             Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
                 val shown = shownNotes(all, desk.shownFolder, desk.search, desk.pins.paths)
-                Header(desk, shown.size, dark, onDark)
+                Header(desk, shown.size, dark, onDark, showsBin = !isWide)
                 Messages(desk, all.isEmpty(), shown.isEmpty())
                 LazyVerticalGrid(
                     GridCells.Adaptive(150.dp),
@@ -109,7 +109,7 @@ fun NoteListScreen(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun Header(desk: Desk, count: Int, dark: Boolean, onDark: (Boolean) -> Unit) {
+private fun Header(desk: Desk, count: Int, dark: Boolean, onDark: (Boolean) -> Unit, showsBin: Boolean) {
     Row(
         Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -131,6 +131,9 @@ private fun Header(desk: Desk, count: Int, dark: Boolean, onDark: (Boolean) -> U
             shape = RoundedCornerShape(28.dp),
             singleLine = true,
         )
+        if (showsBin) {
+            IconButton(desk::showBin) { Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.bin)) }
+        }
         IconButton(onClick = { onDark(!dark) }) {
             Icon(painterResource(R.drawable.ic_dark), stringResource(R.string.dark))
         }

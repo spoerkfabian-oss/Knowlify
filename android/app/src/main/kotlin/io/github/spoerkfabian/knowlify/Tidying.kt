@@ -1,5 +1,6 @@
 package io.github.spoerkfabian.knowlify
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -194,8 +195,11 @@ fun BinScreen(desk: Desk, notes: List<DeletedNote>, modifier: Modifier) {
             desk.emptyBin()
         }
     }
+    val leave = { desk.showFolder(desk.shownFolder) }
+    BackHandler(onBack = leave)
     Column(modifier.padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(leave) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) }
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.bin), style = MaterialTheme.typography.headlineMedium)
                 Text(stringResource(R.string.bin_text), color = MaterialTheme.colorScheme.onSurfaceVariant)

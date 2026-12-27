@@ -96,6 +96,7 @@ class Desk(
     fun start(path: File) = work {
         folder = withContext(files) { NotesFolder.open(path.path) }
         readList()
+        withContext(files) { folder?.cleanBin(System.currentTimeMillis()) }
     }
 
     /** Looks for notes that came or went. Does not keep the user from opening one meanwhile. */
@@ -118,7 +119,7 @@ class Desk(
 
     private suspend fun readBin() {
         val folder = folder ?: return
-        bin = withContext(files) { folder.deletedNotes(System.currentTimeMillis()) }
+        bin = withContext(files) { folder.deletedNotes() }
     }
 
     fun rename(note: NoteInfo, title: String) = tidy(note.path) { it.renameNote(note.path, title) }
@@ -127,9 +128,14 @@ class Desk(
     fun move(note: NoteInfo, to: String) = tidy(note.path) { it.moveNote(note.path, to) }
 
     /** Moves the note into the bin. */
-    fun delete(note: NoteInfo) = tidy {
-        it.deleteNote(note.path, System.currentTimeMillis())
-        null
+    fun delete(note: NoteInfo) = work {
+        val folder = folder ?: return@work
+        try {
+            withContext(files) { folder.deleteNote(note.path, System.currentTimeMillis()) }
+            pins.deleted(note.path)
+        } finally {
+            readList()
+        }
     }
 
     fun restore(note: DeletedNote) = changeBin { it.restoreNote(note) }
@@ -150,7 +156,10 @@ class Desk(
     /** Makes a folder in the shown one. */
     fun createFolder(name: String) {
         val outer = shownFolder.orEmpty()
-        tidy { it.createFolder(if (outer.isEmpty()) name else "$outer/$name") }
+        tidy {
+            it.createFolder(outer, name)
+            null
+        }
     }
 
     fun renameFolder(folder: String, name: String) = tidy(folder) { it.renameFolder(folder, name) }
@@ -160,6 +169,7 @@ class Desk(
         val notes = this.folder ?: return@work
         try {
             val isGone = withContext(files) { notes.deleteFolder(folder, System.currentTimeMillis()) }
+            pins.deleted(folder)
             if (isGone) shownFolder = null else problem = left
         } finally {
             readList()
@@ -183,7 +193,7 @@ class Desk(
     /** Makes a note in the shown folder. */
     fun create(name: String) {
         val folder = shownFolder.orEmpty()
-        show { it.createPenNote(if (folder.isEmpty()) name else "$folder/$name") }
+        show { it.createPenNote(folder, name) }
     }
 
     fun open(path: String) = show { it.openPenNote(path) }

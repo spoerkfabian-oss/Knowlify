@@ -18,6 +18,10 @@ fn line(from: i32, to: i32) -> Stroke {
     Stroke::new(Tool::Pen, [0, 0, 0, 255], 50, points)
 }
 
+fn ink(from: i32, to: i32) -> Body {
+    Body::Stroke(Arc::new(line(from, to)))
+}
+
 fn first_page(n: &Notebook) -> Id {
     n.pages()[0].id.clone()
 }
@@ -94,10 +98,9 @@ fn undo_and_redo_go_through_every_change() {
     assert_eq!(ids(&n), std::slice::from_ref(&b));
     erase(&mut n, &p, std::slice::from_ref(&a)); // already gone: no step
     let changed = n.undo().unwrap();
-    assert_eq!(
-        (changed.page, changed.items),
-        (p.clone(), vec![a.clone(), c.clone()])
-    );
+    let items = vec![a.clone(), c.clone()];
+    let page = p.clone();
+    assert_eq!(changed, Changed::Strokes { page, items });
     assert_eq!(ids(&n), [a.clone(), b.clone(), c.clone()]);
     n.undo();
     assert_eq!(ids(&n), [a.clone(), b.clone()]);
@@ -315,7 +318,7 @@ fn measure_a_long_note() {
     Notebook::from_bytes(&bytes).unwrap();
     println!("read: {:?}", start.elapsed());
     let all = n.pages()[0].items();
-    let all = all.map(|i| (i.id.clone(), vec![line(0, 9)])).collect();
+    let all = all.map(|i| (i.id.clone(), vec![ink(0, 9)])).collect();
     let start = std::time::Instant::now();
     n.change(&p, all, vec![], 0).unwrap();
     println!("change every stroke: {:?}", start.elapsed());
@@ -398,10 +401,13 @@ fn a_change_is_one_step_and_keeps_the_order() {
     let b = n.add_stroke(&p, line(0, 2000), 20).unwrap();
     let gone = n.add_stroke(&p, line(0, 3000), 30).unwrap();
     erase(&mut n, &p, std::slice::from_ref(&gone));
-    let pieces = vec![line(0, 100), line(900, 1000)];
-    let replace = vec![(a.clone(), pieces), (gone, vec![line(5, 6)])];
-    let changed = n.change(&p, replace, vec![line(7, 8)], 5).unwrap();
-    assert_eq!(changed.unwrap().items.len(), 4, "one gone, three new");
+    let pieces = vec![ink(0, 100), ink(900, 1000)];
+    let replace = vec![(a.clone(), pieces), (gone, vec![ink(5, 6)])];
+    let changed = n.change(&p, replace, vec![ink(7, 8)], 5).unwrap();
+    let Some(Changed::Strokes { items, .. }) = changed else {
+        panic!("{changed:?}");
+    };
+    assert_eq!(items.len(), 4, "one gone, three new");
     let now = ids(&n);
     assert_eq!((now.len(), &now[2]), (4, &b), "pieces stay below b");
     assert_eq!(reopen(&n).pages(), n.pages());
@@ -432,9 +438,120 @@ fn a_stroke_moved_on_two_devices_stays_one() {
     let p = first_page(&here);
     let a = here.add_stroke(&p, line(0, 1000), 10).unwrap();
     let mut there = reopen(&here);
-    let to = |x| vec![(a.clone(), vec![line(x, x + 1000)])];
+    let to = |x| vec![(a.clone(), vec![ink(x, x + 1000)])];
     here.change(&p, to(50), vec![], 20).unwrap();
     there.change(&p, to(90), vec![], 30).unwrap();
     here.merge(there);
     assert_eq!(ids(&here), [a]);
+}
+
+/// The pages by the text on them.
+fn titles(n: &Notebook) -> String {
+    let title = |p: &&Page| match p.items().next().map(|i| &i.body) {
+        Some(Body::Text(t)) => t.text.clone(),
+        _ => "-".to_owned(),
+    };
+    n.pages().iter().map(title).collect()
+}
+
+fn titled(title: &str) -> NewPage {
+    let text = TextBox::new([0, 0], 100, 400, [0, 0, 0, 255], title.to_owned());
+    NewPage {
+        width: A4_WIDTH,
+        height: Some(29_700),
+        background: Background::ruled(),
+        items: vec![Body::Text(text)],
+    }
+}
+
+fn page_called(n: &Notebook, title: &str) -> Id {
+    let at = titles(n).find(title).unwrap();
+    n.pages()[at].id.clone()
+}
+
+#[test]
+fn pages_are_added_moved_and_deleted() {
+    let first = vec![titled("a"), titled("b"), titled("c")];
+    let mut n = Notebook::from_pages(first, BTreeMap::new(), 1).unwrap();
+    let mut seen = vec![titles(&n)];
+    // There is no room between pages of an imported note, so all are numbered anew.
+    let a = page_called(&n, "a");
+    let new = vec![titled("d"), titled("e")];
+    assert_eq!(n.insert_pages(Some(&a), new, 2).unwrap(), Changed::Pages);
+    seen.push(titles(&n));
+    n.insert_pages(None, vec![titled("f")], 3).unwrap();
+    seen.push(titles(&n));
+    let (f, c) = (page_called(&n, "f"), page_called(&n, "c"));
+    n.move_page(&f, Some(&c)).unwrap();
+    seen.push(titles(&n));
+    n.move_page(&c, None).unwrap();
+    seen.push(titles(&n));
+    n.delete_page(&a).unwrap();
+    seen.push(titles(&n));
+    assert_eq!(
+        seen,
+        ["abc", "adebc", "fadebc", "adebcf", "cadebf", "cdebf"]
+    );
+    assert_eq!(n.move_page(&c, Some(&c)), None);
+    assert_eq!(n.move_page(&a, None), None, "it is deleted");
+    for step in seen.iter().rev().skip(1) {
+        assert_eq!(n.undo(), Some(Changed::Pages));
+        assert_eq!(titles(&n), *step);
+    }
+    while n.redo().is_some() {}
+    assert_eq!(titles(&n), "cdebf");
+    assert_eq!(titles(&reopen(&n)), "cdebf");
+    for title in ["c", "d", "e", "b"] {
+        n.delete_page(&page_called(&n, title)).unwrap();
+    }
+    assert_eq!(n.delete_page(&f), None, "one page always stays");
+}
+
+#[test]
+fn many_pages_fit_in_the_same_place() {
+    let mut n = Notebook::from_pages(vec![titled("a"), titled("b")], BTreeMap::new(), 1).unwrap();
+    let a = page_called(&n, "a");
+    for _ in 0..60 {
+        n.insert_pages(Some(&a), vec![titled("x")], 2).unwrap();
+    }
+    let all = titles(&n);
+    assert!(all.starts_with("ax") && all.ends_with("xb") && all.len() == 62);
+}
+
+#[test]
+fn the_newest_paper_wins_on_both_devices() {
+    let mut here = Notebook::new().unwrap();
+    let p = first_page(&here);
+    let mut there = reopen(&here);
+    let paper = |kind: &str| Background::new(kind, 500);
+    let all = std::slice::from_ref(&p);
+    here.set_paper(all, &paper("ruled")).unwrap();
+    assert_eq!(here.set_paper(all, &paper("ruled")), None);
+    here.set_paper(all, &paper("dots")).unwrap();
+    there.set_paper(all, &paper("grid")).unwrap();
+    let kind = |n: &Notebook| n.pages()[0].background.kind.clone();
+    let mut left = reopen(&here);
+    left.merge(reopen(&there));
+    there.merge(reopen(&here));
+    assert_eq!((&*kind(&left), &*kind(&there)), ("dots", "dots"));
+    here.undo();
+    assert_eq!(kind(&here), "ruled");
+}
+
+#[test]
+fn text_and_pictures_are_changed_like_strokes() {
+    let mut n = Notebook::new().unwrap();
+    let p = first_page(&n);
+    let png: Arc<[u8]> = b"\x89PNG\r\n\x1a\n"[..].into();
+    let name = n.add_media(png).unwrap();
+    assert_eq!(n.add_media(b"text"[..].into()), None);
+    let picture = Body::Picture(Picture::new([1, 2], [30, 40], name.clone()));
+    let change = n.change(&p, vec![], vec![picture], 5).unwrap();
+    assert_eq!(change, Some(Changed::Pages));
+    assert!(reopen(&n).media(&name).is_some());
+    let id = ids(&n).remove(0);
+    let change = n.change(&p, vec![(id, vec![])], vec![], 6).unwrap();
+    assert_eq!(change, Some(Changed::Pages));
+    assert_eq!(n.undo(), Some(Changed::Pages));
+    assert_eq!(ids(&n).len(), 1);
 }

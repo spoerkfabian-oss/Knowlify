@@ -27,5 +27,8 @@ class Pins(private val store: SharedPreferences) {
 
     fun toggle(path: String) = keep(if (path in paths) paths - path else paths + path)
 
+    /** The note or folder [path] was deleted. */
+    fun deleted(path: String) = keep(paths.filterNot { it == path || it.startsWith("$path/") }.toSet())
+
     fun renamed(from: String, to: String) = keep(paths.map { movedPath(it, from, to) }.toSet())
 }
