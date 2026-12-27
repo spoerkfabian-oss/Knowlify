@@ -26,6 +26,19 @@ Knowlify does not update itself yet: install the newer version over the old one.
 They end up in the folder `Samsung Notes`. Handwriting, typed text, tables, pictures and PDF pages come over; a
 report lists what does not (such as shapes and recordings). Keep the originals until you have checked the result.
 
+## The same notes on tablet and computers
+
+Knowlify exchanges notes directly between your devices, without account or cloud. They must be in the same Wi-Fi, and
+Knowlify must be open on both.
+
+1. On the computer, open the folder for your notes, click "Devices…" at the bottom right, then "Turn on". If Windows
+   asks whether Knowlify may use the network, allow it for private networks.
+2. On the tablet, tap "My devices" at the left and turn on the switch.
+3. On one of them choose "Show a code here", type the code on the other and choose "Connect". This is needed once.
+
+From then on every change goes over within seconds. If a text was changed on both, both versions stay (one as a copy);
+pen notes are put together. Only notes are exchanged, not other files in the folder.
+
 ## Build and run
 
 Needs [Rust](https://rustup.rs); the right version is installed automatically.
@@ -40,7 +53,7 @@ cargo run --release -- --vault <folder> --open <note.md>
 
 On Linux: `sudo apt install libxkbcommon-dev libwayland-dev`.
 
-The tablet app (a test version: writes and shows pen notes, no sync yet) is in [android/](android/README.md).
+The tablet app (a test version) is in [android/](android/README.md).
 
 ## Timesaver
 Knowlify for Windows and Linux can be measured by [Timesaver](https://github.com/spoerkfabian-oss/Timesaver),

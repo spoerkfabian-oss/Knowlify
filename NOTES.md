@@ -52,6 +52,9 @@
 - Command line for other apps: `knowlify --vault <folder> --open <note path inside the vault>`.
 
 ## Technical decisions
+- Sync is off until the user turns it on, and belongs to one folder: opening another folder must not mix its notes
+  into the tablet's. Versions are a counter per device and not the file time, because clocks differ and copying a
+  file changes its time.
 - `knowlify-cli` works on the files instead of talking to the window: it needs no running program, and the
   window already handles changes by others. The window shows them after F5 (phase 4 makes that automatic).
 - `knowlify-cli` lists pen notes by name only. Reading their typed text comes with that part of the format (T1).
@@ -106,6 +109,11 @@
   the name is first taken with an empty file, then replaced. A crash in between leaves an empty file.
 
 ## Open issues
+- Sync: only notes (`.md`, `.knowlify`) are exchanged, no empty folders, no pictures beside a `.md`; pins stay on
+  each device. Both devices must have Knowlify open. A pen note that is renamed on one tablet while it is open and
+  written on another ends up under both names.
+- Sync: some routers (guest networks) keep devices apart; then nothing helps but another network. On Windows the
+  firewall asks once; if that was refused, the computer cannot be found, but can still find others.
 - A PDF page that takes very long to draw keeps the other pictures of that note waiting. There is no time limit.
 - The installers are not signed: Windows warns before the first start. Uninstalling leaves the entry
   `knowlify` in Claude Code (`claude mcp remove --scope user knowlify` takes it out).
@@ -121,6 +129,9 @@
 
 ## History
 
+- 2026-12-27: sync in the same Wi-Fi (phase T4), on PC and tablet. The review found two ways to move notes into
+  the bin wrongly (drive unplugged during a scan; renaming only the capital letters on Android), both fixed. Lesson:
+  a check must never create what it checks for.
 - 2026-12-27: tablet: lasso (move, scale, recolour, duplicate, delete), exact and marker-only eraser, any
   colour; tool, colours and widths are remembered. The lasso does not take pictures or typed text yet.
 - 2026-12-26: PC: notes as tiles with previews, folders at the side, an open note has the whole window. Tablet:

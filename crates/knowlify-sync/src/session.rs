@@ -297,10 +297,12 @@ impl<S: Stream> Leader<'_, S> {
             Some(both) => both.into(),
             None => {
                 // First of all, so that nothing is replaced before its copy is safe.
-                let copy = self.store.put_copy(path, &theirs, self.now)?;
-                self.report.changed.push(copy.clone());
-                if let Some(entry) = self.store.index().get(&copy).cloned() {
-                    self.put(&copy, None, &theirs, entry.version)?;
+                // A copy that was there already is exchanged like any other note.
+                if let Some(copy) = self.store.put_copy(path, &theirs, self.now)? {
+                    self.report.changed.push(copy.clone());
+                    if let Some(entry) = self.store.index().get(&copy).cloned() {
+                        self.put(&copy, None, &theirs, entry.version)?;
+                    }
                 }
                 mine.clone()
             }

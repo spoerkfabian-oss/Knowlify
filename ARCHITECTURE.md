@@ -14,12 +14,20 @@ crates/
 │  ├─ document.rs   # Document: text, undo/redo, line endings, saved state
 │  ├─ settings.rs   # remembers the last vault
 │  └─ vault.rs      # Vault: scan, read, create, atomic save. The only code that touches notes on disk
+├─ knowlify-sync/   # exchanges notes with the user's other devices; the only crate that uses the network
+│  ├─ version.rs    # which of two states of a note is newer (a counter per device)
+│  ├─ store.rs      # what this device knows about its notes; careful changes to them
+│  ├─ plan.rs       # what has to happen so that two devices are alike
+│  ├─ channel.rs    # encrypted connection; pair.rs: getting to know a device by a 6-digit code
+│  ├─ session.rs    # one round of making two devices alike
+│  ├─ beacon.rs     # who is in the network; known.rs: who is known; timing.rs: when to connect
+│  └─ engine.rs     # Engine: all of it together, on threads of its own
 ├─ knowlify-cli/    # binary `knowlify-cli`: command line and MCP server for Claude Code
 │  ├─ notes.rs      # Notes: the vault with its texts; search, links, safe changes
 │  ├─ tools.rs      # the tools, one table for both ways in
 │  ├─ mcp.rs        # JSON-RPC over standard input and output
 │  └─ main.rs       # command line, connect-claude
-├─ knowlify-mobile/ # what the Android app calls (UniFFI): folder, notes, pages, strokes, save
+├─ knowlify-mobile/ # what the Android app calls (UniFFI): folder, notes, pages, strokes, save, devices
 └─ knowlify-app/    # the window (egui/eframe), binary `knowlify`
    ├─ worker.rs     # one thread that owns Vault and Index; commands in, answers out
    ├─ app.rs        # App (tests in app/tests.rs): open documents, takes in answers, execute(Action)
@@ -29,6 +37,7 @@ crates/
    ├─ pen_view.rs   # shows a pen note
    ├─ pictures.rs   # makes pictures and PDF pages ready on a thread of its own
    ├─ monitor.rs    # lets Timesaver measure the window and the threads; on/off in the settings
+   ├─ devices.rs    # owns the sync engine, on the worker; devices_page.rs draws its page
    ├─ look.rs       # fonts, colours, spacing
    ├─ claude.rs     # connects Claude Code by running knowlify-cli beside the program
    ├─ demo.rs       # --demo: a made-up vault in a private cache folder
@@ -38,7 +47,8 @@ crates/
 `packaging/`, `scripts/` and `.github/workflows/installer.yml` make the installers.
 
 Dependencies point one way: `knowlify-app` → `knowlify-core` ← `knowlify-cli`, and
-`android/` → `knowlify-mobile` → `knowlify-core`. The Android app is described in `android/README.md`.
+`android/` → `knowlify-mobile` → `knowlify-core`. The window and `knowlify-mobile` also use `knowlify-sync` →
+`knowlify-core`. The Android app is described in `android/README.md`.
 
 ## Data flow
 
@@ -75,6 +85,28 @@ One ZIP file per note, version 1:
   not saved either, so whatever was saved can be opened.
 - Unknown fields, items and parts are kept. A higher `version`, or anything in `needs`, means that the
   file is not opened, so an old program can never damage it.
+
+## Sync in the same Wi-Fi
+
+Only between devices that the user has connected, only while Knowlify is open on both (the tablet stays 30 seconds
+longer after leaving the app), and only for the one vault it was turned on for.
+
+- **Finding:** every 3 seconds a small UDP packet to port 47819 of every network the device is in, and to the
+  last known address of each known device. It holds the device's id and a fingerprint of all notes, nothing readable.
+  If the fingerprints differ, the device with the lower id connects by TCP; the other one after 4 seconds.
+- **Trust:** every connection is encrypted with Noise (XX, 25519, ChaCha20-Poly1305, BLAKE2s). A device is known by
+  its public key. Two devices meet with a code of 6 digits, valid for 5 minutes and 5 tries; SPAKE2 turns it into
+  a key, so the code cannot be guessed by listening.
+- **What is newer:** each note has a counter per device (`Version`). Newer beats older; edited beats deleted. If
+  both changed it: pen notes are merged item by item; of a text both stay, one as `Name (copy).md`. A note
+  deleted elsewhere goes to the bin here. A renamed note is recognized by its content.
+- **Writing** goes through `Vault::save`, `create`, `delete_note` and `rename_note` only, and only if the file is still
+  in the state the plan was made for. A round that breaks off leaves whole notes; the next one goes on.
+- **Memory** (keys, known devices, versions) lies in the settings folder, `devices/`; on the tablet in the app's own
+  folder. If it is lost, the devices are connected and compared anew. `.knowlify-id` in the vault holds a random
+  name: if it is another one or gone, a missing note does not count as deleted (unplugged drive).
+- The window's worker owns the `Engine` and gets each `Status` as a `Reply`; if notes changed, it scans again and
+  reads the open note again. Unsaved text is never replaced: the usual question about a changed file comes.
 
 ## Deleted notes
 
@@ -113,6 +145,7 @@ whole note only with the `version` it got by reading all of it. There is no tool
 4. A `Document` keeps its text until the worker confirms the save. It counts as saved only if it
    equals what was written, so text typed during a save stays unsaved.
 5. Search is a linear scan over folded text in memory. It finds parts of words and needs no index
-   file on disk. Nothing but notes is ever written into the vault.
+   file on disk. Besides notes, only the hidden bin
+   and `.knowlify-id` are written into the vault.
 6. A rescan re-reads only files whose time or size changed, and forgets notes only in folders that
    were read completely (an unplugged drive does not empty the list).

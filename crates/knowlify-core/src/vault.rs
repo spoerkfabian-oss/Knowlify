@@ -250,16 +250,22 @@ impl Vault {
     /// If the name is another one than before, or there is none, then this is not the folder it was, for
     /// example because a drive is not connected, and missing notes were not deleted.
     pub fn id(&self, new: &str) -> io::Result<String> {
-        let path = self.root.join(ID);
-        match fs::read_to_string(&path) {
-            Ok(id) if !id.trim().is_empty() => return Ok(id.trim().to_owned()),
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+        if let Some(id) = self.known_id()? {
+            return Ok(id);
         }
+        let path = self.root.join(ID);
         let temp = write_temp(&path, new.as_bytes(), None)?;
         temp.persist(&path).map_err(|e| e.error)?;
         Ok(new.to_owned())
+    }
+
+    /// Like [`Self::id`], but writes nothing: `None` = the folder has no name.
+    pub fn known_id(&self) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.root.join(ID)) {
+            Ok(id) => Ok(Some(id.trim().to_owned()).filter(|id| !id.is_empty())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Whether the note's file is certainly not there, while the vault is.

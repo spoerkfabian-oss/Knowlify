@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, TryLockError as FileLockError};
-use std::io::{ErrorKind, Read as _, Write as _};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -32,6 +32,11 @@ const LOOK_EVERY: Duration = Duration::from_secs(60);
 const CONNECT_TIME: Duration = Duration::from_secs(5);
 /// The other device may first have to look through all its notes.
 const ANSWER_TIME: Duration = Duration::from_secs(60);
+
+/// Until then a caller must have shown who it is, or a pairing must be done.
+const STRANGER_TIME: Duration = Duration::from_secs(10);
+/// Devices with a code that are remembered at most.
+const MAX_SHOWING: usize = 16;
 
 /// A code is shown for this long, and gone after so many wrong tries.
 const CODE_TIME: Duration = Duration::from_secs(5 * 60);
@@ -292,19 +297,63 @@ impl Drop for Engine {
     }
 }
 
-fn prepare(stream: &TcpStream) -> std::io::Result<()> {
-    // Some systems hand the listener's settings on.
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(ANSWER_TIME))?;
-    stream.set_write_timeout(Some(ANSWER_TIME))?;
-    stream.set_nodelay(true)
+/// A connection. Until the other side is trusted, there is an end to everything together, so that nobody can
+/// keep it open by sending very slowly.
+struct Line {
+    stream: TcpStream,
+    until: Option<Instant>,
 }
 
-fn call(place: SocketAddrV4, reason: u8) -> Result<TcpStream, SyncError> {
-    let mut stream = TcpStream::connect_timeout(&place.into(), CONNECT_TIME)?;
-    prepare(&stream)?;
-    stream.write_all(&[reason])?;
-    Ok(stream)
+impl Line {
+    fn new(stream: TcpStream) -> io::Result<Self> {
+        // Some systems hand the listener's settings on.
+        stream.set_nonblocking(false)?;
+        stream.set_nodelay(true)?;
+        Ok(Line {
+            stream,
+            until: Some(Instant::now() + STRANGER_TIME),
+        })
+    }
+
+    fn call(place: SocketAddrV4, reason: u8) -> io::Result<Self> {
+        let mut line = Line::new(TcpStream::connect_timeout(&place.into(), CONNECT_TIME)?)?;
+        line.write_all(&[reason])?;
+        Ok(line)
+    }
+
+    /// The other side is known: it gets the time it needs.
+    fn trust(&mut self) {
+        self.until = None;
+    }
+
+    fn time(&self) -> io::Result<Option<Duration>> {
+        let Some(until) = self.until else {
+            return Ok(Some(ANSWER_TIME));
+        };
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left))
+    }
+}
+
+impl Read for Line {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(self.time()?)?;
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Line {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(self.time()?)?;
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 impl Shared {
@@ -438,10 +487,11 @@ impl Shared {
         }
         let time = Instant::now();
         let mut state = lock(&self.state);
-        if beacon.is_pairing {
-            state.showing.insert(id.clone(), (place, time));
-        } else {
-            state.showing.remove(id);
+        let showing = &mut state.showing;
+        showing.retain(|other, (_, heard)| other != id && heard.elapsed() < SEARCH_TIME);
+        // Anybody can claim to show a code, so there is a limit.
+        if beacon.is_pairing && showing.len() < MAX_SHOWING {
+            showing.insert(id.clone(), (place, time));
         }
         let Some(mine) = state.digest.clone().filter(|_| is_known) else {
             return;
@@ -522,10 +572,11 @@ impl Shared {
 
     fn lead(&self, id: &str, place: SocketAddrV4, store: &mut Store) -> Result<Report, SyncError> {
         self.look_in(store)?;
-        let mut channel = Channel::open(call(place, FOR_SYNC)?, &self.keys, None, true)?;
+        let mut channel = Channel::open(Line::call(place, FOR_SYNC)?, &self.keys, None, true)?;
         if name_of(&channel.peer) != id || !lock(&self.known).knows(&channel.peer) {
             return Err(SyncError::Untrusted);
         }
+        channel.stream().trust();
         let name = greet(&mut channel, &self.name, false)?;
         lock(&self.known).update(id, |d| d.name = name)?;
         lead(&mut channel, store, now())
@@ -591,7 +642,12 @@ impl Shared {
                     fresh.map(|(place, _)| *place).collect()
                 }
             };
+            let is_wanted =
+                || !self.is_stopped() && lock(&self.state).pairing == Pairing::Searching;
             for place in &places {
+                if !is_wanted() {
+                    break;
+                }
                 match self.meet(*place, code) {
                     Ok(name) => {
                         result = Ok(name);
@@ -600,23 +656,26 @@ impl Shared {
                     Err(e) => result = Err(e.to_string()),
                 }
             }
-            let is_over = !places.is_empty() || Instant::now() >= end || self.is_stopped();
-            // The user may have closed the page in the meantime.
-            if is_over || lock(&self.state).pairing != Pairing::Searching {
+            if !places.is_empty() || Instant::now() >= end || !is_wanted() {
                 break;
             }
             self.hurry.store(true, Ordering::Relaxed);
             thread::sleep(Duration::from_millis(500));
         }
-        lock(&self.state).pairing = match result {
-            Ok(name) => Pairing::Done(name),
-            Err(reason) => Pairing::Failed(reason),
-        };
+        let mut state = lock(&self.state);
+        // The user may have closed the page or asked for a code in the meantime.
+        if state.pairing == Pairing::Searching {
+            state.pairing = match result {
+                Ok(name) => Pairing::Done(name),
+                Err(reason) => Pairing::Failed(reason),
+            };
+        }
+        drop(state);
         self.tell();
     }
 
     fn meet(&self, place: SocketAddrV4, code: &str) -> Result<String, SyncError> {
-        let stream = call(place, FOR_PAIRING)?;
+        let stream = Line::call(place, FOR_PAIRING)?;
         let met = pair(stream, &self.keys, code, true).and_then(|mut channel| {
             let name = greet(&mut channel, &self.name, false)?;
             Ok((channel, name))
@@ -670,28 +729,22 @@ impl Shared {
         }
     }
 
-    fn answer(&self, mut stream: TcpStream) -> Result<(), SyncError> {
-        prepare(&stream)?;
-        // A stranger may not keep a place for long.
-        stream.set_read_timeout(Some(CONNECT_TIME))?;
+    fn answer(&self, stream: TcpStream) -> Result<(), SyncError> {
+        let mut line = Line::new(stream)?;
         let mut reason = [0];
-        stream.read_exact(&mut reason)?;
-        let line = stream.try_clone()?;
+        line.read_exact(&mut reason)?;
         match reason[0] {
-            FOR_SYNC => {
-                let channel = Channel::open(stream, &self.keys, None, false)?;
-                line.set_read_timeout(Some(ANSWER_TIME))?;
-                self.answer_sync(channel)
-            }
-            FOR_PAIRING => self.answer_pairing(stream),
+            FOR_SYNC => self.answer_sync(Channel::open(line, &self.keys, None, false)?),
+            FOR_PAIRING => self.answer_pairing(line),
             _ => Err(SyncError::Protocol),
         }
     }
 
-    fn answer_sync(&self, mut channel: Channel<TcpStream>) -> Result<(), SyncError> {
+    fn answer_sync(&self, mut channel: Channel<Line>) -> Result<(), SyncError> {
         if !lock(&self.known).knows(&channel.peer) {
             return Err(SyncError::Untrusted);
         }
+        channel.stream().trust();
         let start = Instant::now();
         let id = name_of(&channel.peer);
         let mut store = match self.store.try_lock() {
@@ -712,7 +765,7 @@ impl Shared {
         Ok(())
     }
 
-    fn answer_pairing(&self, stream: TcpStream) -> Result<(), SyncError> {
+    fn answer_pairing(&self, stream: Line) -> Result<(), SyncError> {
         let mut state = lock(&self.state);
         let code = state.code.as_mut().ok_or(SyncError::Untrusted)?;
         code.tries += 1;

@@ -127,6 +127,11 @@ impl<S: Stream> Channel<S> {
         })
     }
 
+    /// What the parts travel over.
+    pub fn stream(&mut self) -> &mut S {
+        &mut self.stream
+    }
+
     fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), SyncError> {
         let mut buffer = vec![0; MAX_PART];
         for part in bytes.chunks(MAX_PART - TAG) {

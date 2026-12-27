@@ -15,6 +15,7 @@ The test version is called "Knowlify (test)" and installs beside the later app.
 | `Desk.kt` | State of the app: list, open note, saving by itself |
 | `NoteList.kt`, `Preview.kt` | Notes as tiles with previews, folders at the side |
 | `StartScreens.kt` | Asks for access; reports a folder that cannot be opened |
+| `DeviceSync.kt`, `DevicesScreen.kt` | Exchanging notes with other devices in the same Wi-Fi; the page to connect them |
 | `Tidying.kt`, `Pins.kt` | Renaming, moving, deleting and pinning notes; folders; the bin |
 | `NoteScreen.kt`, `Toolbar.kt`, `ColorDialog.kt` | The open note with its tools |
 | `PageMenu.kt`, `TextDialog.kt`, `Insert.kt` | Pages and paper; typing text and check lists; reading pictures and PDFs to insert |

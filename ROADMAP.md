@@ -95,15 +95,15 @@ edits the same notes. Both use `knowlify-core`.
 - [ ] Note list, search, folders; installable `.apk` (sent to the owner on 2026-12-27; not tried on the real tablet yet)
 
 ### T4 – Automatic sync between tablet, Zorin and Windows
-- [ ] Directly between the devices in the same Wi-Fi: no account, no cloud
-- [ ] Changes on two devices at once never lose text or strokes (keep both)
+- [x] Directly between the devices in the same Wi-Fi: no account, no cloud (tried with a simulated tablet; the owner's devices are still to come)
+- [x] Changes on two devices at once never lose text or strokes (keep both)
 
 ## Samsung Notes features (list the owner sent on 2026-12-26)
 
 The owner wants all of them except audio (decided on 2026-12-23). Order: what is used daily comes first. Knowlify's own words
 and icons, not Samsung's.
 
-Block A was finished on 2026-12-27, except coloured paper (moved to block B). Next: sync (T4).
+Block A was finished on 2026-12-27, except coloured paper (moved to block B). Sync (T4) was built the same day. Next: block B.
 
 | Area | Works (tablet) | Block B – more tools | Block C – big or unclear |
 |---|---|---|---|
@@ -111,7 +111,7 @@ Block A was finished on 2026-12-27, except coloured paper (moved to block B). Ne
 | Shapes, text | text typed on the page in 3 sizes, check lists | held shapes snap, bold/italic/lists, writing pad with magnifier, straighten lines | handwriting to text, solving sums |
 | Pages, PDF | add, move, delete pages; paper (blank, lines, squares, dots; 3 distances); insert pictures and PDFs, writing on them | coloured paper, tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
 | Notes | tiles, folders (make, rename, delete), search in titles, dark mode, rename, move, delete with a 30-day bin, pin, reading mode | tags, folder colours, sorting, export as PDF, picture and text, share | search in handwriting, lock with password, export to Word and PowerPoint |
-| Devices | | | sync in the same Wi-Fi (T4, promised, comes next) |
+| Devices | sync in the same Wi-Fi with other tablets and computers | | |
 
 Not possible, or only in another way (to be told to the owner, not dropped silently): writing on the switched-off
 screen and Samsung's cloud belong to Samsung's own app; the "Galaxy AI" helpers need an AI service (on the PC,

@@ -1,6 +1,6 @@
 //! What this device knows about its notes, and careful changes to them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -178,13 +178,20 @@ impl Store {
             }
             self.stamped(path, stamp);
         }
-        if !is_complete || self.vault.id(&id)? != id {
+        // Only while it is certainly still the same folder: the drive may have been unplugged meanwhile.
+        if !is_complete || self.vault.known_id()? != Some(id) {
             return Ok(is_new);
         }
+        // Where capital letters make no difference, a note renamed from "plan" to "Plan" still seems to be
+        // there under its old name.
+        let lower: HashSet<String> = found.keys().map(|n| n.as_str().to_lowercase()).collect();
+        let is_gone = |note: &NotePath| {
+            self.vault.is_gone(note) || lower.contains(&note.as_str().to_lowercase())
+        };
         let live = self.memory.notes.iter().filter(|(_, e)| e.print.is_some());
         let missing: Vec<String> = live
             .filter_map(|(path, _)| NotePath::existing(path).ok())
-            .filter(|note| !found.contains_key(note) && self.vault.is_gone(note))
+            .filter(|note| !found.contains_key(note) && is_gone(note))
             .map(|note| note.as_str().to_owned())
             .collect();
         for path in missing {
@@ -246,19 +253,35 @@ impl Store {
                 self.vault.save(&note, bytes, &base)
             }
         };
-        let file_stamp = saved.map_err(|e| match e {
+        saved.map_err(|e| match e {
             SaveError::ChangedOnDisk(_) | SaveError::Missing | SaveError::Exists => {
                 StoreError::Changed(path.to_owned())
             }
             e => StoreError::File(path.to_owned(), e.to_string()),
         })?;
-        self.set(path, Some(Print::of(bytes)), version, stamp(file_stamp));
+        // Without a stamp it is read again the next time: the user may have saved something right after.
+        self.set(path, Some(Print::of(bytes)), version, None);
         Ok(())
     }
 
-    /// Writes a note under the first free name like `Plan (copy).md` and returns that.
-    pub fn put_copy(&mut self, path: &str, bytes: &[u8], now: i64) -> Result<String, StoreError> {
+    /// Writes a note under the first free name like `Plan (copy).md` and returns that; `None` if there is
+    /// such a copy already, for example from a round that broke off.
+    pub fn put_copy(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        now: i64,
+    ) -> Result<Option<String>, StoreError> {
         let note = path_of(path)?;
+        let print = Print::of(bytes);
+        if (1..=MAX_COPIES).any(|n| {
+            let copy = note.copy(n);
+            let known = self.memory.notes.get(copy.as_str());
+            known.is_some_and(|e| e.print.as_ref() == Some(&print))
+                && self.read(copy.as_str(), &print).is_ok()
+        }) {
+            return Ok(None);
+        }
         for n in 1..=MAX_COPIES {
             let copy = note.copy(n);
             let old = self.memory.notes.get(copy.as_str());
@@ -266,7 +289,7 @@ impl Store {
             version.changed_by(&self.device, now);
             match self.put(copy.as_str(), None, bytes, version) {
                 Err(StoreError::Changed(_)) => {}
-                result => return result.map(|()| copy.as_str().to_owned()),
+                result => return result.map(|()| Some(copy.as_str().to_owned())),
             }
         }
         Err(StoreError::Changed(path.to_owned()))
@@ -303,7 +326,6 @@ impl Store {
         self.vault.remove_empty_folders(&old);
         let [gone, there] = versions;
         self.set(from, None, gone, None);
-        // Without a stamp it is simply read again the next time.
         self.set(to, Some(print.clone()), there, None);
         Ok(())
     }

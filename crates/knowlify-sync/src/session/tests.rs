@@ -310,6 +310,27 @@ fn a_broken_connection_loses_nothing() {
 }
 
 #[test]
+fn rounds_that_break_off_do_not_pile_up_copies() {
+    let mut had_copy = false;
+    for left in (200..3000).step_by(9) {
+        let (mut a, mut b) = (device(), device());
+        a.write("a.md", "old");
+        round(&mut a, &mut b);
+        a.write("a.md", "here");
+        b.write("a.md", "there");
+        for _ in 0..4 {
+            if round_with(&mut a, &mut b, left).is_ok() {
+                break;
+            }
+            had_copy |= a.notes().len() == 2 && b.notes().len() == 1;
+        }
+        round(&mut a, &mut b);
+        assert_eq!(b.all(), "a (copy).md=there a.md=here", "{left}");
+    }
+    assert!(had_copy, "none broke off at the right place");
+}
+
+#[test]
 fn a_missing_drive_is_no_deletion() {
     let (mut a, mut b) = (device(), device());
     a.write("a.md", "1");
