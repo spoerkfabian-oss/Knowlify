@@ -21,6 +21,7 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 knowlify-core.workspace = true
+knowlify-sync.workspace = true
 thiserror.workspace = true
 uniffi = "0.33"
 

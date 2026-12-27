@@ -58,7 +58,12 @@ class Desk(
     /** For files that are only needed for a moment. */
     private val cache: File,
     val pins: Pins,
+    val sync: DeviceSync,
 ) {
+    init {
+        sync.onNotes = ::takeIn
+    }
+
     private var folder: NotesFolder? by mutableStateOf(null)
 
     /** The notes folder is open. */
@@ -88,6 +93,10 @@ class Desk(
     var bin: List<DeletedNote>? by mutableStateOf(null)
         private set
 
+    /** The page about the user's other devices is shown instead of the list. */
+    var showsDevices by mutableStateOf(false)
+        private set
+
     private val previews = LruCache<String, Bitmap>(MAX_PREVIEWS)
 
     private var timer: Job? = null
@@ -95,7 +104,9 @@ class Desk(
 
     /** Uses the notes in [path]. */
     fun start(path: File) = work {
-        folder = withContext(files) { NotesFolder.open(path.path) }
+        val opened = withContext(files) { NotesFolder.open(path.path) }
+        folder = opened
+        sync.use(opened)
         readList()
         withContext(files) { folder?.cleanBin(System.currentTimeMillis()) }
     }
@@ -108,15 +119,42 @@ class Desk(
     private suspend fun readList() {
         val folder = folder ?: return
         list = withContext(files) { folder.penNotes() }
+        sync.noteChanged()
+    }
+
+    /** Another device has changed notes here, maybe also the open one. */
+    private fun takeIn() {
+        refresh()
+        val note = open ?: return
+        scope.launch {
+            try {
+                if (withContext(files) { note.note.takeIn() }) {
+                    note.sheet.reload()
+                    note.redraw()
+                    changed()
+                }
+            } catch (e: Problem) {
+                problem = e.message
+            }
+        }
     }
 
     /** Shows a folder (null = all notes) instead of the bin. */
     fun showFolder(folder: String?) {
         bin = null
+        showsDevices = false
         shownFolder = folder
     }
 
-    fun showBin() = work { readBin() }
+    fun showBin() = work {
+        readBin()
+        showsDevices = false
+    }
+
+    fun showDevices() {
+        bin = null
+        showsDevices = true
+    }
 
     private suspend fun readBin() {
         val folder = folder ?: return
@@ -288,6 +326,7 @@ class Desk(
             open.state = SaveState.Failed(e.message.orEmpty())
             return false
         }
+        sync.noteChanged()
         open.title = open.note.title()
         open.state = if (open.note.isUnsaved()) SaveState.Unsaved else SaveState.Saved
         return true

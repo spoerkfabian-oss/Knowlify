@@ -4,6 +4,8 @@
 //! Everything that touches files must be called from a background thread. The rest is quick and
 //! never waits for a running save.
 
+mod devices;
+
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::path::Path;
@@ -16,6 +18,8 @@ use knowlify_core::ink::{
 };
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
 use knowlify_core::vault::{Deleted, SaveError, ScanItem, Vault};
+
+pub use devices::{Contact, DeviceInfo, Devices, DevicesState, DevicesWatcher, Pairing};
 
 uniffi::setup_scaffolding!();
 
@@ -931,6 +935,40 @@ impl PenNote {
         open.edits != open.saved
     }
 
+    /// Takes in what another device changed in the file. Returns whether [`Self::strokes`] must be asked
+    /// again. If the file is gone or something else, the next [`Self::save`] deals with that.
+    pub fn take_in(&self) -> Result<bool, Problem> {
+        let _one_at_a_time = lock(&self.saving);
+        let (path, base) = {
+            let open = lock(&self.open);
+            (open.path.clone(), open.base.clone())
+        };
+        let Ok((theirs, _)) = self.vault.read(&path) else {
+            return Ok(false);
+        };
+        if theirs == base {
+            return Ok(false);
+        }
+        let Ok(theirs_note) = Notebook::from_bytes(&theirs) else {
+            return Ok(false);
+        };
+        let (note, edits) = {
+            let mut open = lock(&self.open);
+            if !theirs_note.is_same_note(&open.note) {
+                return Ok(false);
+            }
+            open.note.merge(theirs_note);
+            open.base = theirs.clone();
+            (open.note.clone(), open.edits)
+        };
+        // Usually the file has everything. If not, the rest must be written.
+        if note.to_bytes().map_err(failed)? != *theirs {
+            let mut open = lock(&self.open);
+            open.edits = open.edits.max(edits + 1);
+        }
+        Ok(true)
+    }
+
     /// Writes all changes to the file. Nothing in the file is ever lost: if another device or
     /// program changed the note, both versions are brought together; if the file is now something
     /// else, this note goes into a new file; if the file is gone, it is made again.
@@ -997,6 +1035,10 @@ mod tests {
     }
 
     impl PenNote {
+        fn to_file(&self) -> Vec<u8> {
+            lock(&self.open).note.to_bytes().unwrap()
+        }
+
         /// Writes on the last page.
         fn write(&self, x: i32, at: i64) -> PenStroke {
             let page = self.pages().pop().unwrap().id;
@@ -1252,6 +1294,39 @@ mod tests {
         let read = notes.open_pen_note("A.knowlify".into()).unwrap();
         assert_eq!(firsts(&read), [1, 2]);
         assert_eq!(titles(&notes), ["A"]);
+    }
+
+    #[test]
+    fn an_open_note_takes_in_what_another_device_wrote() {
+        let (dir, notes) = folder();
+        let here = notes.create_pen_note(String::new(), "A".into()).unwrap();
+        let there = notes.open_pen_note("A.knowlify".into()).unwrap();
+        assert!(!here.take_in().unwrap());
+        there.write(1, 1);
+        there.save().unwrap();
+        assert!(here.take_in().unwrap());
+        assert!(!here.is_unsaved(), "the file has everything");
+        here.write(2, 2);
+        there.write(3, 3);
+        there.save().unwrap();
+        assert!(here.take_in().unwrap());
+        assert_eq!(firsts(&here), [1, 2, 3]);
+        assert!(here.is_unsaved());
+        assert!(!here.save().unwrap());
+        assert!(!here.is_unsaved());
+        // An old state of the file, for example from a backup: what is missing there is written again.
+        let file = dir.path().join("Documents/Knowlify/A.knowlify");
+        let all = fs::read(&file).unwrap();
+        fs::write(&file, there.to_file()).unwrap();
+        assert!(here.take_in().unwrap());
+        assert!(here.is_unsaved());
+        here.save().unwrap();
+        assert_eq!(fs::read(&file).unwrap(), all);
+        // What is no longer this note is left to saving.
+        fs::write(&file, "something else").unwrap();
+        assert!(!here.take_in().unwrap());
+        fs::remove_file(&file).unwrap();
+        assert!(!here.take_in().unwrap());
     }
 
     #[test]

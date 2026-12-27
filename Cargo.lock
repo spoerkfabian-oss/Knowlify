@@ -2349,6 +2349,7 @@ name = "knowlify-mobile"
 version = "0.1.0"
 dependencies = [
  "knowlify-core",
+ "knowlify-sync",
  "tempfile",
  "thiserror 2.0.24",
  "uniffi",

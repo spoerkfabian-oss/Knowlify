@@ -15,5 +15,8 @@ class KnowlifyApp : Application() {
     private fun thread() = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
     /** All state; see [Desk]. */
-    val desk by lazy { Desk(MainScope(), thread(), thread(), cacheDir, Pins(settings(this))) }
+    val desk by lazy {
+        val scope = MainScope()
+        Desk(scope, thread(), thread(), cacheDir, Pins(settings(this)), DeviceSync(this, scope, thread()))
+    }
 }

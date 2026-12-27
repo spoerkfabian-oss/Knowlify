@@ -81,6 +81,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        desk.sync.shown(true)
+    }
+
+    override fun onStop() {
+        desk.sync.shown(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         mayUseFolder = mayUseNotesFolder(this)

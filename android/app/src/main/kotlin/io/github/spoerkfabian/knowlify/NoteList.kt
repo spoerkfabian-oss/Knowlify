@@ -81,6 +81,10 @@ fun NoteListScreen(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
         val isWide = maxWidth >= WIDE
         Row {
             if (isWide) Folders(desk, all)
+            if (desk.showsDevices) {
+                DevicesScreen(desk.sync, { desk.showFolder(desk.shownFolder) }, Modifier.weight(1f))
+                return@Row
+            }
             desk.bin?.let {
                 BinScreen(desk, it, Modifier.weight(1f))
                 return@Row
@@ -99,7 +103,7 @@ fun NoteListScreen(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
                 }
             }
         }
-        if (desk.bin == null) FloatingActionButton(
+        if (desk.bin == null && !desk.showsDevices) FloatingActionButton(
             onClick = { desk.create(newNoteName(Date())) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp),
         ) {
@@ -133,6 +137,7 @@ private fun Header(desk: Desk, count: Int, dark: Boolean, onDark: (Boolean) -> U
         )
         if (showsBin) {
             IconButton(desk::showBin) { Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.bin)) }
+            IconButton(desk::showDevices) { Icon(painterResource(R.drawable.ic_devices), stringResource(R.string.devices)) }
         }
         IconButton(onClick = { onDark(!dark) }) {
             Icon(painterResource(R.drawable.ic_dark), stringResource(R.string.dark))
@@ -186,6 +191,7 @@ private fun Folders(desk: Desk, notes: List<NoteInfo>) {
             item {
                 SideRow(stringResource(R.string.new_folder), R.drawable.ic_add, false, { asksName = true }) {}
                 SideRow(stringResource(R.string.bin), R.drawable.ic_delete, desk.bin != null, desk::showBin) {}
+                SideRow(stringResource(R.string.devices), R.drawable.ic_devices, desk.showsDevices, desk::showDevices) {}
             }
         }
     }
@@ -193,7 +199,7 @@ private fun Folders(desk: Desk, notes: List<NoteInfo>) {
 
 @Composable
 private fun FolderRow(desk: Desk, folder: String?, count: Int, @DrawableRes icon: Int) {
-    val isShown = desk.bin == null && desk.shownFolder == folder
+    val isShown = desk.bin == null && !desk.showsDevices && desk.shownFolder == folder
     val depth = folder.orEmpty().count { it == '/' }
     SideRow(folderName(folder), icon, isShown, { desk.showFolder(folder) }, Modifier.padding(start = 14.dp * depth)) {
         // Only the shown folder has a menu, so it cannot be opened by accident.
