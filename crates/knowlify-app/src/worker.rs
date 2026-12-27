@@ -235,6 +235,10 @@ impl State {
     fn handle(&mut self, command: Command) {
         match command {
             Command::Rescan => {
+                // Another program may have changed something; the other devices should not wait for it.
+                if let Some(devices) = &self.devices {
+                    devices.note_changed();
+                }
                 if self.scan.is_some() {
                     self.scan_again = true;
                 } else {
