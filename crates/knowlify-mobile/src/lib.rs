@@ -13,8 +13,8 @@ use std::time::UNIX_EPOCH;
 use knowlify_core::ink::{
     Body, Changed, Id, Item, Notebook, Page, Point, Rubber, Stroke, Tool, Transform,
 };
-use knowlify_core::path::{NoteKind, NotePath};
-use knowlify_core::vault::{SaveError, ScanItem, Vault};
+use knowlify_core::path::{FolderPath, NoteKind, NotePath};
+use knowlify_core::vault::{Deleted, SaveError, ScanItem, Vault, BIN_TIME};
 
 uniffi::setup_scaffolding!();
 
@@ -55,8 +55,23 @@ pub struct NoteInfo {
 pub struct NoteList {
     /// Newest first.
     pub notes: Vec<NoteInfo>,
+    /// All folders, also those without pen notes; parts separated by `/`.
+    pub folders: Vec<String>,
     /// Files and folders that could not be read.
     pub unreadable: u32,
+}
+
+/// A note in the bin.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DeletedNote {
+    /// Where it was.
+    pub path: String,
+    /// Its name.
+    pub title: String,
+    /// The folder it was in.
+    pub folder: String,
+    /// When it was deleted, in milliseconds since 1970.
+    pub at: i64,
 }
 
 /// A page. All lengths and places are in 1/100 mm from its top left corner.
@@ -309,6 +324,7 @@ impl NotesFolder {
     pub fn pen_notes(&self) -> NoteList {
         let mut list = NoteList {
             notes: Vec::new(),
+            folders: self.vault.folders(),
             unreadable: 0,
         };
         for item in self.vault.scan() {
@@ -349,6 +365,105 @@ impl NotesFolder {
         let (bytes, _) = self.vault.read(&path).map_err(failed)?;
         let note = Notebook::from_bytes(&bytes).map_err(failed)?;
         Ok(PenNote::new(self.vault.clone(), path, note, bytes))
+    }
+}
+
+/// Tidying up. Nothing is ever replaced; times are in milliseconds since 1970.
+#[uniffi::export]
+impl NotesFolder {
+    /// Gives a pen note another name in the same folder. Returns its new path.
+    pub fn rename_note(&self, path: String, title: String) -> Result<String, Problem> {
+        let from = NotePath::existing(&path).map_err(failed)?;
+        if title.contains('/') {
+            return Err(failed("A name must not contain \"/\"."));
+        }
+        // Checked on its own, because the folder may have a name that is not allowed for new ones.
+        let new = NotePath::for_new(&title, from.kind()).map_err(failed)?;
+        self.put_note(&from, from.folder(), new.as_str())
+    }
+
+    /// Puts a note into another folder; empty = the notes folder itself. Returns its new path.
+    pub fn move_note(&self, path: String, folder: String) -> Result<String, Problem> {
+        let from = NotePath::existing(&path).map_err(failed)?;
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        self.put_note(&from, &folder, name)
+    }
+
+    /// Moves a note into the bin.
+    pub fn delete_note(&self, path: String, now: i64) -> Result<(), Problem> {
+        let note = NotePath::existing(&path).map_err(failed)?;
+        self.vault.delete_note(&note, now).map_err(failed)?;
+        Ok(())
+    }
+
+    /// All notes in the bin, also text notes, last deleted first. Those older than 30 days are deleted for good.
+    pub fn deleted_notes(&self, now: i64) -> Result<Vec<DeletedNote>, Problem> {
+        self.vault
+            .empty_bin(now.saturating_sub(BIN_TIME))
+            .map_err(failed)?;
+        let all = self.vault.deleted_notes().map_err(failed)?;
+        let info = |Deleted { was, at }| DeletedNote {
+            path: was.as_str().to_owned(),
+            title: was.title().to_owned(),
+            folder: was.folder().to_owned(),
+            at,
+        };
+        Ok(all.into_iter().map(info).collect())
+    }
+
+    /// Puts a deleted note back. Returns its path, which differs if its old name is taken.
+    pub fn restore_note(&self, note: DeletedNote) -> Result<String, Problem> {
+        let was = NotePath::existing(&note.path).map_err(failed)?;
+        let back = self.vault.restore_note(&Deleted { was, at: note.at });
+        Ok(back.map_err(failed)?.as_str().to_owned())
+    }
+
+    /// Deletes everything in the bin for good.
+    pub fn empty_bin(&self) -> Result<(), Problem> {
+        self.vault.empty_bin(i64::MAX).map_err(failed)
+    }
+
+    /// Makes a folder; `/` separates folders inside each other.
+    pub fn create_folder(&self, name: String) -> Result<String, Problem> {
+        let folder = FolderPath::new(&name).map_err(failed)?;
+        self.vault.create_folder(&folder).map_err(failed)?;
+        Ok(folder.as_str().to_owned())
+    }
+
+    /// Gives a folder another name in the same place. Returns its new path.
+    pub fn rename_folder(&self, folder: String, name: String) -> Result<String, Problem> {
+        let from = FolderPath::existing(&folder).map_err(failed)?;
+        if name.contains('/') {
+            return Err(failed("A name must not contain \"/\"."));
+        }
+        let name = FolderPath::new(&name).map_err(failed)?;
+        let to = match folder.rsplit_once('/') {
+            Some((outer, _)) => FolderPath::existing(&format!("{outer}/{name}")).map_err(failed)?,
+            None => name,
+        };
+        self.vault.rename_folder(&from, &to).map_err(failed)?;
+        Ok(to.as_str().to_owned())
+    }
+
+    /// Moves the folder's pen notes into the bin and removes it. Other files stay, and the folder
+    /// with them; returns whether it is gone.
+    pub fn delete_folder(&self, folder: String, now: i64) -> Result<bool, Problem> {
+        let folder = FolderPath::existing(&folder).map_err(failed)?;
+        let gone = self.vault.delete_folder(&folder, NoteKind::Pen, now);
+        gone.map_err(failed)
+    }
+}
+
+impl NotesFolder {
+    fn put_note(&self, from: &NotePath, folder: &str, name: &str) -> Result<String, Problem> {
+        let to = if folder.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{folder}/{name}")
+        };
+        let to = NotePath::existing(&to).map_err(failed)?;
+        self.vault.rename_note(from, &to).map_err(failed)?;
+        Ok(to.as_str().to_owned())
     }
 }
 
@@ -746,6 +861,31 @@ mod tests {
             assert_eq!(note.title(), title);
         }
         assert!(notes.create_pen_note("a/../b".into()).is_err());
+    }
+
+    #[test]
+    fn notes_and_folders_are_tidied_up() {
+        let (_dir, notes) = folder();
+        notes.create_pen_note("A".into()).unwrap();
+        notes.create_folder("Schule".into()).unwrap();
+        let path = notes.rename_note("A.knowlify".into(), " Mathe ".into());
+        let path = notes.move_note(path.unwrap(), "Schule".into()).unwrap();
+        assert_eq!(path, "Schule/Mathe.knowlify");
+        for bad in ["", "a/b", "../x", "a?"] {
+            assert!(notes.rename_note(path.clone(), bad.into()).is_err());
+        }
+        let folder = notes.rename_folder("Schule".into(), "Uni".into());
+        assert_eq!(folder.unwrap(), "Uni");
+        assert_eq!(notes.pen_notes().folders, ["Uni"]);
+
+        assert!(notes.delete_folder("Uni".into(), 1000).unwrap());
+        assert!(notes.pen_notes().folders.is_empty());
+        let bin = notes.deleted_notes(1000 + BIN_TIME - 1).unwrap();
+        assert_eq!((bin.len(), &*bin[0].title, bin[0].at), (1, "Mathe", 1000));
+        let back = notes.restore_note(bin[0].clone()).unwrap();
+        assert_eq!(back, "Uni/Mathe.knowlify");
+        notes.delete_note(back, 2000).unwrap();
+        assert!(notes.deleted_notes(2000 + BIN_TIME).unwrap().is_empty());
     }
 
     #[test]

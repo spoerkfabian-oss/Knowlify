@@ -243,14 +243,50 @@ class WritingTest {
         assertEquals(2, strokes(pen))
     }
 
-    /** In the real folder's neighbourhood, because shared storage has rules of its own. */
+    /** In shared storage, which has rules of its own for renaming. */
     @Test
-    fun writingIsSavedAndLooksTheSameWhenOpenedAgain() {
+    fun notesAndFoldersAreTidiedUp() {
+        fun step(action: () -> Unit) {
+            waitUntil { !desk.isBusy }
+            act(action)
+            waitUntil { !desk.isBusy }
+            assertNull(desk.problem)
+        }
+        fun only() = checkNotNull(desk.list).notes.single()
+        val folder = sharedFolder()
+        step { desk.start(folder) }
+        step { desk.showFolder(null); desk.createFolder("Schule") }
+        step { desk.create("Test") }
+        closeNote()
+        waitUntil { desk.list?.notes?.size == 1 }
+        step { desk.pins.toggle(only().path); desk.rename(only(), "test") }
+        step { desk.move(only(), "Schule") }
+        step { desk.showFolder("Schule"); desk.renameFolder("Schule", "Uni") }
+        assertEquals("Uni/test.knowlify", only().path)
+        assertEquals("Uni", desk.shownFolder)
+        assertTrue(only().path in desk.pins.paths)
+        act { desk.pins.toggle(only().path) }
+        step { desk.deleteFolder("Uni", "left") }
+        assertEquals(emptyList<String>(), desk.list?.folders)
+        step { desk.showBin() }
+        step { desk.restore(checkNotNull(desk.bin).single()) }
+        assertEquals("Uni/test.knowlify", only().path)
+        step { desk.showFolder(null) }
+        folder.deleteRecursively()
+    }
+
+    /** An empty folder beside the real one. */
+    private fun sharedFolder(): File {
         val app = instrumentation.targetContext.packageName
         instrumentation.uiAutomation.executeShellCommand("appops set $app MANAGE_EXTERNAL_STORAGE allow").close()
         waitUntil { mayUseNotesFolder(instrumentation.targetContext) }
-        val folder = notesFolder().resolveSibling("Knowlify-Test")
-        folder.deleteRecursively()
+        return notesFolder().resolveSibling("Knowlify-Test").also { it.deleteRecursively() }
+    }
+
+    /** In the real folder's neighbourhood, because shared storage has rules of its own. */
+    @Test
+    fun writingIsSavedAndLooksTheSameWhenOpenedAgain() {
+        val folder = sharedFolder()
         lateinit var before: List<PenStroke>
         onNewPage(folder) { pen ->
             drag(pen, STYLUS, 100f to 200f, 800f to 400f)

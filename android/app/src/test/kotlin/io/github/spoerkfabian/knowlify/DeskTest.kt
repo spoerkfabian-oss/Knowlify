@@ -30,5 +30,23 @@ class DeskTest {
         assertEquals(listOf("A Plan"), titles(""))
         assertEquals(listOf("Mathe", "Skizze"), titles("Schule"))
         assertEquals(listOf("A Plan"), titles(null, "plan a"))
+        val pinned = shownNotes(notes, null, "", setOf("Schulen/B")).map { it.title }
+        assertEquals(listOf("B", "A Plan", "Mathe", "Skizze"), pinned)
+    }
+
+    @Test
+    fun pathsFollowARenamedFolder() {
+        assertEquals("Uni/a", movedPath("Schule/a", "Schule", "Uni"))
+        assertEquals("Uni", movedPath("Schule", "Schule", "Uni"))
+        assertEquals("Schulen/a", movedPath("Schulen/a", "Schule", "Uni"))
+    }
+
+    @Test
+    fun theBinCountsTheDays() {
+        val day = 24 * 60 * 60 * 1000L
+        assertEquals(30, daysLeft(0, 5))
+        assertEquals(29, daysLeft(0, day))
+        assertEquals(0, daysLeft(0, 40 * day))
+        assertEquals("the clock was set back", 30, daysLeft(5 * day, 0))
     }
 }

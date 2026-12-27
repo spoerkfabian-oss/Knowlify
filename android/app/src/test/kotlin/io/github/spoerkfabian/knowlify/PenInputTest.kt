@@ -27,6 +27,15 @@ class PenInputTest {
     }
 
     @Test
+    fun whileReadingThePenOnlyMovesThePage() {
+        for (tool in Tool.entries) {
+            val button = MotionEvent.BUTTON_STYLUS_PRIMARY
+            assertEquals(Role.MOVE_PAGE, roleOf(MotionEvent.TOOL_TYPE_STYLUS, button, tool, isReading = true))
+        }
+        assertEquals(Role.MOVE_PAGE, roleOf(MotionEvent.TOOL_TYPE_ERASER, 0, Tool.PEN, isReading = true))
+    }
+
+    @Test
     fun aPalmNeverMovesThePageUntilItIsLifted() {
         val guard = PalmGuard()
         guard.touching(listOf(0), 0, penDown = false)

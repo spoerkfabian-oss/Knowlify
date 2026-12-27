@@ -10,9 +10,15 @@ enum class Role { WRITE, ERASE, SELECT, MOVE_PAGE }
 
 /**
  * Decides what a pointer does. Only the pen writes: fingers and the palm can never leave a mark.
- * The pen's button, or its rubber end, erases whatever tool is picked.
+ * The pen's button, or its rubber end, erases whatever tool is picked. While reading, the pen is a finger, too.
  */
-fun roleOf(toolType: Int, buttons: Int, tool: Tool): Role = when (toolType) {
+fun roleOf(toolType: Int, buttons: Int, tool: Tool, isReading: Boolean = false): Role = if (isReading) {
+    Role.MOVE_PAGE
+} else {
+    writingRoleOf(toolType, buttons, tool)
+}
+
+private fun writingRoleOf(toolType: Int, buttons: Int, tool: Tool): Role = when (toolType) {
     MotionEvent.TOOL_TYPE_ERASER -> Role.ERASE
     MotionEvent.TOOL_TYPE_STYLUS -> {
         val button = buttons and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)

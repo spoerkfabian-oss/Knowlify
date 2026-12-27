@@ -46,7 +46,7 @@ private val LIGHT_COLORS = lightColorScheme(
 class MainActivity : ComponentActivity() {
     private val desk by lazy { (application as KnowlifyApp).desk }
     private val storage = StorageRequest(this)
-    private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+    private val settings by lazy { settings(this) }
     private val case by lazy { PenCase(settings) }
     private var mayUseFolder by mutableStateOf(false)
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -33,7 +34,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,14 +60,17 @@ private val WIDE = 600.dp
 /** The name of a note made at [time]; works as a file name everywhere. */
 fun newNoteName(time: Date): String = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.ROOT).format(time)
 
-/** The notes to show: those in [folder] and below it (null = all) with every word of [search] in the title. */
-fun shownNotes(notes: List<NoteInfo>, folder: String?, search: String): List<NoteInfo> {
+/**
+ * The notes to show: those in [folder] and below it (null = all) with every word of [search] in the title;
+ * [pins] first.
+ */
+fun shownNotes(notes: List<NoteInfo>, folder: String?, search: String, pins: Set<String> = emptySet()): List<NoteInfo> {
     val words = search.split(' ').filter { it.isNotEmpty() }
     return notes.filter { note ->
         val isHere = folder == null || note.folder == folder ||
             folder.isNotEmpty() && note.folder.startsWith("$folder/")
         isHere && words.all { note.title.contains(it, ignoreCase = true) }
-    }
+    }.sortedByDescending { it.path in pins }
 }
 
 /** All pen notes as tiles, newest first, with the folders at the side. */
@@ -74,8 +81,12 @@ fun NoteListScreen(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
         val isWide = maxWidth >= WIDE
         Row {
             if (isWide) Folders(desk, all)
+            desk.bin?.let {
+                BinScreen(desk, it, Modifier.weight(1f))
+                return@Row
+            }
             Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
-                val shown = shownNotes(all, desk.shownFolder, desk.search)
+                val shown = shownNotes(all, desk.shownFolder, desk.search, desk.pins.paths)
                 Header(desk, shown.size, dark, onDark)
                 Messages(desk, all.isEmpty(), shown.isEmpty())
                 LazyVerticalGrid(
@@ -88,7 +99,7 @@ fun NoteListScreen(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
                 }
             }
         }
-        FloatingActionButton(
+        if (desk.bin == null) FloatingActionButton(
             onClick = { desk.create(newNoteName(Date())) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(28.dp),
         ) {
@@ -141,7 +152,7 @@ private fun Messages(desk: Desk, noNotes: Boolean, nothingShown: Boolean) {
 }
 
 @Composable
-private fun folderName(folder: String?): String = when (folder) {
+fun folderName(folder: String?): String = when (folder) {
     null -> stringResource(R.string.all_notes)
     "" -> stringResource(R.string.no_folder)
     else -> folder.substringAfterLast('/')
@@ -149,7 +160,14 @@ private fun folderName(folder: String?): String = when (folder) {
 
 @Composable
 private fun Folders(desk: Desk, notes: List<NoteInfo>) {
-    val folders = notes.map { it.folder }.distinct().sorted()
+    val folders = desk.list?.folders.orEmpty()
+    var asksName by remember { mutableStateOf(false) }
+    if (asksName) {
+        NameDialog(R.string.new_folder, "", { asksName = false }) {
+            asksName = false
+            desk.createFolder(it)
+        }
+    }
     Surface(Modifier.width(250.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surfaceContainer) {
         LazyColumn(contentPadding = PaddingValues(12.dp)) {
             item {
@@ -157,10 +175,14 @@ private fun Folders(desk: Desk, notes: List<NoteInfo>) {
             }
             item { FolderRow(desk, null, notes.size, R.drawable.ic_notes) }
             // Without folders there is only one place, and that is "All notes".
-            if (folders.any { it.isNotEmpty() }) {
-                items(folders) { folder ->
+            if (folders.isNotEmpty()) {
+                items(listOf("") + folders) { folder ->
                     FolderRow(desk, folder, shownNotes(notes, folder, "").size, R.drawable.ic_folder)
                 }
+            }
+            item {
+                SideRow(stringResource(R.string.new_folder), R.drawable.ic_add, false, { asksName = true }) {}
+                SideRow(stringResource(R.string.bin), R.drawable.ic_delete, desk.bin != null, desk::showBin) {}
             }
         }
     }
@@ -168,21 +190,38 @@ private fun Folders(desk: Desk, notes: List<NoteInfo>) {
 
 @Composable
 private fun FolderRow(desk: Desk, folder: String?, count: Int, @DrawableRes icon: Int) {
-    val color = if (desk.shownFolder == folder) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainer
+    val isShown = desk.bin == null && desk.shownFolder == folder
+    val depth = folder.orEmpty().count { it == '/' }
+    SideRow(folderName(folder), icon, isShown, { desk.showFolder(folder) }, Modifier.padding(start = 14.dp * depth)) {
+        // Only the shown folder has a menu, so it cannot be opened by accident.
+        if (isShown && !folder.isNullOrEmpty()) {
+            FolderMenu(desk, folder)
+        } else {
+            Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
+}
+
+@Composable
+private fun SideRow(
+    name: String,
+    @DrawableRes icon: Int,
+    isShown: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    end: @Composable () -> Unit,
+) {
+    val color = if (isShown) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer
     val shape = RoundedCornerShape(20.dp)
-    Surface(Modifier.fillMaxWidth().clip(shape).clickable { desk.shownFolder = folder }, shape, color) {
+    Surface(modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick), shape, color) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(painterResource(icon), null, Modifier.size(20.dp), MaterialTheme.colorScheme.primary)
-            Text(folderName(folder), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$count", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            end()
         }
     }
 }
@@ -205,13 +244,19 @@ private fun NoteTile(desk: Desk, note: NoteInfo, dark: Boolean) {
                 }
             }
         }
-        Text(
-            note.title,
-            Modifier.padding(top = 8.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleSmall,
-        )
+        Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (note.path in desk.pins.paths) {
+                Icon(painterResource(R.drawable.ic_pin), stringResource(R.string.pinned), Modifier.size(16.dp))
+            }
+            Text(
+                note.title,
+                Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            NoteMenu(desk, note)
+        }
         Text(
             DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(note.modified)),
             Modifier.padding(bottom = 6.dp),

@@ -14,6 +14,13 @@ class PenCaseTest {
     }
 
     @Test
+    fun favoritePensAreReadAsWritten() {
+        val pen = Favorite(isMarker = true, PenLook(0xFFFFC107.toInt(), PenSize.THICK))
+        assertEquals(pen, favoriteOf(pen.toString()))
+        for (wrong in listOf("", "pen", "pen #FFC107 HUGE", "pen yellow THIN")) assertNull(wrong, favoriteOf(wrong))
+    }
+
+    @Test
     fun theNewestOwnColorsAreKept() {
         assertEquals(listOf(4, 3, 2), withColor(listOf(3, 2, 1), 4))
         assertEquals(listOf(1, 3, 2), withColor(listOf(3, 2, 1), 1))

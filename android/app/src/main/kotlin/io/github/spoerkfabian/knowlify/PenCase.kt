@@ -9,14 +9,28 @@ import androidx.core.content.edit
 /** The colours everyone has. */
 val COLORS = listOf(0xFF000000, 0xFF1E5BD0, 0xFFD32F2F, 0xFF2E7D32, 0xFFFFC107).map { it.toInt() }
 
-/** How many colours of one's own are kept. */
+/** How many colours of one's own and favourite pens are kept. */
 private const val OWN_COLORS = 3
+private const val MAX_FAVORITES = 6
 
 /** The widths to choose from. */
 enum class PenSize(val factor: Float) { THIN(0.6f), MEDIUM(1f), THICK(2f) }
 
 /** Colour (`0xAARRGGBB`) and width of a pen. */
 data class PenLook(val color: Int, val size: PenSize)
+
+/** A pen kept for quick use. */
+data class Favorite(val isMarker: Boolean, val look: PenLook) {
+    override fun toString() = "${if (isMarker) "marker" else "pen"} ${hexOf(look.color)} ${look.size.name}"
+}
+
+/** Reads what [Favorite.toString] wrote; null if it is something else. */
+fun favoriteOf(text: String): Favorite? {
+    val (kind, hex, name) = text.split(' ').takeIf { it.size == 3 } ?: return null
+    val color = colorOf(hex) ?: return null
+    val size = PenSize.entries.find { it.name == name } ?: return null
+    return Favorite(kind == "marker", PenLook(color, size))
+}
 
 /** `#1E5BD0` */
 fun hexOf(color: Int): String = "#%06X".format(color and 0xFFFFFF)
@@ -49,6 +63,16 @@ class PenCase(private val store: SharedPreferences) {
         private set
     var ownColors by mutableStateOf(store.getString("own_colors", "").orEmpty().split(' ').mapNotNull(::colorOf))
         private set
+
+    var favorites by mutableStateOf(store.getString("favorites", "").orEmpty().lines().mapNotNull(::favoriteOf))
+        private set
+
+    /** Pen or marker in hand; null = another tool. */
+    val inHand: Favorite?
+        get() = if (tool == Tool.PEN || tool == Tool.MARKER) Favorite(tool == Tool.MARKER, look) else null
+
+    /** Whether there is room for one more. */
+    val canKeep: Boolean get() = favorites.size < MAX_FAVORITES
 
     private fun size(key: String) = PenSize.entries.find { it.name == store.getString(key, null) } ?: PenSize.MEDIUM
 
@@ -91,6 +115,18 @@ class PenCase(private val store: SharedPreferences) {
             putBoolean("eraser_exact", kind.isExact)
             putBoolean("eraser_marker", kind.onlyMarker)
         }
+    }
+
+    /** Takes a favourite pen into the hand. */
+    fun pick(favorite: Favorite) {
+        pick(if (favorite.isMarker) Tool.MARKER else Tool.PEN)
+        keep(favorite.look)
+    }
+
+    /** Keeps the pen as a favourite, or no longer. */
+    fun toggle(favorite: Favorite) {
+        favorites = if (favorite in favorites) favorites - favorite else (favorites + favorite).take(MAX_FAVORITES)
+        store.edit { putString("favorites", favorites.joinToString("\n")) }
     }
 
     fun addColor(color: Int) {

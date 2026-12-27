@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,6 +35,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 /** The open note: title and steps at the top, the tools below, then the pages. */
 @Composable
 fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark: (Boolean) -> Unit) {
+    var isReading by remember { mutableStateOf(false) }
     var hasSelection by remember { mutableStateOf(false) }
     var canUndo by remember { mutableStateOf(open.sheet.canUndo) }
     var canRedo by remember { mutableStateOf(open.sheet.canRedo) }
@@ -71,17 +73,20 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
                 )
                 SaveLine(open.state, desk::saveNow)
             }
-            IconButton(onClick = view::undo, enabled = canUndo) {
+            IconToggleButton(isReading, { isReading = it }) {
+                Icon(painterResource(R.drawable.ic_read), stringResource(R.string.reading))
+            }
+            IconButton(onClick = view::undo, enabled = canUndo && !isReading) {
                 Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.undo))
             }
-            IconButton(onClick = view::redo, enabled = canRedo) {
+            IconButton(onClick = view::redo, enabled = canRedo && !isReading) {
                 Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.redo))
             }
             IconButton(onClick = { onDark(!dark) }) {
                 Icon(painterResource(R.drawable.ic_dark), stringResource(R.string.dark))
             }
         }
-        Toolbar(
+        if (!isReading) Toolbar(
             case,
             dark,
             hasSelection,
@@ -92,6 +97,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
             factory = { view },
             modifier = Modifier.weight(1f).fillMaxSize(),
             update = {
+                it.isReading = isReading
                 it.tool = case.tool
                 it.penColor = case.look.color
                 it.widthFactor = case.size.factor

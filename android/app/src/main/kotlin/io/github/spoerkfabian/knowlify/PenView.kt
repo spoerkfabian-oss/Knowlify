@@ -63,6 +63,17 @@ class PenView(
         }
     var penColor = Color.BLACK
 
+    /** Nothing can be changed; the pen moves the page like a finger. */
+    var isReading = false
+        set(value) {
+            if (value && !field) {
+                if (penPointer != null) endPen(null, canceled = true)
+                lasso.clear()
+                page.invalidate()
+            }
+            field = value
+        }
+
     /** 1 = the usual width of pen, marker and eraser. */
     var widthFactor = 1f
 
@@ -232,7 +243,7 @@ class PenView(
         fingers = null
         if (penPointer != null) return
         val index = event.actionIndex
-        val wanted = roleOf(event.getToolType(index), event.buttonState, tool)
+        val wanted = roleOf(event.getToolType(index), event.buttonState, tool, isReading)
         if (wanted == Role.MOVE_PAGE) return
         role = wanted
         // Every point the pen reports, at once instead of once per frame.
@@ -380,7 +391,7 @@ class PenView(
     }
 
     private fun movePage(event: MotionEvent) {
-        val moving = (0 until event.pointerCount).filter { palm.mayMove(event.getPointerId(it)) }
+        val moving = (0 until event.pointerCount).filter { isReading || palm.mayMove(event.getPointerId(it)) }
         if (moving.isEmpty()) {
             fingers = null
             return

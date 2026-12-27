@@ -6,6 +6,7 @@ import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.spoerkfabian.knowlify.core.DeletedNote
 import io.github.spoerkfabian.knowlify.core.NoteInfo
 import io.github.spoerkfabian.knowlify.core.NoteList
 import io.github.spoerkfabian.knowlify.core.NotesFolder
@@ -55,6 +56,7 @@ class Desk(
     private val drawing: CoroutineDispatcher,
     /** For files that are only needed for a moment. */
     private val cache: File,
+    val pins: Pins,
 ) {
     private var folder: NotesFolder? by mutableStateOf(null)
 
@@ -81,6 +83,10 @@ class Desk(
     var shownFolder: String? by mutableStateOf(null)
     var search by mutableStateOf("")
 
+    /** The notes in the bin while it is shown instead of the list. */
+    var bin: List<DeletedNote>? by mutableStateOf(null)
+        private set
+
     private val previews = LruCache<String, Bitmap>(MAX_PREVIEWS)
 
     private var timer: Job? = null
@@ -100,6 +106,78 @@ class Desk(
     private suspend fun readList() {
         val folder = folder ?: return
         list = withContext(files) { folder.penNotes() }
+    }
+
+    /** Shows a folder (null = all notes) instead of the bin. */
+    fun showFolder(folder: String?) {
+        bin = null
+        shownFolder = folder
+    }
+
+    fun showBin() = work { readBin() }
+
+    private suspend fun readBin() {
+        val folder = folder ?: return
+        bin = withContext(files) { folder.deletedNotes(System.currentTimeMillis()) }
+    }
+
+    fun rename(note: NoteInfo, title: String) = tidy(note.path) { it.renameNote(note.path, title) }
+
+    /** Puts the note into another folder; empty = into none. */
+    fun move(note: NoteInfo, to: String) = tidy(note.path) { it.moveNote(note.path, to) }
+
+    /** Moves the note into the bin. */
+    fun delete(note: NoteInfo) = tidy {
+        it.deleteNote(note.path, System.currentTimeMillis())
+        null
+    }
+
+    fun restore(note: DeletedNote) = changeBin { it.restoreNote(note) }
+
+    /** Deletes everything in the bin for good. */
+    fun emptyBin() = changeBin { it.emptyBin() }
+
+    private fun changeBin(change: (NotesFolder) -> Unit) = work {
+        val folder = folder ?: return@work
+        try {
+            withContext(files) { change(folder) }
+        } finally {
+            readBin()
+            readList()
+        }
+    }
+
+    /** Makes a folder in the shown one. */
+    fun createFolder(name: String) {
+        val outer = shownFolder.orEmpty()
+        tidy { it.createFolder(if (outer.isEmpty()) name else "$outer/$name") }
+    }
+
+    fun renameFolder(folder: String, name: String) = tidy(folder) { it.renameFolder(folder, name) }
+
+    /** Moves the notes in the folder into the bin. [left] is said if other files keep the folder alive. */
+    fun deleteFolder(folder: String, left: String) = work {
+        val notes = this.folder ?: return@work
+        try {
+            val isGone = withContext(files) { notes.deleteFolder(folder, System.currentTimeMillis()) }
+            if (isGone) shownFolder = null else problem = left
+        } finally {
+            readList()
+        }
+    }
+
+    /** Changes files, then reads the list anew. [change] returns the new path of what was at [path], if any. */
+    private fun tidy(path: String? = null, change: (NotesFolder) -> String?) = work {
+        val folder = folder ?: return@work
+        try {
+            val new = withContext(files) { change(folder) }
+            if (path != null && new != null) {
+                pins.renamed(path, new)
+                shownFolder = shownFolder?.let { movedPath(it, path, new) }
+            }
+        } finally {
+            readList()
+        }
     }
 
     /** Makes a note in the shown folder. */

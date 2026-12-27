@@ -72,6 +72,7 @@ fun Toolbar(case: PenCase, dark: Boolean, hasSelection: Boolean, onSelection: ((
                 }
             }
             Line()
+            Favorites(case, dark)
             when (case.tool) {
                 Tool.PEN, Tool.MARKER -> {
                     Sizes(case)
@@ -102,6 +103,33 @@ fun Toolbar(case: PenCase, dark: Boolean, hasSelection: Boolean, onSelection: ((
 
 @Composable
 private fun Line() = VerticalDivider(Modifier.padding(horizontal = 4.dp).size(1.dp, 28.dp))
+
+/** The pens kept for quick use, and a star that keeps the one in hand or lets it go. */
+@Composable
+private fun Favorites(case: PenCase, dark: Boolean) {
+    val inHand = case.inHand
+    case.favorites.forEachIndexed { index, favorite ->
+        Choice(stringResource(R.string.favorite, index + 1), favorite == inHand, { case.pick(favorite) }) {
+            Icon(
+                painterResource(if (favorite.isMarker) R.drawable.ic_marker else R.drawable.ic_pen),
+                null,
+                Modifier.size(12.dp + 6.dp * (favorite.look.size.ordinal + 1)),
+                Color(inkOnPaper(favorite.look.color, dark)),
+            )
+        }
+    }
+    val isKept = inHand != null && inHand in case.favorites
+    if (inHand != null && (isKept || case.canKeep)) {
+        IconButton({ case.toggle(inHand) }) {
+            Icon(
+                painterResource(R.drawable.ic_star),
+                stringResource(if (isKept) R.string.remove_favorite else R.string.add_favorite),
+                tint = if (isKept) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            )
+        }
+    }
+    if (inHand != null || case.favorites.isNotEmpty()) Line()
+}
 
 @Composable
 private fun Sizes(case: PenCase) {
