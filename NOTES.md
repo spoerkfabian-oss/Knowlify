@@ -77,6 +77,19 @@
   pieces of both sides stay after merging; nothing is lost, but some ink is there twice. Measured 2026-12-23 (cloud machine, release build): 25 000 strokes make 1.1 MB, written in 0.20 s and read in 0.23 s.
   The tablet is slower, so saving must not happen on its UI thread.
 
+- Bin: a deleted note is moved to `.knowlify-bin/<time in ms>/<old path>` in the notes folder, never deleted
+  directly. After 30 days it goes for good, but only once it was seen as too old on 7 different days, so a wrong
+  clock empties nothing.
+- Pinned notes are remembered by the tablet's app only, not in the note. Sync will not carry them over yet.
+- Pages: a deleted page stays in the file, and it comes back if another device wrote on it in the meantime or
+  something is put on it. The paper has a `rev` of its own: the newest one wins.
+- Inserted pictures are made upright, at most 3000 pixels long, and saved as JPEG (PNG if see-through). A PDF may
+  have 100 MB, all pictures and PDFs of a note 200 MB. Known: the files of deleted or undone pictures and PDFs stay
+  in the note and count towards that.
+- Check boxes are the characters U+2610 and U+2611 at the beginning of a line of typed text, so every version
+  and the Samsung import can show them. A tap ticks them with the text tool and while reading.
+- The lasso never takes PDF pages: they are paper. Text cannot be turned.
+
 - Samsung Notes import: checked against eight notes of the owner (Tab S6 Lite; with photos, a PDF and a table)
   and five public examples. None has a shape, recording or group, so those are only tested with made-up
   files. The owner's notes are private: never put them or their text into this repo.

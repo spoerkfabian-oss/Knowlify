@@ -103,13 +103,15 @@ edits the same notes. Both use `knowlify-core`.
 The owner wants all of them except audio (decided on 2026-12-23). Order: what is used daily comes first. Knowlify's own words
 and icons, not Samsung's.
 
-| Area | Works (tablet) | Block A – daily use | Block B – more tools | Block C – big or unclear |
-|---|---|---|---|---|
-| Pens | pressure pen, marker, 3 widths, any colour, eraser (whole strokes, exact, marker only), pen button erases, lasso (move, scale, duplicate, recolour, delete) | saved favourite pens, lasso for pictures and text, turning with the lasso, copying to another page or note | fountain pen, calligraphy, pencil with tilt, ballpoint, straight marker, mosaic pen, pipette, laser pointer | |
-| Shapes, text | typed text is shown | type text on the page, check lists | held shapes snap, bold/italic/lists, writing pad with magnifier, straighten lines | handwriting to text, solving sums |
-| Pages, PDF | all pages, pictures and PDFs shown, writing on PDFs | add, move, delete pages; paper (ruled, grid, dots, colour); insert pictures and PDFs | tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
-| Notes | tiles, folders, search in titles, dark mode | rename, move, delete with a 30-day bin, pin, make folders, reading mode | tags, folder colours, sorting, export as PDF, picture and text, share | search in handwriting, lock with password, export to Word and PowerPoint |
-| Devices | | | | sync in the same Wi-Fi (T4, promised, comes right after block A) |
+Block A was finished on 2026-12-27, except coloured paper (moved to block B). Next: sync (T4).
+
+| Area | Works (tablet) | Block B – more tools | Block C – big or unclear |
+|---|---|---|---|
+| Pens | pressure pen, marker, 3 widths, any colour, favourite pens, eraser (whole strokes, exact, marker only), pen button erases, lasso for strokes, text and pictures (move, scale, turn, duplicate, recolour, delete, copy to another page or note) | fountain pen, calligraphy, pencil with tilt, ballpoint, straight marker, mosaic pen, pipette, laser pointer | |
+| Shapes, text | text typed on the page in 3 sizes, check lists | held shapes snap, bold/italic/lists, writing pad with magnifier, straighten lines | handwriting to text, solving sums |
+| Pages, PDF | add, move, delete pages; paper (blank, lines, squares, dots; 3 distances); insert pictures and PDFs, writing on them | coloured paper, tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
+| Notes | tiles, folders (make, rename, delete), search in titles, dark mode, rename, move, delete with a 30-day bin, pin, reading mode | tags, folder colours, sorting, export as PDF, picture and text, share | search in handwriting, lock with password, export to Word and PowerPoint |
+| Devices | | | sync in the same Wi-Fi (T4, promised, comes next) |
 
 Not possible, or only in another way (to be told to the owner, not dropped silently): writing on the switched-off
 screen and Samsung's cloud belong to Samsung's own app; the "Galaxy AI" helpers need an AI service (on the PC,

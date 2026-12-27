@@ -68,10 +68,19 @@ One ZIP file per note, version 1:
   `{"type": "erased"}`, so another device does not bring them back.
 - Merging two versions of a note keeps the items of both. For the same item the higher `rev` wins; if
   equal, kept beats erased. Both devices get the same bytes.
+- Pages are sorted by `pos`; new numbers leave gaps, so a page put in between changes no other. Deleted pages
+  stay in the file. When merging, one that the other side wrote on comes back.
+- `background` has `kind` (`blank`, `ruled`, `grid`, `dots`), `spacing` and a `rev` of its own: the newest paper wins.
 - Limits: 128 MiB per JSON part and 1 GiB in all when unpacked, 256 MiB for the file. A note beyond them is
   not saved either, so whatever was saved can be opened.
 - Unknown fields, items and parts are kept. A higher `version`, or anything in `needs`, means that the
   file is not opened, so an old program can never damage it.
+
+## Deleted notes
+
+`Vault::delete_note` moves a note to `.knowlify-bin/<time in ms>/<old path>`; the scanner skips hidden folders. The
+empty files `.expired-<day>` beside it count the days on which it was seen older than 30 days; after 7 of them
+`Vault::clean_bin` deletes it.
 
 ## Samsung Notes files (`.sdocx`)
 
