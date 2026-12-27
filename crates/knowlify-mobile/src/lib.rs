@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use knowlify_core::ink::{
-    Body, Changed, Id, Item, Notebook, Page, Point, Rubber, Stroke, Tool, Transform,
+    Background, Body, Changed, Clip, Id, InkError, Item, NewPage, Notebook, Page, Picture, Point,
+    Rubber, Stroke, TextBox, Tool, Transform,
 };
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
 use knowlify_core::vault::{Deleted, SaveError, ScanItem, Vault};
@@ -157,6 +158,44 @@ pub struct PenStroke {
     pub points: Vec<u8>,
 }
 
+/// Moves, turns and scales: `x' = a·x + b·y + c`, `y' = d·x + e·y + f`, in 1/100 mm.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct Movement {
+    /// `a`
+    pub a: f32,
+    /// `b`
+    pub b: f32,
+    /// `c`
+    pub c: f32,
+    /// `d`
+    pub d: f32,
+    /// `e`
+    pub e: f32,
+    /// `f`
+    pub f: f32,
+}
+
+impl From<Movement> for Transform {
+    fn from(m: Movement) -> Self {
+        Transform([m.a, m.b, m.c, m.d, m.e, m.f])
+    }
+}
+
+/// Width and height in 1/100 mm.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct PageSize {
+    /// Width.
+    pub width: u32,
+    /// Height.
+    pub height: u32,
+}
+
+/// Things copied from a page. Can be put into any note.
+#[derive(uniffi::Object)]
+pub struct Copied {
+    clip: Clip,
+}
+
 /// Strokes that take the place of another one.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Replacement {
@@ -188,6 +227,8 @@ pub struct PageChange {
     pub added: Vec<PenStroke>,
     /// Strokes that are gone.
     pub removed: Vec<String>,
+    /// Everything that was touched and is there now, also texts and pictures.
+    pub items: Vec<String>,
     /// Pages, texts or pictures changed: everything must be asked for again.
     pub is_big: bool,
 }
@@ -243,18 +284,6 @@ pub fn cut_stroke(stroke: PenStroke, step: EraserStep) -> Option<Vec<PenStroke>>
         ..stroke.clone()
     };
     Some(pieces.into_iter().map(piece).collect())
-}
-
-/// `stroke` made `scale` times as big around the page's corner, then moved by `x` and `y` (1/100 mm).
-/// Changes nothing in the note.
-#[uniffi::export]
-pub fn move_stroke(stroke: PenStroke, scale: f32, x: f32, y: f32) -> PenStroke {
-    let moved = Transform([scale, 0.0, x, 0.0, scale, y]).apply(&plain_stroke(&stroke));
-    PenStroke {
-        width: moved.width,
-        points: pack(&moved.points),
-        ..stroke
-    }
 }
 
 fn page_info(page: &Page) -> PageInfo {
@@ -529,6 +558,63 @@ impl PenNote {
     }
 }
 
+fn id_of(id: String) -> Result<Id, Problem> {
+    Id::try_from(id).map_err(failed)
+}
+
+fn ids_of(ids: Vec<String>) -> Result<Vec<Id>, Problem> {
+    ids.into_iter().map(id_of).collect()
+}
+
+type Edited = Result<Option<Changed>, InkError>;
+
+impl PenNote {
+    fn edit_pages(
+        &self,
+        edit: impl FnOnce(&mut Notebook) -> Edited,
+    ) -> Result<PageChange, Problem> {
+        let mut open = lock(&self.open);
+        let changed = edit(&mut open.note).map_err(failed)?;
+        Ok(open.changed(changed))
+    }
+
+    fn edit(
+        &self,
+        page: String,
+        items: Vec<String>,
+        edit: impl FnOnce(&mut Notebook, &Id, &[Id]) -> Edited,
+    ) -> Result<PageChange, Problem> {
+        let (page, items) = (id_of(page)?, ids_of(items)?);
+        self.edit_pages(|note| edit(note, &page, &items))
+    }
+
+    /// Replaces the item `id` by what `new` makes of it, or adds that if there is no such item.
+    fn put(
+        &self,
+        page: String,
+        id: String,
+        now: i64,
+        new: impl FnOnce(Option<&Body>) -> Option<Body>,
+    ) -> Result<PageChange, Problem> {
+        let page = id_of(page)?;
+        self.edit_pages(|note| {
+            let pages = note.pages();
+            let items = pages.iter().filter(|p| p.id == page);
+            let old = items.flat_map(|p| p.items()).find(|i| i.id.as_str() == id);
+            let body: Vec<Body> = new(old.map(|i| &i.body)).into_iter().collect();
+            match old.map(|i| i.id.clone()) {
+                Some(id) => note.change(&page, vec![(id, body)], Vec::new(), now),
+                None => note.change(&page, Vec::new(), body, now),
+            }
+        })
+    }
+
+    fn add_media(&self, data: Vec<u8>) -> Result<String, Problem> {
+        let mut open = lock(&self.open);
+        open.note.add_media(data.into()).map_err(failed)
+    }
+}
+
 impl Open {
     /// Counts a change and tells what it did.
     fn changed(&mut self, changed: Option<Changed>) -> PageChange {
@@ -537,16 +623,25 @@ impl Open {
         };
         self.edits += 1;
         let mut change = PageChange::default();
-        let Changed::Strokes { page, items: ids } = changed else {
+        let Changed::Items {
+            page,
+            items: ids,
+            only_strokes,
+        } = changed
+        else {
             change.is_big = true;
             return change;
         };
+        change.is_big = !only_strokes;
         let pages = self.note.pages();
         if let Some(page) = pages.iter().find(|p| p.id == page) {
             let items: HashMap<&Id, &Item> = page.items().map(|i| (&i.id, i)).collect();
             for id in ids {
                 match items.get(&id) {
-                    Some(item) => change.added.extend(pen_stroke(page, item)),
+                    Some(item) => {
+                        change.added.extend(pen_stroke(page, item));
+                        change.items.push(id.as_str().to_owned());
+                    }
                     None => change.removed.push(id.as_str().to_owned()),
                 }
             }
@@ -603,15 +698,9 @@ impl PenNote {
         })
     }
 
-    /// Replaces or erases strokes of one page and puts `add` on top of it, in one undo step. A stroke's
-    /// `id` names the one it was made from, or nothing; `now` is in milliseconds since 1970.
-    pub fn change(
-        &self,
-        page: String,
-        replace: Vec<Replacement>,
-        add: Vec<PenStroke>,
-        now: i64,
-    ) -> Result<PageChange, Problem> {
+    /// Replaces or erases strokes of one page in one undo step. A stroke's `id` names the one it was made
+    /// from.
+    pub fn replace(&self, page: String, replace: Vec<Replacement>) -> Result<PageChange, Problem> {
         let page = Id::try_from(page).map_err(failed)?;
         let mut open = lock(&self.open);
         let pages = open.note.pages();
@@ -636,19 +725,184 @@ impl PenNote {
             let id = Id::try_from(id).map_err(failed)?;
             new.push((id, strokes.into_iter().map(build).collect()));
         }
-        let add = add.into_iter().map(build).collect();
-        let changed = open.note.change(&page, new, add, now).map_err(failed)?;
+        let changed = open.note.change(&page, new, Vec::new(), 0);
+        let changed = changed.map_err(failed)?;
         Ok(open.changed(changed))
     }
 
-    /// The strokes of a page that a loop takes. `way` has x and y of each of its points in turn.
-    pub fn strokes_in(&self, page: String, way: Vec<f32>) -> Vec<String> {
+    /// What on a page a loop takes. `way` has x and y of each of its points in turn.
+    pub fn items_in(&self, page: String, way: Vec<f32>) -> Vec<String> {
         let Ok(page) = Id::try_from(page) else {
             return Vec::new();
         };
         let way: Vec<_> = way.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
-        let found = lock(&self.open).note.strokes_in(&page, &way);
+        let found = lock(&self.open).note.items_in(&page, &way);
         found.iter().map(|id| id.as_str().to_owned()).collect()
+    }
+
+    /// Moves, turns and scales items.
+    pub fn transform(
+        &self,
+        page: String,
+        items: Vec<String>,
+        by: Movement,
+    ) -> Result<PageChange, Problem> {
+        self.edit(page, items, |note, page, ids| {
+            note.transform(page, ids, &by.into())
+        })
+    }
+
+    /// Gives strokes and texts another colour (`0xAARRGGBB`); how see-through they are stays.
+    pub fn recolor(
+        &self,
+        page: String,
+        items: Vec<String>,
+        color: i32,
+    ) -> Result<PageChange, Problem> {
+        let [_, r, g, b] = color.to_be_bytes();
+        self.edit(page, items, |note, page, ids| {
+            note.recolor(page, ids, [r, g, b])
+        })
+    }
+
+    /// Erases items.
+    pub fn erase(&self, page: String, items: Vec<String>) -> Result<PageChange, Problem> {
+        self.edit(page, items, |note, page, ids| note.erase(page, ids))
+    }
+
+    /// Copies items.
+    pub fn copy(&self, page: String, items: Vec<String>) -> Result<Arc<Copied>, Problem> {
+        let (page, items) = (id_of(page)?, ids_of(items)?);
+        let clip = lock(&self.open).note.copy(&page, &items);
+        Ok(Arc::new(Copied { clip }))
+    }
+
+    /// Puts copied things on top of a page.
+    pub fn paste(
+        &self,
+        page: String,
+        copied: &Copied,
+        by: Movement,
+        now: i64,
+    ) -> Result<PageChange, Problem> {
+        self.edit(page, Vec::new(), |note, page, _| {
+            note.paste(page, &copied.clip, &by.into(), now)
+        })
+    }
+
+    /// Writes typed text on a page, or changes the one with the same `id`. Without letters it is erased.
+    pub fn put_text(&self, page: String, text: PageText, now: i64) -> Result<PageChange, Problem> {
+        let [a, r, g, b] = text.color.to_be_bytes();
+        let place = [text.x, text.y];
+        let empty = text.text.trim().is_empty();
+        let mut new = TextBox::new(place, text.width, text.size, [r, g, b, a], text.text);
+        new.line = text.line;
+        self.put(page, text.id, now, move |old| {
+            let mut kept = new;
+            // Keeps what a newer version wrote with the text.
+            if let Some(Body::Text(old)) = old {
+                let new = std::mem::replace(&mut kept, old.clone());
+                (kept.x, kept.y, kept.width) = (new.x, new.y, new.width);
+                (kept.size, kept.line, kept.color) = (new.size, new.line, new.color);
+                kept.text = new.text;
+            }
+            (!empty).then_some(Body::Text(kept))
+        })
+    }
+
+    /// Puts a picture on a page. `data` is a JPEG, PNG, GIF or WebP file.
+    pub fn add_picture(
+        &self,
+        page: String,
+        x: i32,
+        y: i32,
+        size: PageSize,
+        data: Vec<u8>,
+        now: i64,
+    ) -> Result<PageChange, Problem> {
+        let name = self.add_media(data)?;
+        let picture = Picture::new([x, y], [size.width, size.height], name);
+        self.put(page, String::new(), now, |_| Some(Body::Picture(picture)))
+    }
+
+    /// Puts an empty page of the same size and paper behind the page `after`.
+    pub fn insert_page(&self, after: String, now: i64) -> Result<PageChange, Problem> {
+        let after = id_of(after)?;
+        self.edit_pages(|note| {
+            let pages = note.pages();
+            let Some(like) = pages.iter().find(|p| p.id == after) else {
+                return Ok(None);
+            };
+            let page = NewPage {
+                width: like.width,
+                height: like.height,
+                background: like.background.clone(),
+                items: Vec::new(),
+            };
+            note.insert_pages(Some(&after), vec![page], now).map(Some)
+        })
+    }
+
+    /// Puts all pages of a PDF behind the page `after`. `sizes` has the size of each page.
+    pub fn insert_pdf(
+        &self,
+        after: String,
+        data: Vec<u8>,
+        sizes: Vec<PageSize>,
+        now: i64,
+    ) -> Result<PageChange, Problem> {
+        let after = id_of(after)?;
+        let name = self.add_media(data)?;
+        let page = |(number, size): (u32, PageSize)| {
+            let mut picture = Picture::new([0, 0], [size.width, size.height], name.clone());
+            picture.page = Some(number);
+            NewPage {
+                width: size.width,
+                height: Some(size.height),
+                background: Background::blank(),
+                items: vec![Body::Picture(picture)],
+            }
+        };
+        let pages = (0..).zip(sizes).map(page).collect();
+        self.edit_pages(|note| note.insert_pages(Some(&after), pages, now).map(Some))
+    }
+
+    /// Moves a page one place up or down.
+    pub fn move_page(&self, page: String, down: bool) -> Result<PageChange, Problem> {
+        let page = id_of(page)?;
+        self.edit_pages(|note| {
+            let ids: Vec<Id> = note.pages().iter().map(|p| p.id.clone()).collect();
+            let place = ids.iter().position(|id| *id == page);
+            let after = match (place, down) {
+                (Some(i), true) if i + 1 < ids.len() => Some(&ids[i + 1]),
+                (Some(1), false) => None,
+                (Some(i), false) if i > 1 => Some(&ids[i - 2]),
+                _ => return Ok(None),
+            };
+            Ok(note.move_page(&page, after))
+        })
+    }
+
+    /// Throws a page away; the last one stays.
+    pub fn delete_page(&self, page: String) -> Result<PageChange, Problem> {
+        let page = id_of(page)?;
+        self.edit_pages(|note| Ok(note.delete_page(&page)))
+    }
+
+    /// Gives pages another paper: `blank`, `ruled`, `grid` or `dots`, `spacing` in 1/100 mm.
+    pub fn set_paper(
+        &self,
+        pages: Vec<String>,
+        paper: String,
+        spacing: u32,
+    ) -> Result<PageChange, Problem> {
+        let pages = ids_of(pages)?;
+        let paper = if paper == "blank" {
+            Background::blank()
+        } else {
+            Background::new(&paper, spacing)
+        };
+        self.edit_pages(|note| Ok(note.set_paper(&pages, &paper)))
     }
 
     /// Takes back the last change.
@@ -796,7 +1050,7 @@ mod tests {
             id: first.id.clone(),
             strokes: vec![],
         };
-        let change = note.change(first.page.clone(), vec![gone], vec![], 30);
+        let change = note.replace(first.page.clone(), vec![gone]);
         assert_eq!(change.unwrap().removed, std::slice::from_ref(&first.id));
         assert!(note.is_unsaved());
         assert!(!note.save().unwrap());
@@ -840,23 +1094,102 @@ mod tests {
         assert_eq!(cut_stroke(whole.clone(), step(500.0)), None);
         let strokes = cut_stroke(whole.clone(), step(0.0)).unwrap();
         assert_eq!(strokes.len(), 2);
-        let moved = move_stroke(whole.clone(), 2.0, 5.0, 7.0);
-        assert_eq!(moved.width, 126);
-        assert_eq!(unpack(&moved.points)[1].x, 2005);
+        let replace = vec![Replacement {
+            id: id.clone(),
+            strokes,
+        }];
+        let change = note.replace(page.clone(), replace).unwrap();
+        assert_eq!((change.added.len(), &change.removed[..]), (2, &[id][..]));
+        assert!(!change.is_big);
 
-        let put = |strokes, add| {
-            let id = id.clone();
-            let replace = vec![Replacement { id, strokes }];
-            note.change(page.clone(), replace, add, 2).unwrap()
-        };
-        let change = put(vec![moved.clone()], vec![moved]);
-        assert_eq!((change.added.len(), change.removed.len()), (2, 0));
-        assert_eq!(note.undo().removed.len(), 1);
-        assert_eq!(note.strokes(), [whole]);
-        assert_eq!(put(strokes, vec![]).removed, std::slice::from_ref(&id));
-        assert_eq!(firsts(&note).len(), 2);
         let way = vec![-9.0, -9.0, 450.0, -9.0, 450.0, 9.0, -9.0, 9.0];
-        assert_eq!(note.strokes_in(page, way).len(), 1);
+        let left = note.items_in(page.clone(), way);
+        assert_eq!(left.len(), 1);
+        let by = Movement {
+            a: 1.0,
+            b: 0.0,
+            c: 3.0,
+            d: 0.0,
+            e: 1.0,
+            f: 0.0,
+        };
+        let moved = note.transform(page.clone(), left.clone(), by).unwrap();
+        assert_eq!(
+            (&moved.items, unpack(&moved.added[0].points)[0].x),
+            (&left, 3)
+        );
+        let copied = note.copy(page.clone(), left.clone()).unwrap();
+        let change = note.paste(page.clone(), &copied, by, 9).unwrap();
+        assert_eq!((change.items.len(), firsts(&note).pop()), (1, Some(6)));
+        note.erase(page, change.items).unwrap();
+        assert_eq!(firsts(&note).len(), 2);
+        while note.can_undo() {
+            note.undo();
+        }
+        assert!(note.strokes().is_empty());
+    }
+
+    #[test]
+    fn pages_texts_and_pictures_are_changed() {
+        let (_dir, notes) = folder();
+        let note = notes.create_pen_note(String::new(), "A".into()).unwrap();
+        let first = note.pages().remove(0);
+        let size = PageSize {
+            width: 100,
+            height: 200,
+        };
+        let pdf = note.insert_pdf(first.id.clone(), b"%PDF-1".to_vec(), vec![size; 2], 1);
+        assert!(pdf.unwrap().is_big);
+        note.insert_page(first.id.clone(), 2).unwrap();
+        let pages = note.pages();
+        let numbers: Vec<_> = pages
+            .iter()
+            .map(|p| p.pictures.first().and_then(|p| p.pdf_page))
+            .collect();
+        assert_eq!(numbers, [None, None, Some(0), Some(1)]);
+        let order = || -> Vec<usize> {
+            let now = note.pages();
+            let place = |p: &PageInfo| pages.iter().position(|q| q.id == p.id).unwrap();
+            now.iter().map(place).collect()
+        };
+        let third = pages[2].id.clone();
+        note.move_page(third.clone(), true).unwrap();
+        assert_eq!(order(), [0, 1, 3, 2]);
+        assert!(!note.move_page(third.clone(), true).unwrap().is_big);
+        for expected in [[0, 1, 2, 3], [0, 2, 1, 3], [2, 0, 1, 3], [2, 0, 1, 3]] {
+            note.move_page(third.clone(), false).unwrap();
+            assert_eq!(order(), expected);
+        }
+        note.delete_page(third).unwrap();
+        assert_eq!(order(), [0, 1, 3]);
+        note.set_paper(vec![first.id.clone()], "dots".into(), 500)
+            .unwrap();
+        assert_eq!(note.pages()[0].paper, "dots");
+
+        let mut text = PageText {
+            id: String::new(),
+            x: 1,
+            y: 2,
+            width: 300,
+            size: 40,
+            line: Some(84),
+            color: 0xFF01_0203_u32 as i32,
+            text: "Milch".into(),
+        };
+        let change = note.put_text(first.id.clone(), text.clone(), 5).unwrap();
+        text.id.clone_from(&change.items[0]);
+        text.text = "Brot".into();
+        note.put_text(first.id.clone(), text.clone(), 6).unwrap();
+        assert_eq!(note.pages()[0].texts, std::slice::from_ref(&text));
+        text.text = " ".into();
+        note.put_text(first.id.clone(), text, 7).unwrap();
+        assert!(note.pages()[0].texts.is_empty());
+        let gif = b"GIF89".to_vec();
+        note.add_picture(first.id.clone(), 5, 6, size, gif, 8)
+            .unwrap();
+        assert_eq!(note.pages()[0].pictures[0].height, 200);
+        let no_picture = note.add_picture(first.id, 5, 6, size, b"text".to_vec(), 8);
+        assert!(no_picture.is_err());
     }
 
     #[test]

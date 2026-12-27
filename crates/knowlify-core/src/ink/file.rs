@@ -27,6 +27,12 @@ const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
 /// Why a pen note could not be opened or changed.
 #[derive(Debug, thiserror::Error)]
 pub enum InkError {
+    /// Not a picture or PDF this version knows.
+    #[error("This kind of file cannot be put into a note.")]
+    NoMedia,
+    /// The note would get too large.
+    #[error("The note would get too large with this file. Please make a new note for it.")]
+    TooMuchMedia,
     /// Written by a newer version.
     #[error("This note was made with a newer Knowlify. Please update Knowlify to open it.")]
     Newer,

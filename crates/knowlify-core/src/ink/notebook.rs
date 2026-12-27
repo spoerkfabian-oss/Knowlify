@@ -4,12 +4,15 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use super::edit::{is_in_loop, Place};
 use super::file::{media_name, Content, Head, InkError, PageEntry};
 use super::model::{Background, Body, Extra, Id, Item, Page, Stroke};
+use super::select::erased;
 
 /// Undo steps kept.
 const MAX_STEPS: usize = 1000;
+
+/// Bytes of all pictures and PDFs in a note; leaves room for the writing in the largest file.
+const MAX_MEDIA: usize = 200 * 1024 * 1024;
 
 /// Free places between two pages, so that a new one between them changes no other.
 const PAGE_GAP: i64 = 1 << 20;
@@ -28,14 +31,16 @@ enum Step {
 /// What a change did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Changed {
-    /// Strokes appeared, disappeared or changed.
-    Strokes {
+    /// Items of a page appeared, disappeared or changed.
+    Items {
         /// Their page.
         page: Id,
-        /// The strokes.
+        /// The items.
         items: Vec<Id>,
+        /// All of them are strokes.
+        only_strokes: bool,
     },
-    /// Pages, their paper, or something else than strokes. Everything must be shown anew.
+    /// Pages or their paper.
     Pages,
 }
 
@@ -52,13 +57,11 @@ impl Step {
             .unwrap_or_default()
             .iter()
             .filter(|i| items.contains(&i.id));
-        if bodies.iter().all(|(_, body)| is_ink(body)) && now.all(|i| is_ink(&i.body)) {
-            Changed::Strokes {
-                page: page.clone(),
-                items: bodies.iter().map(|(id, _)| id.clone()).collect(),
-            }
-        } else {
-            Changed::Pages
+        Changed::Items {
+            page: page.clone(),
+            items: bodies.iter().map(|(id, _)| id.clone()).collect(),
+            only_strokes: bodies.iter().all(|(_, body)| is_ink(body))
+                && now.all(|i| is_ink(&i.body)),
         }
     }
 }
@@ -197,7 +200,7 @@ impl Notebook {
         });
         self.remember(Step::Items {
             page: page.clone(),
-            bodies: vec![(id.clone(), Body::Erased(Extra::new()))],
+            bodies: vec![(id.clone(), erased())],
         });
         Ok(id)
     }
@@ -319,11 +322,19 @@ impl Notebook {
         (!step.is_empty()).then(|| self.act(Step::Paper(step)))
     }
 
-    /// Adds a picture or PDF for a [`super::Picture`] and returns its name there.
-    pub fn add_media(&mut self, data: Arc<[u8]>) -> Option<String> {
-        let name = media_name(&data)?;
-        self.content.other.entry(name.clone()).or_insert(data);
-        Some(name)
+    /// Adds a picture or PDF for a [`super::Picture`] and returns its name there. Refused if the note
+    /// could then no longer be saved.
+    pub fn add_media(&mut self, data: Arc<[u8]>) -> Result<String, InkError> {
+        let name = media_name(&data).ok_or(InkError::NoMedia)?;
+        let other = &mut self.content.other;
+        if !other.contains_key(&name) {
+            let all: usize = other.values().map(|d| d.len()).sum();
+            if all.saturating_add(data.len()) > MAX_MEDIA {
+                return Err(InkError::TooMuchMedia);
+            }
+            other.insert(name.clone(), data);
+        }
+        Ok(name)
     }
 
     /// Changes items in one undo step: puts others in the place of some (none = erased) and `add` on
@@ -352,7 +363,7 @@ impl Notebook {
             }
             // The same time keeps them between the same neighbours.
             new.extend(others.into_iter().map(|b| (at, b)));
-            bodies.push((id, Body::Erased(Extra::new())));
+            bodies.push((id, erased()));
         }
         let above = now.max(top.saturating_add(1));
         new.extend((0..).zip(add).map(|(i, b)| (above.saturating_add(i), b)));
@@ -363,7 +374,7 @@ impl Notebook {
                 id: id.clone(),
                 rev: 0,
                 at,
-                body: Body::Erased(Extra::new()),
+                body: erased(),
             });
             bodies.push((id, body));
         }
@@ -373,14 +384,6 @@ impl Notebook {
         }
         let page = page.clone();
         Ok(Some(self.act(Step::Items { page, bodies })))
-    }
-
-    /// The strokes of `page` that a loop drawn along `way` takes: those with half of their points in it.
-    pub fn strokes_in(&self, page: &Id, way: &[Place]) -> Vec<Id> {
-        let items = self.content.pages.get(page).map(|p| p.items.as_slice());
-        let hit = |item: &&Item| matches!(&item.body, Body::Stroke(s) if is_in_loop(s, way));
-        let hits = items.unwrap_or_default().iter().filter(hit);
-        hits.map(|i| i.id.clone()).collect()
     }
 
     fn remember(&mut self, step: Step) {

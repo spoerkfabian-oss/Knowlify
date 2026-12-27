@@ -1,6 +1,8 @@
 //! Geometry for changing what was written: cutting strokes, finding those in a loop, moving them.
 
-use super::model::{Point, Stroke};
+use std::sync::Arc;
+
+use super::model::{Body, Point, Stroke};
 
 /// A place on the page in 1/100 mm.
 pub type Place = [f32; 2];
@@ -140,29 +142,31 @@ fn length(points: &[Point]) -> f32 {
     lines.map(|p| distance(place(&p[0]), place(&p[1]))).sum()
 }
 
-/// Whether at least half of the stroke's points lie in the closed `way`.
-pub(super) fn is_in_loop(stroke: &Stroke, way: &[Place]) -> bool {
-    // Most strokes are far away: this saves going along the whole loop for each of their points.
+/// How many of the `points` lie in the closed loop along `way`.
+pub(super) fn points_in_loop(way: &[Place], points: impl IntoIterator<Item = Place>) -> usize {
+    // Most things are far away: this saves going along the whole loop for each of their points.
     let reach = |i: usize| {
         let all = way.iter().map(move |p| p[i]);
-        (
-            all.clone().fold(f32::MAX, f32::min),
-            all.fold(f32::MIN, f32::max),
-        )
+        let least = all.clone().fold(f32::MAX, f32::min);
+        (least, all.fold(f32::MIN, f32::max))
     };
     let (across, down) = (reach(0), reach(1));
-    let inside = |p: &&Point| {
-        let [x, y] = place(p);
-        if x < across.0 || x > across.1 || y < down.0 || y > down.1 {
+    let inside = |[x, y]: &Place| {
+        if *x < across.0 || *x > across.1 || *y < down.0 || *y > down.1 {
             return false;
         }
         let ends = way.iter().skip(1).chain(way.first());
         let crossed = way.iter().zip(ends).filter(|([ax, ay], [bx, by])| {
-            (*ay > y) != (*by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax
+            (*ay > *y) != (*by > *y) && *x < (bx - ax) * (y - ay) / (by - ay) + ax
         });
         crossed.count() % 2 == 1
     };
-    let count = stroke.points.iter().filter(inside).count();
+    points.into_iter().filter(inside).count()
+}
+
+/// Whether at least half of the stroke's points lie in the closed loop along `way`.
+pub(super) fn is_in_loop(stroke: &Stroke, way: &[Place]) -> bool {
+    let count = points_in_loop(way, stroke.points.iter().map(place));
     count > 0 && count * 2 >= stroke.points.len()
 }
 
@@ -171,22 +175,71 @@ pub(super) fn is_in_loop(stroke: &Stroke, way: &[Place]) -> bool {
 pub struct Transform(pub [f32; 6]);
 
 impl Transform {
-    /// `stroke` in its new place; its width changes with its size.
-    pub fn apply(&self, stroke: &Stroke) -> Stroke {
+    fn point(&self, x: f64, y: f64) -> (f64, f64) {
         let [a, b, c, d, e, f] = self.0.map(f64::from);
+        (a * x + b * y + c, d * x + e * y + f)
+    }
+
+    /// How much bigger things get.
+    fn scale(&self) -> f64 {
+        let [a, b, _, d, e, _] = self.0.map(f64::from);
+        (a * e - b * d).abs().sqrt()
+    }
+
+    fn length(&self, length: u32) -> u32 {
+        ((f64::from(length) * self.scale()).round() as u32).max(1)
+    }
+
+    /// `stroke` in its new place; its width changes with its size.
+    pub(super) fn stroke(&self, stroke: &Stroke) -> Stroke {
         let moved = |p: &Point| {
-            let (x, y) = (f64::from(p.x), f64::from(p.y));
+            let (x, y) = self.point(f64::from(p.x), f64::from(p.y));
             Point {
-                x: (a * x + b * y + c).round() as i32,
-                y: (d * x + e * y + f).round() as i32,
+                x: x.round() as i32,
+                y: y.round() as i32,
                 ..*p
             }
         };
-        let scale = (a * e - b * d).abs().sqrt();
         let mut new = stroke.clone();
         new.points = stroke.points.iter().map(moved).collect();
-        new.width = ((f64::from(stroke.width) * scale).round() as u32).max(1);
+        new.width = self.length(stroke.width);
         new
+    }
+
+    /// `body` in its new place. Text cannot be turned: it only goes along.
+    pub(super) fn apply(&self, body: &Body) -> Body {
+        match body {
+            Body::Stroke(stroke) => Body::Stroke(Arc::new(self.stroke(stroke))),
+            Body::Text(text) => {
+                let mut new = text.clone();
+                let (x, y) = self.point(f64::from(text.x), f64::from(text.y));
+                (new.x, new.y) = (x.round() as i32, y.round() as i32);
+                new.width = self.length(text.width);
+                new.size = self.length(text.size);
+                new.line = text.line.map(|line| self.length(line));
+                Body::Text(new)
+            }
+            Body::Picture(picture) => {
+                let half = |start: i32, size: u32| f64::from(start) + f64::from(size) / 2.0;
+                let middle = (
+                    half(picture.x, picture.width),
+                    half(picture.y, picture.height),
+                );
+                let (x, y) = self.point(middle.0, middle.1);
+                let mut new = picture.clone();
+                new.width = self.length(picture.width);
+                new.height = self.length(picture.height);
+                new.x = (x - f64::from(new.width) / 2.0).round() as i32;
+                new.y = (y - f64::from(new.height) / 2.0).round() as i32;
+                let turned = f64::from(self.0[3])
+                    .atan2(f64::from(self.0[0]))
+                    .to_degrees();
+                let turned = (turned * 100.0).round() as i32;
+                new.angle = picture.angle.saturating_add(turned).rem_euclid(36_000);
+                Body::Picture(new)
+            }
+            Body::Erased(_) | Body::Unknown(_) => body.clone(),
+        }
     }
 }
 
@@ -267,10 +320,10 @@ mod tests {
     #[test]
     fn strokes_are_moved_turned_and_scaled() {
         let stroke = line(&[[10, 20], [30, 40]]);
-        let twice = Transform([2.0, 0.0, 5.0, 0.0, 2.0, -5.0]).apply(&stroke);
+        let twice = Transform([2.0, 0.0, 5.0, 0.0, 2.0, -5.0]).stroke(&stroke);
         assert_eq!((twice.points[1].x, twice.points[1].y), (65, 75));
         assert_eq!((twice.width, twice.points[1].time), (120, 100));
-        let quarter = Transform([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]).apply(&stroke);
+        let quarter = Transform([0.0, -1.0, 0.0, 1.0, 0.0, 0.0]).stroke(&stroke);
         assert_eq!((quarter.points[0].x, quarter.points[0].y), (-20, 10));
         assert_eq!(quarter.width, 60);
     }
