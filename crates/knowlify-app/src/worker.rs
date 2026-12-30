@@ -15,7 +15,9 @@ use knowlify_core::index::{Index, Query};
 use knowlify_core::ink::Notebook;
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::samsung::{self, Losses};
-use knowlify_core::vault::{FileStamp, ReadError, SaveError, Scan, ScanItem, Vault, VaultError};
+use knowlify_core::vault::{
+    FileStamp, ReadError, SaveError, SavedPen, Scan, ScanItem, Vault, VaultError,
+};
 
 use knowlify_core::settings;
 use trace_client::zone;
@@ -66,6 +68,17 @@ pub enum Command {
     SaveCopy(NotePath, Arc<[u8]>),
     /// Read a pen note.
     ReadPen(NotePath),
+    /// Write a pen note over the file that should still contain `base`.
+    SavePen {
+        /// The note.
+        path: NotePath,
+        /// Its content.
+        note: Box<Notebook>,
+        /// File content it is based on.
+        base: Arc<[u8]>,
+        /// Comes back with the reply: how many changes are in `note`.
+        edits: u64,
+    },
     /// Add this Samsung Notes file to the vault. The file itself stays as it is.
     Import(PathBuf),
     /// Remember the vault in this settings folder for the next start.
@@ -109,8 +122,10 @@ pub enum Reply {
     Saved(NotePath, Result<Arc<[u8]>, SaveError>),
     /// Result of [`Command::Create`]; the bytes now in the file.
     Created(NotePath, Result<Arc<[u8]>, SaveError>),
-    /// Result of [`Command::ReadPen`]; or what to tell the user.
-    ReadPen(NotePath, Result<Box<Notebook>, String>),
+    /// Result of [`Command::ReadPen`] with the file's content; or what to tell the user.
+    ReadPen(NotePath, Result<(Box<Notebook>, Arc<[u8]>), String>),
+    /// Result of [`Command::SavePen`] with its `edits`; or what to tell the user.
+    SavedPen(NotePath, u64, Result<SavedPen, String>),
     /// Result of [`Command::Import`]: the file's name; the new note and what is missing in it, or
     /// why it did not work.
     Imported(String, Result<(NotePath, Losses), String>),
@@ -272,9 +287,23 @@ impl State {
                 let result = self.vault.read(&note).map_err(|e| e.to_string());
                 let result = result.and_then(|(bytes, _)| {
                     let notebook = Notebook::from_bytes(&bytes).map_err(|e| e.to_string())?;
-                    Ok(Box::new(notebook))
+                    Ok((Box::new(notebook), bytes))
                 });
                 (self.reply)(Reply::ReadPen(note, result));
+            }
+            Command::SavePen {
+                path,
+                note,
+                base,
+                edits,
+            } => {
+                zone!("Save pen note");
+                let result = self.vault.save_pen(&path, &note, &base);
+                if let Ok(saved) = &result {
+                    self.noted(&saved.path, saved.stamp, &saved.bytes);
+                }
+                let result = result.map_err(|e| e.to_string());
+                (self.reply)(Reply::SavedPen(path, edits, result));
             }
             Command::Import(file) => {
                 zone!("Import");
@@ -315,8 +344,13 @@ impl State {
         bytes: Arc<[u8]>,
         result: Result<FileStamp, SaveError>,
     ) -> Result<Arc<[u8]>, SaveError> {
-        let stamp = result?;
-        self.put(note, stamp, &bytes);
+        self.noted(note, result?, &bytes);
+        Ok(bytes)
+    }
+
+    /// This is now in the file.
+    fn noted(&mut self, note: &NotePath, stamp: FileStamp, bytes: &[u8]) {
+        self.put(note, stamp, bytes);
         if let Some(scan) = &mut self.scan {
             scan.seen.insert(note.clone());
         }
@@ -324,7 +358,6 @@ impl State {
             devices.note_changed();
         }
         self.send_found();
-        Ok(bytes)
     }
 
     fn put(&mut self, note: &NotePath, stamp: FileStamp, bytes: &[u8]) {

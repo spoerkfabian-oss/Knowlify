@@ -104,10 +104,9 @@ fn tile(ui: &mut Ui, app: &App, note: &Listed, preview: Option<&Preview>, size: 
         None => {}
     }
     painter.rect_stroke(picture, look::TILE_RADIUS, line, StrokeKind::Inside);
-    let problem = app
-        .notes
-        .get(&note.path)
-        .is_some_and(|n| n.problem.is_some());
+    let text_problem = app.notes.get(&note.path).map(|n| n.problem.is_some());
+    let pen_problem = app.pens.get(&note.path).map(|n| n.problem.is_some());
+    let problem = text_problem.or(pen_problem) == Some(true);
     let caption = |top: f32, text: &str, style: TextStyle, color: Color32| {
         let mut job = egui::text::LayoutJob::simple_singleline(
             text.to_owned(),

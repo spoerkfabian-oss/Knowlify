@@ -1,0 +1,407 @@
+//! What is in the hand while writing on a pen note, and the line that is being drawn.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use egui::{Color32, Ui};
+use knowlify_core::ink::{Body, Id, Notebook, Place, Point, Rubber, Stroke, Tool};
+
+use crate::app::Action;
+use crate::pen_view::ink_on_paper;
+
+/// The colours everyone has, as on the tablet.
+const COLORS: [(&str, [u8; 3]); 5] = [
+    ("Black", [0, 0, 0]),
+    ("Blue", [0x1E, 0x5B, 0xD0]),
+    ("Red", [0xD3, 0x2F, 0x2F]),
+    ("Green", [0x2E, 0x7D, 0x32]),
+    ("Yellow", [0xFF, 0xC1, 0x07]),
+];
+
+/// Widths in 1/100 mm and the opacity of the marker, as on the tablet.
+const PEN_WIDTH: f32 = 63.0;
+const MARKER_WIDTH: f32 = 588.0;
+const MARKER_OPACITY: u8 = 0x70;
+/// Half the eraser's width in 1/100 mm.
+const ERASER_RADIUS: f32 = 200.0;
+
+/// How often a finished line is evened out: a mouse only knows whole pixels.
+const SMOOTHINGS: usize = 2;
+
+/// What the pointer does on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// Writes.
+    Pen,
+    /// Marks below the ink.
+    Marker,
+    /// Erases.
+    Eraser,
+}
+
+/// How wide something is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    /// Narrow.
+    Thin,
+    /// Usual.
+    Medium,
+    /// Broad.
+    Thick,
+}
+
+impl Size {
+    fn factor(self) -> f32 {
+        match self {
+            Size::Thin => 0.6,
+            Size::Medium => 1.0,
+            Size::Thick => 2.0,
+        }
+    }
+}
+
+/// Colour and width of a pen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    color: [u8; 3],
+    size: Size,
+}
+
+/// What was picked in the toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PenCase {
+    /// The tool in the hand.
+    pub held: Held,
+    pen: Look,
+    marker: Look,
+    eraser: Size,
+    /// The eraser takes only what it touches, not whole strokes.
+    exact: bool,
+}
+
+impl Default for PenCase {
+    fn default() -> Self {
+        let look = |color| Look {
+            color,
+            size: Size::Medium,
+        };
+        PenCase {
+            held: Held::Pen,
+            pen: look([0, 0, 0]),
+            marker: look([0xFF, 0xC1, 0x07]),
+            eraser: Size::Medium,
+            exact: false,
+        }
+    }
+}
+
+impl PenCase {
+    fn look(&mut self) -> Option<&mut Look> {
+        match self.held {
+            Held::Pen => Some(&mut self.pen),
+            Held::Marker => Some(&mut self.marker),
+            Held::Eraser => None,
+        }
+    }
+
+    /// Half the eraser's width in 1/100 mm.
+    pub fn eraser_radius(&self) -> f32 {
+        ERASER_RADIUS * self.eraser.factor()
+    }
+
+    /// The pointer went down on `page` at the time `now` (seconds).
+    pub fn start(&self, page: Id, point: Point, note: &Notebook, now: f64) -> Drawing {
+        let ink = |tool, look: Look, width: f32, opacity| {
+            let [r, g, b] = look.color;
+            let width = (width * look.size.factor()).round() as u32;
+            let stroke = Stroke::new(tool, [r, g, b, opacity], width, vec![point]);
+            Drawing::Ink {
+                page: page.clone(),
+                stroke,
+                began: now,
+            }
+        };
+        match self.held {
+            Held::Pen => ink(Tool::Pen, self.pen, PEN_WIDTH, 255),
+            Held::Marker => ink(Tool::Marker, self.marker, MARKER_WIDTH, MARKER_OPACITY),
+            Held::Eraser => {
+                let mut rubber = Drawing::Rubber {
+                    radius: self.eraser_radius(),
+                    exact: self.exact,
+                    last: None,
+                    left: HashMap::new(),
+                };
+                rubber.go_on(page, point, note, now);
+                rubber
+            }
+        }
+    }
+}
+
+/// What the pointer has done since it went down. The note changes when it goes up.
+#[derive(Debug)]
+pub enum Drawing {
+    /// A new stroke.
+    Ink {
+        /// Its page.
+        page: Id,
+        /// As far as it is drawn.
+        stroke: Stroke,
+        /// When it began, in seconds.
+        began: f64,
+    },
+    /// The eraser.
+    Rubber {
+        /// Half its width.
+        radius: f32,
+        /// It takes only what it touches.
+        exact: bool,
+        /// Where it was last.
+        last: Option<(Id, Place)>,
+        /// What is left of the strokes it touched, for each page.
+        left: HashMap<Id, HashMap<Id, Vec<Stroke>>>,
+    },
+}
+
+impl Drawing {
+    /// The pointer moved.
+    pub fn go_on(&mut self, page: Id, mut point: Point, note: &Notebook, now: f64) {
+        match self {
+            Drawing::Ink { stroke, began, .. } => {
+                point.time = ((now - *began) * 1000.0) as i32;
+                let last = stroke.points.last();
+                if last.is_none_or(|last| (last.x, last.y) != (point.x, point.y)) {
+                    stroke.points.push(point);
+                }
+            }
+            Drawing::Rubber {
+                radius,
+                exact,
+                last,
+                left,
+            } => {
+                let to = [point.x as f32, point.y as f32];
+                let from = last.take().filter(|(before, _)| *before == page);
+                let way = Rubber {
+                    from: from.map_or(to, |(_, from)| from),
+                    to,
+                    radius: *radius,
+                };
+                rub(
+                    note,
+                    &page,
+                    way,
+                    *exact,
+                    left.entry(page.clone()).or_default(),
+                );
+                *last = Some((page, to));
+            }
+        }
+    }
+
+    /// What is left of the stroke `item`; `None` = all of it.
+    pub fn left_of(&self, page: &Id, item: &Id) -> Option<&[Stroke]> {
+        match self {
+            Drawing::Ink { .. } => None,
+            Drawing::Rubber { left, .. } => Some(left.get(page)?.get(item)?),
+        }
+    }
+
+    /// Puts it into the note at the time `now` (milliseconds since 1970). Returns whether that changed
+    /// something.
+    pub fn finish(self, note: &mut Notebook, now: i64) -> Result<bool, String> {
+        match self {
+            Drawing::Ink {
+                page, mut stroke, ..
+            } => {
+                for _ in 0..SMOOTHINGS {
+                    smooth(&mut stroke.points);
+                }
+                note.add_stroke(&page, stroke, now)
+                    .map_err(|e| e.to_string())?;
+                Ok(true)
+            }
+            Drawing::Rubber { left, .. } => {
+                let mut changed = false;
+                for (page, strokes) in left {
+                    let body = |s| Body::Stroke(Arc::new(s));
+                    let pieces = |s: Vec<Stroke>| s.into_iter().map(body).collect();
+                    let strokes = strokes.into_iter().map(|(id, s)| (id, pieces(s)));
+                    let done = note.change(&page, strokes.collect(), Vec::new(), now);
+                    changed |= done.map_err(|e| e.to_string())?.is_some();
+                }
+                Ok(changed)
+            }
+        }
+    }
+}
+
+fn rub(note: &Notebook, page: &Id, way: Rubber, exact: bool, left: &mut HashMap<Id, Vec<Stroke>>) {
+    let page = note.pages().into_iter().find(|p| p.id == *page);
+    for item in page.into_iter().flat_map(|p| p.items()) {
+        let Body::Stroke(stroke) = &item.body else {
+            continue;
+        };
+        let before = left.get(&item.id).map(Vec::as_slice);
+        let before = before.unwrap_or(std::slice::from_ref(stroke.as_ref()));
+        let mut is_touched = false;
+        let mut after = Vec::new();
+        for piece in before {
+            match way.cut(piece) {
+                Some(rest) => {
+                    is_touched = true;
+                    after.extend(rest);
+                }
+                None => after.push(piece.clone()),
+            }
+        }
+        if is_touched {
+            left.insert(item.id.clone(), if exact { after } else { Vec::new() });
+        }
+    }
+}
+
+/// Evens out a line; its ends stay where they are.
+fn smooth(points: &mut [Point]) {
+    let middle = |a: i32, b: i32, c: i32| {
+        let sum = i64::from(a) + 2 * i64::from(b) + i64::from(c);
+        (sum / 4) as i32
+    };
+    let Some(mut before) = points.first().copied() else {
+        return;
+    };
+    for i in 1..points.len().saturating_sub(1) {
+        let (point, after) = (points[i], points[i + 1]);
+        points[i].x = middle(before.x, point.x, after.x);
+        points[i].y = middle(before.y, point.y, after.y);
+        before = point;
+    }
+}
+
+/// Draws the tools to choose from.
+pub fn toolbar(ui: &mut Ui, case: &PenCase, dark: bool, actions: &mut Vec<Action>) {
+    let mut new = *case;
+    ui.horizontal_wrapped(|ui| {
+        for (name, held) in [
+            ("Pen", Held::Pen),
+            ("Marker", Held::Marker),
+            ("Eraser", Held::Eraser),
+        ] {
+            ui.selectable_value(&mut new.held, held, name);
+        }
+        ui.separator();
+        if let Some(look) = new.look() {
+            for (name, color) in COLORS {
+                if swatch(ui, name, color, look.color == color, dark).clicked() {
+                    look.color = color;
+                }
+            }
+            let [r, g, b] = look.color;
+            let mut own = Color32::from_rgb(r, g, b);
+            let button = ui.color_edit_button_srgba(&mut own);
+            if button.on_hover_text("Another colour").changed() {
+                look.color = [own.r(), own.g(), own.b()];
+            }
+        } else {
+            ui.selectable_value(&mut new.exact, false, "Whole strokes")
+                .on_hover_text("Erases every stroke it touches");
+            ui.selectable_value(&mut new.exact, true, "Exact")
+                .on_hover_text("Erases only what it touches");
+        }
+        ui.separator();
+        let size = match new.held {
+            Held::Pen => &mut new.pen.size,
+            Held::Marker => &mut new.marker.size,
+            Held::Eraser => &mut new.eraser,
+        };
+        for (name, value) in [
+            ("Thin", Size::Thin),
+            ("Medium", Size::Medium),
+            ("Thick", Size::Thick),
+        ] {
+            ui.selectable_value(size, value, name);
+        }
+    });
+    if new != *case {
+        actions.push(Action::PickPen(new));
+    }
+}
+
+/// A round button in the colour as it looks on the paper.
+fn swatch(ui: &mut Ui, name: &str, [r, g, b]: [u8; 3], chosen: bool, dark: bool) -> egui::Response {
+    let size = egui::Vec2::splat(ui.spacing().interact_size.y);
+    let (place, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name));
+    let color = ink_on_paper([r, g, b, 255], dark);
+    let painter = ui.painter();
+    painter.circle_filled(place.center(), 9.0, color);
+    if chosen || response.hovered() || response.has_focus() {
+        let line = egui::Stroke::new(2.0, ui.visuals().hyperlink_color);
+        painter.circle_stroke(place.center(), 12.0, line);
+    }
+    response.on_hover_text(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point(x: i32, y: i32) -> Point {
+        Point {
+            x,
+            y,
+            pressure: 700,
+            time: 0,
+        }
+    }
+
+    /// Draws along `way`.
+    fn draw(case: &PenCase, note: &mut Notebook, way: &[(i32, i32)]) -> bool {
+        let page = note.pages()[0].id.clone();
+        let mut drawing = case.start(page.clone(), point(way[0].0, way[0].1), note, 1.0);
+        for (x, y) in &way[1..] {
+            drawing.go_on(page.clone(), point(*x, *y), note, 1.5);
+        }
+        drawing.finish(note, 7).unwrap()
+    }
+
+    fn strokes(note: &Notebook) -> Vec<Stroke> {
+        let strokes = note.pages()[0].items().filter_map(|i| match &i.body {
+            Body::Stroke(s) => Some(Stroke::clone(s)),
+            _ => None,
+        });
+        strokes.collect()
+    }
+
+    #[test]
+    fn a_line_is_written_and_evened_out() {
+        let mut note = Notebook::new().unwrap();
+        let way = [(0, 0), (400, 0), (400, 0), (400, 400)];
+        assert!(draw(&PenCase::default(), &mut note, &way));
+        let stroke = &strokes(&note)[0];
+        assert_eq!((stroke.tool, stroke.width), (Tool::Pen, 63));
+        let points: Vec<_> = stroke.points.iter().map(|p| (p.x, p.y, p.time)).collect();
+        // The corner is rounded twice, the ends stay.
+        assert_eq!(points, [(0, 0, 0), (250, 150, 500), (400, 400, 500)]);
+    }
+
+    #[test]
+    fn the_eraser_takes_strokes_or_parts_in_one_step() {
+        let mut note = Notebook::new().unwrap();
+        let mut case = PenCase::default();
+        draw(&case, &mut note, &[(0, 5_000), (9_000, 5_000)]);
+        case.held = Held::Marker;
+        draw(&case, &mut note, &[(0, 9_000), (9_000, 9_000)]);
+        case.held = Held::Eraser;
+        assert!(!draw(&case, &mut note, &[(4_500, 1_000), (4_600, 1_000)]));
+        case.exact = true;
+        assert!(draw(&case, &mut note, &[(4_500, 4_000), (4_500, 6_000)]));
+        assert_eq!(strokes(&note).len(), 3);
+        note.undo();
+        case.exact = false;
+        assert!(draw(&case, &mut note, &[(4_500, 1_000), (4_500, 12_000)]));
+        assert!(strokes(&note).is_empty());
+        note.undo();
+        assert_eq!(strokes(&note).len(), 2);
+    }
+}

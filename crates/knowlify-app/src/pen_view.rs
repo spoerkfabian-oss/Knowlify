@@ -1,20 +1,24 @@
-//! Shows a pen note. Writing on it is not possible here yet.
+//! Shows a pen note and tells what the pointer does on it.
 
 use std::sync::Arc;
 
 use egui::emath::Rot2;
 use egui::{pos2, vec2, Color32, Galley, Pos2, Rect, Shape, Stroke as Line, Ui, Vec2};
 use knowlify_core::ink::{
-    Body, Item, Notebook, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
+    Body, Id, Item, Notebook, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
 };
 use knowlify_core::path::NotePath;
 
+use crate::app::{Action, PenMove};
+use crate::pen_case::{Drawing, Held, PenCase};
 use crate::pictures::{self, Pictures};
 
 /// Widest page on the screen.
 const MAX_WIDTH: f32 = 900.0;
 /// Thinnest line on the screen.
 const MIN_WIDTH: f32 = 1.0;
+/// Notches in a bent line that nobody sees, in points. Rounding every joint would double the work.
+const MAX_GAP: f32 = 0.3;
 /// Gap between two pages.
 const GAP: f32 = 12.0;
 /// Space below the last line of an endless page, in 1/100 mm.
@@ -26,8 +30,48 @@ const MAX_HEIGHT: f32 = 500.0;
 /// The brightest ink on dark paper: a soft white that does not glare. The same as on the tablet.
 const MAX_LIGHT: f32 = 0.93;
 
+/// Pressure of a mouse and of pens that do not tell theirs, as in [`Point`].
+const USUAL_PRESSURE: i32 = 700;
+
+/// The hand that writes.
+pub struct Hand<'a> {
+    /// What it holds.
+    pub case: &'a PenCase,
+    /// What it is doing.
+    pub drawing: Option<&'a Drawing>,
+}
+
+/// A page on the screen.
+struct Sheet<'a> {
+    page: &'a Page,
+    place: Rect,
+    /// Points on the screen per 1/100 mm.
+    scale: f32,
+}
+
+impl Sheet<'_> {
+    /// The place on the page, or the closest one on it.
+    fn point(&self, at: Pos2, pressure: i32) -> Point {
+        let at = (at - self.place.min) / self.scale;
+        let bottom = self.page.height.map_or(f32::INFINITY, |h| h as f32);
+        Point {
+            x: at.x.clamp(0.0, self.page.width as f32) as i32,
+            y: at.y.clamp(0.0, bottom) as i32,
+            pressure,
+            time: 0,
+        }
+    }
+}
+
 /// Draws the pages of `note` below each other. `path` keeps the places of the notes apart.
-pub fn show(ui: &mut Ui, path: &NotePath, note: &Notebook, pictures: &mut Pictures) {
+pub fn show(
+    ui: &mut Ui,
+    path: &NotePath,
+    note: &Notebook,
+    pictures: &mut Pictures,
+    hand: &Hand,
+    actions: &mut Vec<Action>,
+) {
     pictures.begin(ui.ctx(), path);
     egui::ScrollArea::vertical()
         .id_salt(path.as_str())
@@ -37,19 +81,111 @@ pub fn show(ui: &mut Ui, path: &NotePath, note: &Notebook, pictures: &mut Pictur
             let width = room.min(MAX_WIDTH);
             let corner = ui.max_rect().min + vec2((room - width) / 2.0, 0.0);
             let mut top = 0.0;
+            let mut sheets = Vec::new();
             for page in note.pages() {
                 let scale = width / page.width.max(1) as f32;
                 let size = vec2(width, page_height(ui, page, scale));
                 if top < visible.max.y && top + size.y > visible.min.y {
                     let place = Rect::from_min_size(corner + vec2(0.0, top), size);
-                    draw_page(ui, page, place, scale, |media, page| {
+                    draw_page(ui, page, place, scale, hand.drawing, |media, page| {
                         pictures.get(ui.ctx(), note, media, page)
                     });
+                    sheets.push(Sheet { page, place, scale });
                 }
                 top += size.y + GAP;
             }
-            ui.allocate_space(vec2(room, (top - GAP).max(0.0)));
+            let size = vec2(room, (top - GAP).max(0.0));
+            let canvas = ui.allocate_response(size, egui::Sense::drag());
+            follow(ui, &canvas, &sheets, hand, actions);
         });
+}
+
+/// Tells what the pointer did on the pages since the last frame.
+fn follow(
+    ui: &Ui,
+    canvas: &egui::Response,
+    sheets: &[Sheet],
+    hand: &Hand,
+    actions: &mut Vec<Action>,
+) {
+    let under = |at: Pos2| sheets.iter().find(|s| s.place.contains(at));
+    if let Some(at) = canvas.hover_pos().filter(|at| under(*at).is_some()) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        if let (Held::Eraser, Some(sheet)) = (hand.case.held, sheets.first()) {
+            let radius = hand.case.eraser_radius() * sheet.scale;
+            let line = Line::new(1.5, Color32::from_gray(128));
+            ui.painter().circle_stroke(at, radius, line);
+        }
+    }
+    // A stroke stays on its page, the eraser goes where it is moved.
+    let mut is_down = hand.drawing.is_some();
+    let mut bound: Option<Id> = match hand.drawing {
+        Some(Drawing::Ink { page, .. }) => Some(page.clone()),
+        _ => None,
+    };
+    // The touch right before a pointer event is the one that moved the pointer; others are e.g. the palm.
+    let mut touch: Option<(Pos2, Option<f32>, egui::TouchPhase)> = None;
+    let pressure = |touch: Option<(Pos2, Option<f32>, egui::TouchPhase)>, at: Pos2| {
+        let force = touch.filter(|t| t.0 == at).and_then(|t| t.1);
+        force.map_or(USUAL_PRESSURE, |f| ((f * 1000.0) as i32).clamp(1, 1000))
+    };
+    let mut tell = |what| actions.push(Action::Draw(what));
+    ui.input(|input| {
+        for event in &input.events {
+            match event {
+                egui::Event::Touch {
+                    pos, force, phase, ..
+                } => {
+                    touch = Some((*pos, *force, *phase));
+                    continue;
+                }
+                // A mouse may leave the window while it draws; a touch is only gone if it was cancelled.
+                egui::Event::PointerGone
+                    if is_down && matches!(touch, Some((.., egui::TouchPhase::Cancel))) =>
+                {
+                    is_down = false;
+                    tell(PenMove::Cancel);
+                }
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } if canvas.contains_pointer() => {
+                    let Some(sheet) = under(*pos) else {
+                        continue;
+                    };
+                    is_down = true;
+                    bound = (hand.case.held != Held::Eraser).then(|| sheet.page.id.clone());
+                    let point = sheet.point(*pos, pressure(touch, *pos));
+                    tell(PenMove::Down(sheet.page.id.clone(), point));
+                }
+                egui::Event::PointerMoved(at) if is_down => {
+                    let sheet = match &bound {
+                        Some(page) => sheets.iter().find(|s| s.page.id == *page),
+                        None => under(*at),
+                    };
+                    if let Some(sheet) = sheet {
+                        let point = sheet.point(*at, pressure(touch, *at));
+                        tell(PenMove::On(sheet.page.id.clone(), point));
+                    }
+                }
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    ..
+                } if is_down => {
+                    is_down = false;
+                    tell(PenMove::Up);
+                }
+                _ => {}
+            }
+        }
+        // The window lost the pointer without a word, e.g. because another one came to the front.
+        if is_down && !input.pointer.primary_down() {
+            tell(PenMove::Up);
+        }
+    });
 }
 
 /// On the screen. A page grows with typed text that does not fit on it.
@@ -95,6 +231,7 @@ fn draw_page(
     page: &Page,
     place: Rect,
     scale: f32,
+    drawing: Option<&Drawing>,
     get: impl FnMut(&str, Option<u32>) -> pictures::Picture,
 ) {
     draw_ground(ui, page, place, scale, get);
@@ -103,13 +240,24 @@ fn draw_page(
     let visible = painter.clip_rect();
     // The marker lies below the ink.
     for tool in [Tool::Marker, Tool::Pen] {
-        for item in page.items() {
-            match &item.body {
-                Body::Stroke(stroke) if stroke.tool == tool => {
-                    draw_stroke(&painter, stroke, place.min, scale, visible, dark);
-                }
-                _ => {}
+        let draw = |stroke: &Stroke| {
+            if stroke.tool == tool {
+                draw_stroke(&painter, stroke, place.min, scale, visible, dark);
             }
+        };
+        for item in page.items() {
+            if let Body::Stroke(stroke) = &item.body {
+                match drawing.and_then(|d| d.left_of(&page.id, &item.id)) {
+                    Some(left) => left.iter().for_each(draw),
+                    None => draw(stroke),
+                }
+            }
+        }
+        match drawing {
+            Some(Drawing::Ink {
+                page: on, stroke, ..
+            }) if *on == page.id => draw(stroke),
+            _ => {}
         }
     }
     draw_texts(ui, page, place, scale);
@@ -241,9 +389,23 @@ fn draw_stroke(
         let width = (pair[0].1 + pair[1].1) / 2.0;
         painter.line_segment([pair[0].0, pair[1].0], Line::new(width, color));
     }
-    for (place, width) in points.iter().filter(|(_, width)| *width > 1.5) {
-        painter.circle_filled(*place, width / 2.0, color);
+    for (i, &(place, width)) in points.iter().enumerate() {
+        let is_end = i == 0 || i + 1 == points.len();
+        if width > 1.5 && (is_end || gap(&points[i - 1..=i + 1]) > MAX_GAP) {
+            painter.circle_filled(place, width / 2.0, color);
+        }
     }
+}
+
+/// How wide the notch is at the outside of the bend in the middle of these three points.
+fn gap(points: &[(Pos2, f32)]) -> f32 {
+    let (before, after) = (points[1].0 - points[0].0, points[2].0 - points[1].0);
+    let (before, after) = (before.normalized(), after.normalized());
+    if before.dot(after) <= 0.0 {
+        return f32::INFINITY;
+    }
+    let turn = before.x * after.y - before.y * after.x;
+    points[1].1 / 2.0 * turn.abs()
 }
 
 fn draw_picture(

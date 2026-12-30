@@ -17,17 +17,11 @@ use knowlify_core::ink::{
     Point, Rubber, Stroke, TextBox, Tool, Transform,
 };
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
-use knowlify_core::vault::{Deleted, SaveError, ScanItem, Vault};
+use knowlify_core::vault::{Deleted, ScanItem, Vault};
 
 pub use devices::{Contact, DeviceInfo, Devices, DevicesState, DevicesWatcher, Pairing};
 
 uniffi::setup_scaffolding!();
-
-/// Highest number tried for `Sketch (copy 7).knowlify`.
-const MAX_COPIES: u32 = 99;
-
-/// How often a save starts again because the file changed meanwhile.
-const MAX_TRIES: u32 = 10;
 
 /// Something went wrong; the message says what the user can do.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -397,7 +391,7 @@ impl NotesFolder {
         let path = NotePath::new_in(&folder, &name, NoteKind::Pen).map_err(failed)?;
         let note = Notebook::new().map_err(failed)?;
         let bytes: Arc<[u8]> = note.to_bytes().map_err(failed)?.into();
-        let path = create_free(&self.vault, &path, &bytes).map_err(failed)?;
+        let (path, _) = self.vault.create_free(&path, &bytes).map_err(failed)?;
         Ok(PenNote::new(self.vault.clone(), path, note, bytes))
     }
 
@@ -500,18 +494,6 @@ impl NotesFolder {
     }
 }
 
-/// Writes a new file under `path`, or a copy's name if that is taken.
-fn create_free(vault: &Vault, path: &NotePath, bytes: &[u8]) -> Result<NotePath, SaveError> {
-    let names = std::iter::once(path.clone()).chain((1..=MAX_COPIES).map(|n| path.copy(n)));
-    for name in names {
-        match vault.create(&name, bytes) {
-            Err(SaveError::Exists) => {}
-            result => return result.map(|_| name),
-        }
-    }
-    Err(SaveError::Exists)
-}
-
 /// An open pen note.
 #[derive(uniffi::Object)]
 pub struct PenNote {
@@ -530,8 +512,6 @@ struct Open {
     edits: u64,
     /// The value of `edits` that is in the file.
     saved: u64,
-    /// Strokes came from the file, and the app was not told yet.
-    merged: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -549,7 +529,6 @@ impl PenNote {
                 base,
                 edits: 0,
                 saved: 0,
-                merged: false,
             }),
             saving: Mutex::new(()),
         })
@@ -976,48 +955,24 @@ impl PenNote {
     /// erased elsewhere.
     pub fn save(&self) -> Result<bool, Problem> {
         let _one_at_a_time = lock(&self.saving);
-        for _ in 0..MAX_TRIES {
-            let (path, note, base, edits) = {
-                let mut open = lock(&self.open);
-                if open.edits == open.saved {
-                    return Ok(std::mem::take(&mut open.merged));
-                }
-                (
-                    open.path.clone(),
-                    open.note.clone(),
-                    open.base.clone(),
-                    open.edits,
-                )
-            };
-            let bytes: Arc<[u8]> = note.to_bytes().map_err(failed)?.into();
-            let path = match self.vault.save(&path, &bytes, &base) {
-                Ok(_) => path,
-                Err(SaveError::Missing) => {
-                    create_free(&self.vault, &path, &bytes).map_err(failed)?
-                }
-                Err(SaveError::ChangedOnDisk(theirs)) => match Notebook::from_bytes(&theirs) {
-                    Ok(theirs_note) if theirs_note.is_same_note(&note) => {
-                        let mut open = lock(&self.open);
-                        open.note.merge(theirs_note);
-                        open.base = theirs;
-                        open.edits += 1;
-                        // Remembered, because writing it may still fail.
-                        open.merged = true;
-                        continue;
-                    }
-                    _ => create_free(&self.vault, &path.copy(1), &bytes).map_err(failed)?,
-                },
-                Err(e) => return Err(failed(e)),
-            };
-            let mut open = lock(&self.open);
-            open.path = path;
-            open.base = bytes;
-            open.saved = edits;
-            return Ok(std::mem::take(&mut open.merged));
-        }
-        Err(failed(
-            "Another program keeps changing this note. Please try again.",
-        ))
+        let (path, note, base, edits) = {
+            let open = lock(&self.open);
+            if open.edits == open.saved {
+                return Ok(false);
+            }
+            let (path, base) = (open.path.clone(), open.base.clone());
+            (path, open.note.clone(), base, open.edits)
+        };
+        let saved = self.vault.save_pen(&path, &note, &base).map_err(failed)?;
+        let mut open = lock(&self.open);
+        open.path = saved.path;
+        open.base = saved.bytes;
+        open.saved = edits;
+        let Some(merged) = saved.merged else {
+            return Ok(false);
+        };
+        open.note.merge(*merged);
+        Ok(true)
     }
 }
 

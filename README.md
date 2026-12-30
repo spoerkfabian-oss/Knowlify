@@ -26,6 +26,11 @@ Knowlify does not update itself yet: install the newer version over the old one.
 They end up in the folder `Samsung Notes`. Handwriting, typed text, tables, pictures and PDF pages come over; a
 report lists what does not (such as shapes and recordings). Keep the originals until you have checked the result.
 
+## Write by hand on the computer
+
+"New pen note" makes a page to write on with a pen or the mouse; notes from the tablet and from Samsung Notes can be
+written on too. Pick pen, marker or eraser, a colour and a width at the top. Ctrl+Z takes a stroke back. Saved by itself.
+
 ## The same notes on tablet and computers
 
 Knowlify exchanges notes directly between your devices, without account or cloud. They must be in the same Wi-Fi, and

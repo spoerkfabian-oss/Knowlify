@@ -1,5 +1,6 @@
 //! The folder with the notes. The only code that reads and writes notes on disk.
 
+mod pen;
 mod tidy;
 
 use std::fs;
@@ -10,6 +11,7 @@ use std::time::SystemTime;
 
 use crate::path::{NoteKind, NotePath};
 
+pub use pen::{PenError, SavedPen};
 pub use tidy::{Deleted, MoveError, BIN_TIME};
 
 /// Notes larger than this many megabytes are listed, but not opened or searched.

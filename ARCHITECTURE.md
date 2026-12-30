@@ -34,7 +34,9 @@ crates/
    ├─ view.rs       # drawing; returns Actions
    ├─ tiles.rs      # the notes as tiles, the folders beside them
    ├─ previews.rs   # reads the beginning of each note for its tile, on a thread of its own
-   ├─ pen_view.rs   # shows a pen note
+   ├─ pen_view.rs   # shows a pen note and follows the pointer on it
+   ├─ pen_case.rs   # tools for writing, and the line being drawn
+   ├─ app/pens.rs   # open pen notes: writing, undo, saving
    ├─ pictures.rs   # makes pictures and PDF pages ready on a thread of its own
    ├─ monitor.rs    # lets Timesaver measure the window and the threads; on/off in the settings
    ├─ devices.rs    # owns the sync engine, on the worker; devices_page.rs draws its page

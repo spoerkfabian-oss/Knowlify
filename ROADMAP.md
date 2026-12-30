@@ -79,7 +79,7 @@ edits the same notes. Both use `knowlify-core`.
 - [x] The format holds images and PDF pages too
 - [x] The vault lists, creates and saves pen notes beside the `.md` files, as safely as those
 - [x] Desktop shows handwritten notes
-- [ ] Desktop can write and erase with mouse or pen
+- [x] Desktop can write and erase with mouse or pen
 
 ### T2 – Samsung Notes import
 - [x] Reads exported `.sdocx` files (many at once): handwriting, typed text
@@ -117,6 +117,9 @@ Not possible, or only in another way (to be told to the owner, not dropped silen
 screen and Samsung's cloud belong to Samsung's own app; the "Galaxy AI" helpers need an AI service (on the PC,
 Claude Code can already read and write text notes); working on one note at the same time over the internet needs a
 server, and the owner chose sync without account or cloud.
+
+On the PC: pen, marker, eraser (whole strokes, exact), 3 widths, any colour, undo, new pen notes. Still only on the
+tablet: lasso, typing on the page, inserting pictures and PDFs, changing pages and paper, renaming, moving, bin, pin.
 
 ## Wishes, not planned yet
 Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed with the owner before work starts.

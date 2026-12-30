@@ -357,7 +357,7 @@ fn deleted_with_unsaved_text() -> (tempfile::TempDir, Window) {
 #[test]
 fn a_new_note_never_replaces_unsaved_text_of_a_deleted_one() {
     let (dir, mut w) = deleted_with_unsaved_text();
-    w.state_mut().execute(Action::NewNote, 0.0);
+    w.state_mut().execute(Action::NewNote(NoteKind::Text), 0.0);
     w.run_steps(2); // The dialog measures itself before it is shown.
     w.state_mut()
         .execute(Action::NewNoteName("a".to_owned()), 0.0);
@@ -374,7 +374,7 @@ fn opening_the_new_note_dialog_does_not_disturb_writing_a_note_again() {
     let (dir, mut w) = deleted_with_unsaved_text();
     w.state_mut().execute(Action::WriteAgain, 0.0);
     write(&mut w, "A! and more");
-    w.state_mut().execute(Action::NewNote, 0.0);
+    w.state_mut().execute(Action::NewNote(NoteKind::Text), 0.0);
     wait(&mut w, |app| !app.shown().unwrap().saving);
     assert_eq!(text(&w), "A! and more");
     assert!(w.state().new_note.is_some());
@@ -429,7 +429,7 @@ fn a_late_answer_does_not_replace_typed_text() {
     open(&mut w, "a");
     fs::remove_file(dir.path().join("a.md")).unwrap();
     let app = w.state_mut();
-    app.execute(Action::NewNote, 0.0);
+    app.execute(Action::NewNote(NoteKind::Text), 0.0);
     app.execute(Action::NewNoteName("a".to_owned()), 0.0);
     app.execute(Action::CreateNote, 0.0);
     app.execute(Action::CancelNewNote, 0.0);
@@ -448,7 +448,7 @@ fn a_new_note_in_place_of_a_deleted_one_keeps_the_old_text_in_undo() {
     open(&mut w, "a");
     fs::remove_file(dir.path().join("a.md")).unwrap();
     let app = w.state_mut();
-    app.execute(Action::NewNote, 0.0);
+    app.execute(Action::NewNote(NoteKind::Text), 0.0);
     app.execute(Action::NewNoteName("a".to_owned()), 0.0);
     app.execute(Action::CreateNote, 0.0);
     wait(&mut w, |app| app.new_note.is_none());
@@ -543,6 +543,199 @@ fn a_damaged_pen_note_gives_a_message() {
     assert_eq!(read(&dir, "Plan.knowlify"), "no text at all");
 }
 
+/// Presses at the first place, goes over the others and lifts. Places are on the screen.
+fn drag(window: &mut Window, way: &[(f32, f32)]) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let way: Vec<_> = way.iter().map(|(x, y)| egui::pos2(*x, *y)).collect();
+    window.event(egui::Event::PointerMoved(way[0]));
+    window.run_steps(2);
+    window.event(button(way[0], true));
+    window.run_steps(1);
+    for pos in &way[1..] {
+        window.event(egui::Event::PointerMoved(*pos));
+        window.run_steps(1);
+    }
+    window.event(button(way[way.len() - 1], false));
+    window.run_steps(2);
+}
+
+fn strokes(bytes: &[u8]) -> usize {
+    let note = Notebook::from_bytes(bytes).unwrap();
+    note.pages().iter().map(|p| p.items().count()).sum()
+}
+
+/// A window with a new pen note, `Plan`, and one stroke on it.
+fn drawn() -> (tempfile::TempDir, Window) {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    click(&mut w, "New pen note");
+    w.state_mut()
+        .execute(Action::NewNoteName("Plan".to_owned()), 0.0);
+    click(&mut w, "Create");
+    wait(&mut w, |app| app.pen.is_some());
+    drag(&mut w, &[(200.0, 300.0), (300.0, 350.0), (400.0, 300.0)]);
+    (dir, w)
+}
+
+fn saved(window: &mut Window) {
+    wait(window, |app| !app.pens.values().any(OpenPen::has_unsaved));
+}
+
+#[test]
+fn a_new_pen_note_is_written_on_and_saved() {
+    let (dir, mut w) = drawn();
+    let file = dir.path().join("Plan.knowlify");
+    assert!(w.state().shown_pen().unwrap().is_dirty());
+    w.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    w.run_steps(2);
+    saved(&mut w);
+    assert_eq!(strokes(&fs::read(&file).unwrap()), 1);
+
+    // Across the stroke with the eraser, and back.
+    click(&mut w, "Eraser");
+    drag(&mut w, &[(300.0, 250.0), (300.0, 400.0)]);
+    click(&mut w, "‹ Notes");
+    saved(&mut w);
+    assert!(w.state().pens.is_empty(), "nothing to keep in memory");
+    assert_eq!(strokes(&fs::read(&file).unwrap()), 0);
+}
+
+#[test]
+fn undo_takes_back_a_stroke() {
+    let (_dir, mut w) = drawn();
+    let count = |w: &Window| strokes(&w.state().shown_pen().unwrap().note.to_bytes().unwrap());
+    assert_eq!(count(&w), 1);
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run_steps(2);
+    assert_eq!(count(&w), 0);
+    click(&mut w, "Redo");
+    assert_eq!(count(&w), 1);
+}
+
+#[test]
+fn strokes_from_another_device_and_mine_both_stay() {
+    let (dir, mut w) = drawn();
+    let file = dir.path().join("Plan.knowlify");
+    let path = note("Plan.knowlify");
+    let mut theirs = Notebook::from_bytes(&fs::read(&file).unwrap()).unwrap();
+    let page = theirs.pages()[0].id.clone();
+    let mut write = |at| {
+        use knowlify_core::ink::{Point, Stroke, Tool};
+        let line = Stroke::new(Tool::Pen, [0, 0, 0, 255], 60, vec![Point::default()]);
+        theirs.add_stroke(&page, line, at).unwrap();
+        fs::write(&file, theirs.to_bytes().unwrap()).unwrap();
+    };
+    // Found while saving.
+    write(1);
+    w.state_mut().execute(Action::Save, 0.0);
+    saved(&mut w);
+    assert_eq!(strokes(&fs::read(&file).unwrap()), 2);
+    assert_eq!(
+        w.state().shown_pen().unwrap().note.pages()[0]
+            .items()
+            .count(),
+        2
+    );
+    // Found while looking, with something unsaved here.
+    drag(&mut w, &[(200.0, 500.0), (300.0, 500.0)]);
+    write(2);
+    w.state_mut().execute(Action::Refresh, 0.0);
+    wait(&mut w, |app| {
+        app.pens[&path].note.pages()[0].items().count() == 4 || app.notice.is_some()
+    });
+    w.state_mut().execute(Action::Home, 0.0);
+    saved(&mut w);
+    assert_eq!(strokes(&fs::read(&file).unwrap()), 4);
+}
+
+#[test]
+fn a_pen_note_left_unsaved_is_reported_and_saved_later() {
+    let (dir, mut w) = drawn();
+    let root = dir.path().to_owned();
+    dir.close().unwrap();
+    click(&mut w, "‹ Notes");
+    wait(&mut w, |app| app.pens.values().all(|p| !p.saving));
+    let notice = w.state().notice.clone().unwrap();
+    assert!(notice.contains("Plan.knowlify is not saved"), "{notice}");
+    // A new note of the same name must not hide it.
+    w.state_mut().execute(Action::NewNote(NoteKind::Pen), 0.0);
+    w.state_mut()
+        .execute(Action::NewNoteName("Plan".to_owned()), 0.0);
+    w.state_mut().execute(Action::CreateNote, 0.0);
+    assert_eq!(w.state().pen, Some(note("Plan.knowlify")));
+    w.state_mut().execute(Action::Home, 0.0);
+    fs::create_dir(&root).unwrap();
+    w.state_mut().execute(Action::Refresh, 0.0);
+    saved(&mut w);
+    assert_eq!(strokes(&fs::read(root.join("Plan.knowlify")).unwrap()), 1);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_cancelled_palm_does_not_stop_the_pen() {
+    let (_dir, mut w) = drawn();
+    let touch = |id, phase, x| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(id),
+        phase,
+        pos: egui::pos2(x, 500.0),
+        force: Some(id as f32 / 10.0),
+    };
+    let button = |pressed| egui::Event::PointerButton {
+        pos: egui::pos2(300.0, 500.0),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let moved = egui::Event::PointerMoved(egui::pos2(300.0, 500.0));
+    w.event(moved.clone());
+    w.run_steps(2);
+    use egui::TouchPhase::{Cancel, Start};
+    // In one frame, as they come from the system.
+    let press = [touch(4, Start, 300.0), moved.clone(), button(true)];
+    w.input_mut().events.extend(press);
+    w.run_steps(1);
+    let palm = [touch(9, Start, 600.0), touch(9, Cancel, 600.0)];
+    w.input_mut().events.extend(palm);
+    w.run_steps(1);
+    match &w.state().drawing {
+        Some(Drawing::Ink { stroke, .. }) => assert_eq!(stroke.points[0].pressure, 400),
+        other => panic!("{other:?}"),
+    }
+    let gone = [touch(4, Cancel, 300.0), egui::Event::PointerGone];
+    w.input_mut().events.extend(gone);
+    w.run_steps(1);
+    assert!(w.state().drawing.is_none());
+    let open = w.state().shown_pen().unwrap();
+    assert_eq!(
+        open.note.pages()[0].items().count(),
+        1,
+        "only the first stroke"
+    );
+}
+
+#[test]
+fn an_unsaved_pen_note_keeps_the_window_open() {
+    let (dir, mut w) = drawn();
+    let root = dir.path().to_owned();
+    dir.close().unwrap();
+    w.state_mut().leaving = Some(Leaving::Quit);
+    w.run_steps(2);
+    wait(&mut w, |app| app.pens.values().all(|p| !p.saving));
+    assert!(!w.state().may_quit);
+    w.get_by_label_contains("Plan.knowlify");
+    fs::create_dir(&root).unwrap();
+    w.state_mut().execute(Action::LeaveRetry, 0.0);
+    saved(&mut w);
+    assert!(w.state().may_quit);
+    assert_eq!(strokes(&fs::read(root.join("Plan.knowlify")).unwrap()), 1);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn samsung_notes_are_imported_and_shown() {
     let (dir, mut w) = window(&[("a.md", "A")]);
@@ -575,7 +768,6 @@ fn samsung_notes_are_imported_and_shown() {
     w.state_mut().execute(Action::Open(pen.clone()), 0.0);
     wait(&mut w, |app| app.pen.is_some());
     assert!(w.state().current.is_none());
-    w.get_by_label("Pen note, only to look at here");
     wait(&mut w, |app| app.notes.values().all(|n| !n.has_unsaved()));
     assert_eq!(read(&dir, "a.md"), "typed");
     open(&mut w, "a");

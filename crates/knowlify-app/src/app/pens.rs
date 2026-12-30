@@ -1,0 +1,268 @@
+//! Open pen notes: writing on them and saving them.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use knowlify_core::ink::{Id, Point};
+use knowlify_core::vault::SavedPen;
+
+use super::*;
+
+/// A pen note in memory.
+pub struct OpenPen {
+    /// Its content.
+    pub note: Box<Notebook>,
+    /// What the file should contain.
+    base: Arc<[u8]>,
+    /// Counts the changes.
+    edits: u64,
+    /// The value of `edits` that is in the file.
+    saved: u64,
+    /// A save is on its way.
+    pub saving: bool,
+    /// Why the last save failed. It is not tried again by itself.
+    pub problem: Option<String>,
+    last_edit: f64,
+}
+
+impl OpenPen {
+    fn new(note: Box<Notebook>, base: Arc<[u8]>) -> Self {
+        OpenPen {
+            note,
+            base,
+            edits: 0,
+            saved: 0,
+            saving: false,
+            problem: None,
+            last_edit: 0.0,
+        }
+    }
+
+    /// Whether something is not in the file yet.
+    pub fn is_dirty(&self) -> bool {
+        self.edits != self.saved
+    }
+
+    /// Whether closing the note now could lose something.
+    pub(super) fn has_unsaved(&self) -> bool {
+        self.saving || self.is_dirty()
+    }
+
+    fn edited(&mut self, now: f64) {
+        self.edits += 1;
+        self.last_edit = now;
+    }
+
+    /// The seconds until the note should save itself; `None` = nothing to save, or the user must decide.
+    pub(super) fn wait(&self, now: f64) -> Option<f64> {
+        let wants = self.is_dirty() && !self.saving && self.problem.is_none();
+        wants.then_some(self.last_edit + AUTOSAVE_AFTER - now)
+    }
+}
+
+/// What the pointer does on a page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PenMove {
+    /// It touches the page.
+    Down(Id, Point),
+    /// It is somewhere else on a page.
+    On(Id, Point),
+    /// It was lifted.
+    Up,
+    /// It was taken away; what it did does not count.
+    Cancel,
+}
+
+fn milliseconds() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+impl App {
+    /// The shown pen note.
+    pub(crate) fn shown_pen(&self) -> Option<&OpenPen> {
+        self.pens.get(self.pen.as_ref()?)
+    }
+
+    fn shown_pen_mut(&mut self) -> Option<&mut OpenPen> {
+        self.pens.get_mut(self.pen.as_ref()?)
+    }
+
+    /// The pointer did something on the shown note.
+    pub(super) fn draw(&mut self, what: PenMove, now: f64) {
+        let Some(open) = self.pen.as_ref().and_then(|p| self.pens.get_mut(p)) else {
+            return;
+        };
+        match what {
+            PenMove::Down(page, point) => {
+                self.drawing = Some(self.pen_case.start(page, point, &open.note, now));
+            }
+            PenMove::On(page, point) => {
+                if let Some(drawing) = &mut self.drawing {
+                    drawing.go_on(page, point, &open.note, now);
+                }
+            }
+            PenMove::Up => {
+                let done = self.drawing.take();
+                match done.map(|d| d.finish(&mut open.note, milliseconds())) {
+                    Some(Ok(true)) => open.edited(now),
+                    Some(Ok(false)) | None => {}
+                    Some(Err(e)) => self.notice = Some(format!("This was not written: {e}")),
+                }
+            }
+            PenMove::Cancel => self.drawing = None,
+        }
+    }
+
+    /// Undo or redo on the shown pen note.
+    pub(super) fn step_pen(&mut self, now: f64, redo: bool) {
+        self.drawing = None;
+        if let Some(open) = self.shown_pen_mut() {
+            let step = if redo { Notebook::redo } else { Notebook::undo };
+            if step(&mut open.note).is_some() {
+                open.edited(now);
+            }
+        }
+    }
+
+    /// Shows a pen note, or none, and saves the one shown before.
+    pub(super) fn show_pen(&mut self, path: Option<NotePath>) {
+        if self.pen == path {
+            return;
+        }
+        self.drawing = None;
+        if let Some(old) = std::mem::replace(&mut self.pen, path) {
+            self.save_pen(&old);
+        }
+        self.forget_pens();
+    }
+
+    /// Saves a pen note if it has changes and the last try did not fail.
+    pub(super) fn save_pen(&mut self, path: &NotePath) {
+        let Some(open) = self.pens.get_mut(path) else {
+            return;
+        };
+        if !open.is_dirty() || open.saving || open.problem.is_some() {
+            return;
+        }
+        open.saving = true;
+        let command = Command::SavePen {
+            path: path.clone(),
+            note: open.note.clone(),
+            base: open.base.clone(),
+            edits: open.edits,
+        };
+        self.send(command);
+    }
+
+    /// Like [`Self::save_pen`], also after a failure.
+    pub(super) fn retry_pen(&mut self, path: &NotePath) {
+        if let Some(open) = self.pens.get_mut(path) {
+            open.problem = None;
+        }
+        self.save_pen(path);
+    }
+
+    /// Tries again to save notes that the user has left. Nobody sees a button for them.
+    pub(super) fn retry_hidden_pens(&mut self) {
+        let hidden = self
+            .pens
+            .iter()
+            .filter(|(path, open)| open.problem.is_some() && self.pen.as_ref() != Some(path));
+        let hidden: Vec<NotePath> = hidden.map(|(path, _)| path.clone()).collect();
+        for path in hidden {
+            self.retry_pen(&path);
+        }
+    }
+
+    /// Notes that are neither shown nor waiting for their file need no memory.
+    fn forget_pens(&mut self) {
+        let shown = self.pen.as_ref();
+        self.pens
+            .retain(|path, open| shown == Some(path) || open.has_unsaved());
+    }
+
+    pub(super) fn take_saved_pen(
+        &mut self,
+        path: NotePath,
+        edits: u64,
+        result: Result<SavedPen, String>,
+    ) {
+        let Some(open) = self.pens.get_mut(&path) else {
+            return;
+        };
+        open.saving = false;
+        match result {
+            Err(e) => {
+                if self.pen.as_ref() != Some(&path) {
+                    // Without a file it may have no tile that could show this.
+                    self.notice = Some(format!("{path} is not saved yet. {e}"));
+                }
+                open.problem = Some(e);
+            }
+            Ok(done) => {
+                open.base = done.bytes;
+                open.saved = edits;
+                if let Some(merged) = done.merged {
+                    open.note.merge(*merged);
+                }
+                if done.path != path {
+                    self.rename_pen(path, done.path);
+                }
+            }
+        }
+        self.forget_pens();
+    }
+
+    /// The note had to be saved in another place.
+    fn rename_pen(&mut self, from: NotePath, to: NotePath) {
+        self.notice = Some(format!("{from} is now something else. Saved as {to}"));
+        if self.pens.contains_key(&to) {
+            return; // Also unsaved. The next save finds a free place for this one again.
+        }
+        if let Some(open) = self.pens.remove(&from) {
+            self.pens.insert(to.clone(), open);
+        }
+        if self.pen.as_ref() == Some(&from) {
+            self.pen = Some(to);
+        }
+    }
+
+    pub(super) fn take_pen(
+        &mut self,
+        path: NotePath,
+        result: Result<(Box<Notebook>, Arc<[u8]>), String>,
+    ) {
+        let wanted = self.loading.as_ref() == Some(&path);
+        if !wanted && !self.pens.contains_key(&path) {
+            return; // the user went on to another note
+        }
+        if wanted {
+            self.loading = None;
+        }
+        let (note, bytes) = match result {
+            Ok(read) => read,
+            Err(e) => {
+                self.notice = Some(format!("{path}: {e}"));
+                return;
+            }
+        };
+        match self.pens.get_mut(&path) {
+            None => {
+                self.pens.insert(path.clone(), OpenPen::new(note, bytes));
+            }
+            // A save compares with the file itself.
+            Some(open) if open.saving || open.base == bytes => {}
+            Some(open) if !open.is_dirty() => *open = OpenPen::new(note, bytes),
+            Some(open) if note.is_same_note(&open.note) => {
+                open.note.merge(*note);
+                open.base = bytes;
+            }
+            // The next save finds a place for both.
+            Some(_) => {}
+        }
+        if wanted {
+            self.current = None;
+            self.show_pen(Some(path));
+        }
+    }
+}

@@ -127,8 +127,13 @@
   a folder for a link in that moment could redirect a read or write out of the vault (reported by a static
   review, confirmed in `Vault::look`; low risk, open).
 
+- Writing on the PC: every touch writes, also a finger, because the window library does not tell a finger from a pen.
+  Pressure only comes with touch events (Windows pens; X11 pens arrive as a mouse). Not tried with a real pen.
+
 ## History
 
+- 2026-12-30: writing on pen notes on the PC. `Vault::save_pen` is now the one way to save a pen note, for PC and
+  tablet: it merges with a changed file instead of asking.
 - 2026-12-27: sync in the same Wi-Fi (phase T4), on PC and tablet. The review found two ways to move notes into
   the bin wrongly (drive unplugged during a scan; renaming only the capital letters on Android), both fixed. Lesson:
   a check must never create what it checks for.

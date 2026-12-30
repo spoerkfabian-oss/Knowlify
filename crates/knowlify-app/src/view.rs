@@ -4,11 +4,11 @@ use std::borrow::Cow;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{Align, Key, KeyboardShortcut, Layout, Modifiers, RichText, TextEdit};
-use knowlify_core::path::NotePath;
+use knowlify_core::path::{NoteKind, NotePath};
 
-use crate::app::{Action, App, Import, NewNote, OpenNote, Problem};
+use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem};
 use crate::claude::Claude;
-use crate::{devices_page, look, monitor, pen_view, tiles};
+use crate::{devices_page, look, monitor, pen_case, pen_view, tiles};
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -42,16 +42,8 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
                 }
             }
             (Some(_), None) if app.pen.is_some() => {
-                if let Some((path, note)) = &app.pen {
-                    ui.horizontal(|ui| {
-                        back(ui, &mut actions);
-                        ui.heading(path.title());
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.weak("Pen note, only to look at here");
-                        });
-                    });
-                    ui.separator();
-                    pen_view::show(ui, path, note, &mut app.pictures.borrow_mut());
+                if let (Some(path), Some(note)) = (&app.pen, app.shown_pen()) {
+                    pen_note(ui, app, path, note, &mut actions);
                 }
             }
             (Some(_), None) => home(ui, app, &mut actions),
@@ -93,7 +85,7 @@ fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
         })
     });
     ctx.input_mut(|i| {
-        if !in_other_field && app.current.is_some() {
+        if !in_other_field && (app.current.is_some() || app.pen.is_some()) {
             if i.consume_shortcut(&redo) || i.consume_shortcut(&ctrl(Key::Y)) {
                 actions.push(Action::Redo);
             }
@@ -105,7 +97,7 @@ fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
             actions.push(Action::Save);
         }
         if i.consume_shortcut(&ctrl(Key::N)) {
-            actions.push(Action::NewNote);
+            actions.push(Action::NewNote(NoteKind::Text));
         }
         if i.consume_key(Modifiers::NONE, Key::F5) {
             actions.push(Action::Refresh);
@@ -230,7 +222,11 @@ fn home(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui.button("New note").on_hover_text("Ctrl+N").clicked() {
-                actions.push(Action::NewNote);
+                actions.push(Action::NewNote(NoteKind::Text));
+            }
+            let pen = ui.button("New pen note");
+            if pen.on_hover_text("To write on by hand").clicked() {
+                actions.push(Action::NewNote(NoteKind::Pen));
             }
             let mut search = app.search.clone();
             let field = TextEdit::singleline(&mut search)
@@ -263,6 +259,72 @@ fn back(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     }
 }
 
+fn pen_note(
+    ui: &mut egui::Ui,
+    app: &App,
+    path: &NotePath,
+    open: &OpenPen,
+    actions: &mut Vec<Action>,
+) {
+    let changes = (open.note.can_undo(), open.note.can_redo());
+    header(
+        ui,
+        path,
+        state(ui, open.problem.is_some(), open.saving, open.is_dirty()),
+        changes,
+        actions,
+    );
+    let dark = ui.visuals().dark_mode;
+    pen_case::toolbar(ui, &app.pen_case, dark, actions);
+    if let Some(problem) = &open.problem {
+        let again = [("Try again", Action::Save)];
+        banner(ui, problem, &again, actions);
+    }
+    ui.separator();
+    let hand = pen_view::Hand {
+        case: &app.pen_case,
+        drawing: app.drawing.as_ref(),
+    };
+    let pictures = &mut app.pictures.borrow_mut();
+    pen_view::show(ui, path, &open.note, pictures, &hand, actions);
+}
+
+/// How saving stands, and its colour.
+fn state(ui: &egui::Ui, failed: bool, saving: bool, dirty: bool) -> RichText {
+    let (state, color) = match (failed, saving, dirty) {
+        (true, ..) => ("Not saved", ui.visuals().warn_fg_color),
+        (_, true, _) => ("Saving…", ui.visuals().weak_text_color()),
+        (_, _, true) => ("Unsaved", ui.visuals().text_color()),
+        _ => ("Saved", ui.visuals().weak_text_color()),
+    };
+    RichText::new(state).color(color)
+}
+
+/// The top of an open note. `changes`: whether there is something to undo and redo.
+fn header(
+    ui: &mut egui::Ui,
+    path: &NotePath,
+    state: RichText,
+    changes: (bool, bool),
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        back(ui, actions);
+        ui.heading(path.title());
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(state);
+            let redo = egui::Button::new("Redo");
+            if ui.add_enabled(changes.1, redo).clicked() {
+                actions.push(Action::Redo);
+            }
+            let undo = egui::Button::new("Undo");
+            if ui.add_enabled(changes.0, undo).clicked() {
+                actions.push(Action::Undo);
+            }
+        });
+    });
+}
+
 fn editor(
     ui: &mut egui::Ui,
     app: &App,
@@ -270,27 +332,9 @@ fn editor(
     note: &OpenNote,
     actions: &mut Vec<Action>,
 ) {
-    ui.horizontal(|ui| {
-        back(ui, actions);
-        ui.heading(path.title());
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (state, color) = match (&note.problem, note.saving, note.doc.is_dirty()) {
-                (Some(_), ..) => ("Not saved", ui.visuals().warn_fg_color),
-                (None, true, _) => ("Saving…", ui.visuals().weak_text_color()),
-                (None, false, true) => ("Unsaved", ui.visuals().text_color()),
-                (None, false, false) => ("Saved", ui.visuals().weak_text_color()),
-            };
-            ui.label(RichText::new(state).color(color));
-            let redo = egui::Button::new("Redo");
-            if ui.add_enabled(note.doc.can_redo(), redo).clicked() {
-                actions.push(Action::Redo);
-            }
-            let undo = egui::Button::new("Undo");
-            if ui.add_enabled(note.doc.can_undo(), undo).clicked() {
-                actions.push(Action::Undo);
-            }
-        });
-    });
+    let state = state(ui, note.problem.is_some(), note.saving, note.doc.is_dirty());
+    let changes = (note.doc.can_undo(), note.doc.can_redo());
+    header(ui, path, state, changes, actions);
     if let Some(problem) = &note.problem {
         problem_banner(ui, problem, actions);
     }
@@ -349,6 +393,10 @@ fn problem_banner(ui: &mut egui::Ui, problem: &Problem, actions: &mut Vec<Action
             ],
         ),
     };
+    banner(ui, text, buttons, actions);
+}
+
+fn banner(ui: &mut egui::Ui, text: &str, buttons: &[(&str, Action)], actions: &mut Vec<Action>) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(ui.visuals().warn_fg_color, text);
@@ -363,7 +411,10 @@ fn problem_banner(ui: &mut egui::Ui, problem: &Problem, actions: &mut Vec<Action
 
 fn new_note(ctx: &egui::Context, new: &NewNote, actions: &mut Vec<Action>) {
     let modal = egui::Modal::new(egui::Id::unique("new note")).show(ctx, |ui| {
-        ui.heading("New note");
+        ui.heading(match new.kind {
+            NoteKind::Text => "New note",
+            NoteKind::Pen => "New pen note",
+        });
         ui.label("Name (use / for folders, e.g. Projects/Idea):");
         let mut name = new.name.clone();
         let field = ui.add(TextEdit::singleline(&mut name).id(egui::Id::unique(NEW_NOTE_ID)));

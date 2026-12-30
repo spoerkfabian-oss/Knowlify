@@ -1,5 +1,7 @@
 //! The window's state: open notes, search results, and everything an [`Action`] does.
 
+mod pens;
+
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -18,10 +20,13 @@ use trace_client::{frame_mark, zone};
 use crate::claude::{self, Claude};
 use crate::devices;
 use crate::monitor;
+use crate::pen_case::{Drawing, PenCase};
 use crate::pictures::Pictures;
 use crate::previews::Previews;
 use crate::view;
 use crate::worker::{Command, Listed, Reply, Worker};
+
+pub use pens::{OpenPen, PenMove};
 
 /// Seconds after the last edit until a note is saved by itself.
 const AUTOSAVE_AFTER: f64 = 2.0;
@@ -56,8 +61,12 @@ pub enum Action {
     Redo,
     /// Save the shown note now (also: try again after a failure).
     Save,
-    /// Ask for the name of a new note.
-    NewNote,
+    /// Take this into the hand.
+    PickPen(PenCase),
+    /// The pointer does something on the shown pen note.
+    Draw(PenMove),
+    /// Ask for the name of a new note of this kind.
+    NewNote(NoteKind),
     /// The typed name of the new note.
     NewNoteName(String),
     /// Create the new note.
@@ -151,8 +160,10 @@ impl OpenNote {
 }
 
 /// The question for a new note's name.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct NewNote {
+    /// Text or handwriting.
+    pub kind: NoteKind,
     /// What was typed.
     pub name: String,
     /// Why it did not work.
@@ -209,8 +220,13 @@ pub struct App {
     pub(crate) notes: HashMap<NotePath, OpenNote>,
     /// The shown note; always in `notes`.
     pub(crate) current: Option<NotePath>,
-    /// The pen note shown while there is no `current`.
-    pub(crate) pen: Option<(NotePath, Box<Notebook>)>,
+    /// Pen notes in memory: the shown one and those that are not saved yet.
+    pub(crate) pens: HashMap<NotePath, OpenPen>,
+    /// The pen note shown while there is no `current`; always in `pens`.
+    pub(crate) pen: Option<NotePath>,
+    pub(crate) pen_case: PenCase,
+    /// What the pointer is doing on it.
+    pub(crate) drawing: Option<Drawing>,
     /// Its pictures. The view asks for those it draws.
     pub(crate) pictures: RefCell<Pictures>,
     /// The note that will be shown once it is read.
@@ -263,7 +279,10 @@ impl App {
             worker: None,
             notes: HashMap::new(),
             current: None,
+            pens: HashMap::new(),
             pen: None,
+            pen_case: PenCase::default(),
+            drawing: None,
             pictures: RefCell::default(),
             loading: None,
             search: String::new(),
@@ -304,7 +323,9 @@ impl App {
     pub fn open_vault(&mut self, root: PathBuf) {
         self.notes.clear();
         self.current = None;
+        self.pens.clear();
         self.pen = None;
+        self.drawing = None;
         self.import = None;
         self.loading = None;
         self.search.clear();
@@ -344,7 +365,7 @@ impl App {
     /// Names of the notes that keep the window from closing, if the user has to decide.
     pub(crate) fn blocking_leave(&self) -> Option<Vec<&NotePath>> {
         self.leaving.as_ref()?;
-        if self.notes.values().any(|n| n.saving) {
+        if self.notes.values().any(|n| n.saving) || self.pens.values().any(|n| n.saving) {
             return None;
         }
         let mut unsaved: Vec<&NotePath> = self
@@ -353,6 +374,8 @@ impl App {
             .filter(|(_, n)| n.has_unsaved() && n.problem.is_some())
             .map(|(path, _)| path)
             .collect();
+        let failed = self.pens.iter().filter(|(_, n)| n.problem.is_some());
+        unsaved.extend(failed.map(|(path, _)| path));
         unsaved.sort();
         (!unsaved.is_empty()).then_some(unsaved)
     }
@@ -394,6 +417,10 @@ impl App {
                 note.problem = Some(Problem::Failed(WORKER_LOST.to_owned()));
             }
         }
+        for note in self.pens.values_mut().filter(|n| n.saving) {
+            note.saving = false;
+            note.problem = Some(WORKER_LOST.to_owned());
+        }
     }
 
     /// Does what the user asked for at the time `now` (seconds). The only place that acts on
@@ -418,16 +445,31 @@ impl App {
                     note.last_edit = now;
                 }
             }
+            Action::PickPen(case) => self.pen_case = case,
+            Action::Draw(what) => self.draw(what, now),
+            Action::Undo if self.pen.is_some() => self.step_pen(now, false),
+            Action::Redo if self.pen.is_some() => self.step_pen(now, true),
             Action::Undo => self.step(now, Document::undo),
             Action::Redo => self.step(now, Document::redo),
             Action::Save => {
                 if let Some(path) = self.current.clone() {
                     self.retry(&path);
+                } else if let Some(path) = self.pen.clone() {
+                    self.retry_pen(&path);
                 }
             }
-            Action::NewNote if self.vault.is_some() => self.new_note = Some(NewNote::default()),
-            Action::NewNote => {}
-            Action::NewNoteName(name) => self.new_note = Some(NewNote { name, error: None }),
+            Action::NewNote(kind) if self.vault.is_some() => {
+                let name = String::new();
+                let error = None;
+                self.new_note = Some(NewNote { kind, name, error });
+            }
+            Action::NewNote(_) => {}
+            Action::NewNoteName(name) => {
+                if let Some(new) = &mut self.new_note {
+                    new.name = name;
+                    new.error = None;
+                }
+            }
             Action::CreateNote => self.create_note(),
             Action::CancelNewNote => self.new_note = None,
             Action::SaveAsCopy => {
@@ -476,6 +518,10 @@ impl App {
                 for path in paths {
                     self.write_again(&path);
                     self.retry(&path);
+                }
+                let paths: Vec<NotePath> = self.pens.keys().cloned().collect();
+                for path in paths {
+                    self.retry_pen(&path);
                 }
             }
             Action::LeaveAnyway => self.leave(),
@@ -541,10 +587,11 @@ impl App {
             self.start_worker();
         } else {
             self.send(Command::Rescan);
+            self.retry_hidden_pens();
         }
         if let Some(path) = self.current.clone() {
             self.send(Command::Read(path));
-        } else if let Some((path, _)) = &self.pen {
+        } else if let Some(path) = &self.pen {
             self.send(Command::ReadPen(path.clone()));
         }
     }
@@ -575,7 +622,7 @@ impl App {
         if let Some(path) = self.current.take() {
             self.save(&path);
         }
-        self.pen = None;
+        self.show_pen(None);
         self.loading = None;
         self.cursor = None;
     }
@@ -590,14 +637,21 @@ impl App {
         self.notice = None;
         self.cursor = None;
         if path.kind() == NoteKind::Pen {
-            self.loading = Some(path.clone());
+            if self.pens.contains_key(&path) {
+                // Not saved yet, so this is newer than the file.
+                self.loading = None;
+                self.current = None;
+                self.show_pen(Some(path.clone()));
+            } else {
+                self.loading = Some(path.clone());
+            }
             self.send(Command::ReadPen(path));
             return;
         }
         if self.notes.contains_key(&path) {
             self.loading = None;
             self.current = Some(path.clone());
-            self.pen = None;
+            self.show_pen(None);
         } else {
             self.loading = Some(path.clone());
         }
@@ -654,14 +708,24 @@ impl App {
             Some(folder) => format!("{folder}/{}", new.name),
             None => new.name.clone(),
         };
-        match NotePath::for_new(&name, NoteKind::Text) {
-            Ok(path) if self.notes.get(&path).is_some_and(OpenNote::has_unsaved) => {
+        match NotePath::for_new(&name, new.kind) {
+            Ok(path)
+                if self.notes.get(&path).is_some_and(OpenNote::has_unsaved)
+                    || self.pens.get(&path).is_some_and(OpenPen::has_unsaved) =>
+            {
                 // Its file was deleted, but the text is still here and must not be replaced.
                 self.new_note = None;
                 self.open(path);
                 self.notice = Some(
-                    "This note is still open with unsaved text. Save or close it first.".to_owned(),
+                    "This note is still open with unsaved changes. Save or close it first."
+                        .to_owned(),
                 );
+            }
+            Ok(path) if path.kind() == NoteKind::Pen => {
+                match Notebook::new().and_then(|n| n.to_bytes()) {
+                    Ok(bytes) => self.send(Command::Create(path, bytes.into())),
+                    Err(e) => new.error = Some(e.to_string()),
+                }
             }
             Ok(path) => {
                 let text = format!("# {}\n\n", path.title());
@@ -832,6 +896,7 @@ impl App {
                 }
             }
             Reply::ReadPen(path, result) => self.take_pen(path, result),
+            Reply::SavedPen(path, edits, result) => self.take_saved_pen(path, edits, result),
             Reply::Imported(file, result) => {
                 let import = self.import.get_or_insert_default();
                 import.running = false;
@@ -873,26 +938,6 @@ impl App {
         }
     }
 
-    fn take_pen(&mut self, path: NotePath, result: Result<Box<Notebook>, String>) {
-        let wanted = self.loading.as_ref() == Some(&path);
-        let shown = self.pen.as_ref().is_some_and(|(shown, _)| *shown == path);
-        if !wanted && !shown {
-            return; // the user went on to another note
-        }
-        if wanted {
-            self.loading = None;
-        }
-        match result {
-            Ok(note) => {
-                if wanted {
-                    self.current = None;
-                }
-                self.pen = Some((path, note));
-            }
-            Err(e) => self.notice = Some(format!("{path}: {e}")),
-        }
-    }
-
     fn take_read(&mut self, path: NotePath, bytes: Arc<[u8]>) {
         if let Some(note) = self.notes.get_mut(&path) {
             if note.saving {
@@ -921,7 +966,7 @@ impl App {
             Ok(doc) => {
                 self.notes.insert(path.clone(), OpenNote::new(doc));
                 self.current = Some(path);
-                self.pen = None;
+                self.show_pen(None);
             }
             Err(e) => self.notice = Some(format!("{path}: {e}")),
         }
@@ -956,6 +1001,10 @@ impl App {
 
     fn take_created(&mut self, path: NotePath, result: Result<Arc<[u8]>, SaveError>) {
         match result {
+            Ok(_) if path.kind() == NoteKind::Pen => {
+                self.new_note = None;
+                self.open(path);
+            }
             Ok(bytes) => {
                 self.new_note = None;
                 if let Some(old) = self.current.clone() {
@@ -978,7 +1027,7 @@ impl App {
                     return;
                 }
                 self.loading = None;
-                self.pen = None;
+                self.show_pen(None);
                 self.current = Some(path);
                 self.cursor = self.shown().map(|n| n.doc.text().chars().count());
             }
@@ -1038,6 +1087,20 @@ impl App {
         for path in due {
             self.save(&path);
         }
+        let mut due = Vec::new();
+        for (path, note) in &self.pens {
+            let Some(wait) = note.wait(now) else {
+                continue;
+            };
+            if wait <= 0.0 || self.leaving.is_some() || self.pen.as_ref() != Some(path) {
+                due.push(path.clone());
+            } else {
+                next = Some(next.map_or(wait, |n| n.min(wait)));
+            }
+        }
+        for path in due {
+            self.save_pen(&path);
+        }
         next
     }
 
@@ -1059,7 +1122,9 @@ impl App {
             self.leaving = None;
             return;
         }
-        if self.leaving.is_some() && !self.notes.values().any(OpenNote::has_unsaved) {
+        let has_unsaved = self.notes.values().any(OpenNote::has_unsaved)
+            || self.pens.values().any(OpenPen::has_unsaved);
+        if self.leaving.is_some() && !has_unsaved {
             self.leave();
         }
     }
@@ -1099,6 +1164,9 @@ impl App {
         }
         let actions = view::draw(ui, self);
         self.cursor = None;
+        if !actions.is_empty() {
+            ctx.request_repaint(); // to show what they did
+        }
         for action in actions {
             self.execute(action, now);
         }
