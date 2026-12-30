@@ -19,6 +19,8 @@ const MAX_WIDTH: f32 = 900.0;
 const MIN_WIDTH: f32 = 1.0;
 /// Notches in a bent line that nobody sees, in points. Rounding every joint would double the work.
 const MAX_GAP: f32 = 0.3;
+/// Widths that differ less look the same, in points.
+const SAME_WIDTH: f32 = 0.1;
 /// Gap between two pages.
 const GAP: f32 = 12.0;
 /// Space below the last line of an endless page, in 1/100 mm.
@@ -384,14 +386,21 @@ fn draw_stroke(
         painter.add(Shape::line(way, Line::new(full, color)));
         return;
     }
-    // Piece by piece with round joints: one line would get spikes where the pen turns sharply.
-    for pair in points.windows(2) {
-        let width = (pair[0].1 + pair[1].1) / 2.0;
-        painter.line_segment([pair[0].0, pair[1].0], Line::new(width, color));
+    // In pieces of one width with round joints: a line gets spikes where the pen turns sharply.
+    let is_joint = |i: usize| gap(&points[i - 1..=i + 1]) > MAX_GAP;
+    let width_of = |i: usize| (points[i].1 + points[i + 1].1) / 2.0;
+    let mut start = 0;
+    for i in 1..points.len() {
+        let is_last = i + 1 == points.len();
+        if is_last || is_joint(i) || (width_of(i) - width_of(start)).abs() > SAME_WIDTH {
+            let way = points[start..=i].iter().map(|p| p.0).collect();
+            painter.add(Shape::line(way, Line::new(width_of(start), color)));
+            start = i;
+        }
     }
     for (i, &(place, width)) in points.iter().enumerate() {
         let is_end = i == 0 || i + 1 == points.len();
-        if width > 1.5 && (is_end || gap(&points[i - 1..=i + 1]) > MAX_GAP) {
+        if width > 1.5 && (is_end || is_joint(i)) {
             painter.circle_filled(place, width / 2.0, color);
         }
     }

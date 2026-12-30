@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use knowlify_core::ink::{
-    Background, Body, Changed, Clip, Id, InkError, Item, Media, NewPage, Notebook, Page, Picture,
-    Point, Rubber, Stroke, TextBox, Tool, Transform,
+    clean_shape, Background, Body, Changed, Clip, Id, InkError, Item, Media, NewPage, Notebook,
+    Page, Picture, Point, Rubber, Stroke, TextBox, Tool, Transform,
 };
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
 use knowlify_core::vault::{Deleted, ScanItem, Vault};
@@ -282,6 +282,13 @@ pub fn cut_stroke(stroke: PenStroke, step: EraserStep) -> Option<Vec<PenStroke>>
         ..stroke.clone()
     };
     Some(pieces.into_iter().map(piece).collect())
+}
+
+/// The clean line, circle, ellipse, triangle or rectangle that a stroke's `points` seem to mean; `None` if
+/// they are just writing.
+#[uniffi::export]
+pub fn clean_points(points: Vec<u8>) -> Option<Vec<u8>> {
+    clean_shape(&unpack(&points)).map(|clean| pack(&clean))
 }
 
 fn page_info(page: &Page) -> PageInfo {

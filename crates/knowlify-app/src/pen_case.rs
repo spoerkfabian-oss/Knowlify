@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Color32, Ui};
-use knowlify_core::ink::{Body, Id, Notebook, Place, Point, Rubber, Stroke, Tool};
+use knowlify_core::ink::{clean_shape, Body, Id, Notebook, Place, Point, Rubber, Stroke, Tool};
 
 use crate::app::Action;
 use crate::pen_view::ink_on_paper;
@@ -27,6 +27,11 @@ const ERASER_RADIUS: f32 = 200.0;
 
 /// How often a finished line is evened out: a mouse only knows whole pixels.
 const SMOOTHINGS: usize = 2;
+
+/// Holding the pen still at the end of a stroke for this long (seconds) makes a clean shape of it.
+const HOLD: f64 = 0.6;
+/// How far a pen held still may move, in 1/100 mm.
+const TREMBLE: i32 = 80;
 
 /// What the pointer does on the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +124,7 @@ impl PenCase {
                 page: page.clone(),
                 stroke,
                 began: now,
+                resting: None,
             }
         };
         match self.held {
@@ -149,6 +155,8 @@ pub enum Drawing {
         stroke: Stroke,
         /// When it began, in seconds.
         began: f64,
+        /// Where it rests and since when; `None` = it was held already, or has not moved yet.
+        resting: Option<(Point, f64)>,
     },
     /// The eraser.
     Rubber {
@@ -167,7 +175,18 @@ impl Drawing {
     /// The pointer moved.
     pub fn go_on(&mut self, page: Id, mut point: Point, note: &Notebook, now: f64) {
         match self {
-            Drawing::Ink { stroke, began, .. } => {
+            Drawing::Ink {
+                stroke,
+                began,
+                resting,
+                ..
+            } => {
+                let trembles = |(at, _): &(Point, f64)| {
+                    (at.x - point.x).abs().max((at.y - point.y).abs()) <= TREMBLE
+                };
+                if !resting.as_ref().is_some_and(trembles) {
+                    *resting = Some((point, now));
+                }
                 point.time = ((now - *began) * 1000.0) as i32;
                 let last = stroke.points.last();
                 if last.is_none_or(|last| (last.x, last.y) != (point.x, point.y)) {
@@ -199,6 +218,39 @@ impl Drawing {
         }
     }
 
+    /// The seconds until the pen was held still long enough; `None` = it is not held.
+    pub fn hold(&self, now: f64) -> Option<f64> {
+        match self {
+            Drawing::Ink { resting, .. } => resting.map(|(_, since)| since + HOLD - now),
+            Drawing::Rubber { .. } => None,
+        }
+    }
+
+    /// The pen was held still. If that makes a clean shape, the stroke goes into the note with it, so that
+    /// undo first brings back what the hand drew. If not, the drawing goes on.
+    pub fn snap(mut self, note: &mut Notebook, now: i64) -> Result<Option<Self>, String> {
+        if let Drawing::Ink {
+            page,
+            stroke,
+            resting,
+            ..
+        } = &mut self
+        {
+            *resting = None;
+            if let Some(points) = clean_shape(&stroke.points) {
+                let mut clean = stroke.clone();
+                clean.points = points;
+                let id = note.add_stroke(page, evened(stroke.clone()), now);
+                let id = id.map_err(|e| e.to_string())?;
+                let clean = vec![(id, vec![Body::Stroke(Arc::new(clean))])];
+                note.change(page, clean, Vec::new(), now)
+                    .map_err(|e| e.to_string())?;
+                return Ok(None);
+            }
+        }
+        Ok(Some(self))
+    }
+
     /// What is left of the stroke `item`; `None` = all of it.
     pub fn left_of(&self, page: &Id, item: &Id) -> Option<&[Stroke]> {
         match self {
@@ -211,13 +263,8 @@ impl Drawing {
     /// something.
     pub fn finish(self, note: &mut Notebook, now: i64) -> Result<bool, String> {
         match self {
-            Drawing::Ink {
-                page, mut stroke, ..
-            } => {
-                for _ in 0..SMOOTHINGS {
-                    smooth(&mut stroke.points);
-                }
-                note.add_stroke(&page, stroke, now)
+            Drawing::Ink { page, stroke, .. } => {
+                note.add_stroke(&page, evened(stroke), now)
                     .map_err(|e| e.to_string())?;
                 Ok(true)
             }
@@ -259,6 +306,14 @@ fn rub(note: &Notebook, page: &Id, way: Rubber, exact: bool, left: &mut HashMap<
             left.insert(item.id.clone(), if exact { after } else { Vec::new() });
         }
     }
+}
+
+/// The stroke as the note gets it.
+fn evened(mut stroke: Stroke) -> Stroke {
+    for _ in 0..SMOOTHINGS {
+        smooth(&mut stroke.points);
+    }
+    stroke
 }
 
 /// Evens out a line; its ends stay where they are.
@@ -383,6 +438,33 @@ mod tests {
         let points: Vec<_> = stroke.points.iter().map(|p| (p.x, p.y, p.time)).collect();
         // The corner is rounded twice, the ends stay.
         assert_eq!(points, [(0, 0, 0), (250, 150, 500), (400, 400, 500)]);
+    }
+
+    #[test]
+    fn a_line_held_at_its_end_becomes_straight() {
+        let mut note = Notebook::new().unwrap();
+        let page = note.pages()[0].id.clone();
+        let mut line = PenCase::default().start(page.clone(), point(0, 0), &note, 1.0);
+        assert_eq!(line.hold(9.0), None);
+        for (x, y, time) in [(2_000, 60, 1.2), (4_000, 0, 1.4), (4_050, 9, 1.7)] {
+            line.go_on(page.clone(), point(x, y), &note, time);
+        }
+        assert!(
+            (line.hold(1.5).unwrap() - 0.5).abs() < 1e-9,
+            "trembling counts as still"
+        );
+        assert!(line.snap(&mut note, 5).unwrap().is_none());
+        assert!(strokes(&note)[0].points.len() > 10);
+        note.undo();
+        assert_eq!(strokes(&note)[0].points.len(), 4, "what the hand drew");
+        note.undo();
+        assert!(strokes(&note).is_empty());
+        // Writing goes on after a rest.
+        let mut hook = PenCase::default().start(page.clone(), point(0, 0), &note, 1.0);
+        hook.go_on(page.clone(), point(2_000, 0), &note, 1.1);
+        hook.go_on(page.clone(), point(2_000, 2_000), &note, 1.2);
+        let hook = hook.snap(&mut note, 5).unwrap().unwrap();
+        assert_eq!(hook.hold(3.0), None, "asked only once");
     }
 
     #[test]

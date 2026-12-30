@@ -221,6 +221,21 @@ class WritingTest {
     }
 
     @Test
+    fun aLineHeldAtItsEndBecomesStraight() = onNewPage(ownFolder()) { pen ->
+        // Down and along, but not up: the pen rests.
+        drag(pen, STYLUS, 100f to 300f, 700f to 330f, end = MotionEvent.ACTION_MOVE)
+        waitForStrokes(pen, 1)
+        val points = pen.sheet.items.single().data.filePoints().toList()
+        assertEquals("level", 1, points.map { it.y }.distinct().size)
+        picture("straight")
+        act { pen.undo() }
+        val drawn = pen.sheet.items.single().data.filePoints().toList()
+        assertTrue("what the hand drew", drawn.map { it.y }.distinct().size > 5)
+        act { pen.undo() }
+        assertEquals(0, strokes(pen))
+    }
+
+    @Test
     fun aLoopChoosesMovesAndChangesStrokes() = onNewPage(ownFolder()) { pen ->
         var isChosen = false
         fun first() = pen.sheet.items.first()

@@ -1170,6 +1170,9 @@ impl App {
         for action in actions {
             self.execute(action, now);
         }
+        if let Some(wait) = self.hold_pen(now) {
+            ctx.request_repaint_after(Duration::from_secs_f64(wait));
+        }
         if let Some(wait) = self.autosave(now) {
             ctx.request_repaint_after(Duration::from_secs_f64(wait));
         }

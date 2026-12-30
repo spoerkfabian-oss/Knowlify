@@ -113,6 +113,24 @@ impl App {
         }
     }
 
+    /// Makes a clean shape if the pen is held still. Returns the seconds until that has to be asked again.
+    pub(super) fn hold_pen(&mut self, now: f64) -> Option<f64> {
+        let wait = self.drawing.as_ref()?.hold(now)?;
+        if wait > 0.0 {
+            return Some(wait);
+        }
+        let open = self.pens.get_mut(self.pen.as_ref()?)?;
+        match self.drawing.take()?.snap(&mut open.note, milliseconds()) {
+            Ok(Some(drawing)) => self.drawing = Some(drawing),
+            Ok(None) => {
+                open.edited(now);
+                self.ctx.request_repaint();
+            }
+            Err(e) => self.notice = Some(format!("This was not written: {e}")),
+        }
+        None
+    }
+
     /// Undo or redo on the shown pen note.
     pub(super) fn step_pen(&mut self, now: f64, redo: bool) {
         self.drawing = None;

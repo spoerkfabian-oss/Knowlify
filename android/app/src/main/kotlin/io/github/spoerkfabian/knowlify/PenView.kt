@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.RectF
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -25,6 +26,7 @@ import io.github.spoerkfabian.knowlify.core.PageChange
 import io.github.spoerkfabian.knowlify.core.PageText
 import io.github.spoerkfabian.knowlify.core.PenNote
 import io.github.spoerkfabian.knowlify.core.PenStroke
+import io.github.spoerkfabian.knowlify.core.cleanPoints
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -41,6 +43,10 @@ private const val TAP_MS = 350L
 /** Where new text is put; its right border is this far from the page's, in page units. */
 private const val TEXT_MARGIN = 40f
 private const val MAX_ZOOM = 6f
+
+/** Holding the pen still for this long makes a clean shape; so far it may tremble. */
+private const val HOLD_MS = 600L
+private const val TREMBLE_DP = 4f
 
 private val DARK_DESK = Color.rgb(0x0B, 0x0B, 0x0D)
 private val LIGHT_DESK = Color.rgb(0xE6, 0xE7, 0xEA)
@@ -126,6 +132,9 @@ class PenView(
     /** The pen's pointer while it touches the screen. */
     private var penPointer: Int? = null
 
+    /** The pen's pointer that has made a clean shape and still rests on the screen. */
+    private var donePen: Int? = null
+
     /** What it does there. */
     private var role = Role.MOVE_PAGE
     private var writing: Writing? = null
@@ -137,7 +146,13 @@ class PenView(
         val data: PenStroke,
         val log: PointLog,
         val start: Long,
-    )
+    ) {
+        /** Where the pen rests, in pixels. */
+        val resting = PointF(Float.NaN, Float.NaN)
+    }
+
+    /** The pen was held still at the end of a stroke. */
+    private val held = Runnable { makeClean() }
 
     /** Strokes the note has already, but which the fast layer still draws. */
     private val arriving = mutableMapOf<InProgressStrokeId, Written>()
@@ -265,9 +280,14 @@ class PenView(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         predictor.record(event)
         val action = standardAction(event.actionMasked)
-        if (action == MotionEvent.ACTION_DOWN) palm.firstTouch()
+        if (action == MotionEvent.ACTION_DOWN) {
+            palm.firstTouch()
+            donePen = null
+        }
         val pointers = (0 until event.pointerCount).map(event::getPointerId)
-        palm.touching(pointers, event.eventTime, penDown = penPointer != null)
+        val isDone = donePen in pointers
+        if (isDone) palm.penSeen(event.eventTime)
+        palm.touching(pointers, event.eventTime, penDown = penPointer != null || isDone)
         if (isForTaps) lookForTap(event, action) else tap = null
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(event)
@@ -279,7 +299,9 @@ class PenView(
             }
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
-            palm.lifted(event.getPointerId(event.actionIndex))
+            val lifted = event.getPointerId(event.actionIndex)
+            palm.lifted(lifted)
+            if (lifted == donePen) donePen = null
         }
         return true
     }
@@ -429,12 +451,37 @@ class PenView(
     private fun write(event: MotionEvent, index: Int) {
         val writing = writing ?: return
         log(event, index)
+        awaitRest(writing, event.getX(index), event.getY(index))
         val predicted = predictor.predict()
         try {
             wet.addToStroke(event, event.getPointerId(index), writing.id, predicted)
         } finally {
             predicted?.recycle()
         }
+    }
+
+    /** Asks for a clean shape once the pen has not moved from [x], [y] for a while. */
+    private fun awaitRest(writing: Writing, x: Float, y: Float) {
+        // Not a number at the beginning, so this must not be turned around.
+        val trembles = hypot(x - writing.resting.x, y - writing.resting.y) <= TREMBLE_DP * resources.displayMetrics.density
+        if (trembles) return
+        writing.resting.set(x, y)
+        removeCallbacks(held)
+        postDelayed(held, HOLD_MS)
+    }
+
+    /** Puts a clean line or shape in the place of the stroke being written, if it looks like one. */
+    private fun makeClean() {
+        val writing = writing ?: return
+        val drawn = writing.log.toByteArray()
+        val clean = cleanPoints(drawn) ?: return
+        donePen = penPointer
+        endPen(null, canceled = true)
+        // Undo first brings back what the hand drew.
+        val kept = sheet.add(writing.data.copy(points = drawn))
+        sheet.replace(mapOf(kept to listOf(kept.data.copy(points = clean))))
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        changed()
     }
 
     private fun up(event: MotionEvent) {
@@ -453,6 +500,7 @@ class PenView(
         if (event != null && !canceled) log(event, event.findPointerIndex(pointer))
         penPointer = null
         writing = null
+        removeCallbacks(held)
         if (event != null) palm.penSeen(event.eventTime)
         when {
             written != null && event != null && !canceled -> {

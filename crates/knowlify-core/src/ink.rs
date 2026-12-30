@@ -8,6 +8,7 @@ mod file;
 mod model;
 mod notebook;
 mod select;
+mod shape;
 
 pub use edit::{Place, Rubber, Transform};
 pub use file::MAX_FILE_MEGABYTES;
@@ -17,6 +18,7 @@ pub use model::{
 };
 pub use notebook::{Changed, NewPage, Notebook};
 pub use select::Clip;
+pub use shape::clean_shape;
 
 #[cfg(test)]
 mod tests;

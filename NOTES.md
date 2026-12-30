@@ -132,6 +132,8 @@
 
 ## History
 
+- 2026-12-30: holding the pen still for 0.6 s at the end of a stroke makes a clean shape (`ink/shape.rs`, tablet and PC). It is
+  an ordinary stroke in the file; undo first brings back the drawn one. Things under 10 mm stay writing.
 - 2026-12-30: tablet: share a note as PDF. White paper, strokes stay sharp lines; an endless page is cut between two
   ruled lines. Android keeps the whole PDF in memory, so pictures share 256 MB and get smaller when there are many
   (up to about 270); inserted PDF pages become pictures.
