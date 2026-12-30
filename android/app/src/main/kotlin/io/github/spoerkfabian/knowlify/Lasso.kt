@@ -50,11 +50,7 @@ private class Selection(val page: SheetPage, wanted: Collection<String>) {
         canTurn = texts.isEmpty()
         for (stroke in strokes) stroke.box?.let { frame.union(RectF(it.xMin, it.yMin, it.xMax, it.yMax)) }
         for (text in texts) frame.union(text.frame)
-        for (picture in pictures) {
-            val place = placeOf(picture, page)
-            Matrix().apply { setRotate(picture.angle / 100f, place.centerX(), place.centerY()) }.mapRect(place)
-            frame.union(place)
-        }
+        for (picture in pictures) frame.union(coveredBy(picture, page))
         frame.inset(-FRAME_SPACE, -FRAME_SPACE)
     }
 }

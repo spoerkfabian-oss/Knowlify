@@ -11,7 +11,7 @@ import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
 /** The highest pressure in a file. */
-private const val FULL_PRESSURE = 1000f
+const val FULL_PRESSURE = 1000f
 
 /** Bytes of a point: x, y, pressure and time. */
 private const val POINT_BYTES = 16

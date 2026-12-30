@@ -92,6 +92,8 @@
     <string name="undo">Undo</string>
     <string name="redo">Redo</string>
     <string name="color">Color %1$d</string>
+    <string name="share_pdf">Share as PDF</string>
+    <string name="making_pdf">Making the PDF…</string>
     <string name="dark">Dark paper</string>
     <string name="all_notes">All notes</string>
     <string name="no_folder">Not in a folder</string>

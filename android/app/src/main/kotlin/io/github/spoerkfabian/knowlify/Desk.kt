@@ -14,6 +14,7 @@ import io.github.spoerkfabian.knowlify.core.PageChange
 import io.github.spoerkfabian.knowlify.core.PenNote
 import io.github.spoerkfabian.knowlify.core.Problem
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -91,6 +92,14 @@ class Desk(
 
     /** The notes in the bin while it is shown instead of the list. */
     var bin: List<DeletedNote>? by mutableStateOf(null)
+        private set
+
+    /** A PDF is being made, which may take a while. */
+    var isMakingPdf by mutableStateOf(false)
+        private set
+
+    /** A finished PDF that waits for the user to choose where it goes. */
+    var pdf: File? by mutableStateOf(null)
         private set
 
     /** The page about the user's other devices is shown instead of the list. */
@@ -283,6 +292,31 @@ class Desk(
         note.redraw()
         changed()
         done()
+    }
+
+    /** Makes a PDF of the open note or else of the one at [path], see [pdf]. */
+    fun exportPdf(path: String, title: String) = work {
+        val folder = folder ?: return@work
+        val shown = open?.note
+        isMakingPdf = true
+        try {
+            pdf = withContext(drawing) {
+                val file = sharedFile(cache, "$title.pdf")
+                writePdf(shown ?: folder.openPenNote(path), cache, file)
+                file
+            }
+        } catch (e: IOException) {
+            throw InsertProblem("The PDF could not be written: ${e.message}")
+        } catch (_: OutOfMemoryError) {
+            throw InsertProblem("There is not enough memory for this PDF.")
+        } finally {
+            isMakingPdf = false
+        }
+    }
+
+    /** The finished PDF was handed on. */
+    fun pdfShared() {
+        pdf = null
     }
 
     /** The user has read the message. */

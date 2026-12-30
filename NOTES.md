@@ -132,6 +132,9 @@
 
 ## History
 
+- 2026-12-30: tablet: share a note as PDF. White paper, strokes stay sharp lines; an endless page is cut between two
+  ruled lines. Android keeps the whole PDF in memory, so pictures share 256 MB and get smaller when there are many
+  (up to about 270); inserted PDF pages become pictures.
 - 2026-12-30: writing on pen notes on the PC. `Vault::save_pen` is now the one way to save a pen note, for PC and
   tablet: it merges with a changed file instead of asking.
 - 2026-12-27: sync in the same Wi-Fi (phase T4), on PC and tablet. The review found two ways to move notes into

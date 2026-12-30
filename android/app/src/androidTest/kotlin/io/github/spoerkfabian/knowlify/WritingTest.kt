@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -348,6 +350,44 @@ class WritingTest {
         waitUntil { desk.open != null }
         act { assertEquals(4, checkNotNull(desk.open).sheet.pages.size) }
         closeNote()
+    }
+
+    @Test
+    fun aNoteBecomesAPdf() = onNewPage(ownFolder()) { pen ->
+        // On an endless page, one line at the top and a marker far down.
+        fun line(y: Int, marker: Boolean): PenStroke {
+            val log = PointLog(1f)
+            for (step in 0..10) log.add(3000f + step * 1000, y.toFloat(), 1f, step * 10L)
+            val page = pen.sheet.pages.first().id
+            val color = if (marker) 0x70FFC107 else 0xFF1E5BD0.toInt()
+            return PenStroke("", page, 0, marker, color, 300u, log.toByteArray())
+        }
+        act {
+            pen.change { add(line(5000, false), 1); add(line(40_000, true), 2); undo(); redo() }
+        }
+        // Not through the window, which would hand it to another app.
+        val cache = instrumentation.targetContext.cacheDir
+        val pdf = sharedFile(cache, "Test.pdf")
+        writePdf(checkNotNull(desk.open).note, cache, pdf)
+        PdfRenderer(ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { file ->
+            assertEquals(2, file.pageCount)
+            // Two pixels for a point of the PDF; 1/100 mm on the first page.
+            fun colorAt(index: Int, x: Int, y: Int): Int = file.openPage(index).use { page ->
+                assertEquals(595, page.width)
+                val picture = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
+                picture.eraseColor(Color.WHITE)
+                page.render(picture, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                save(picture, "sheet$index")
+                picture.getPixel(x * 144 / 2540, y * 144 / 2540)
+            }
+            val ink = colorAt(0, 8000, 5000)
+            assertTrue("ink", Color.blue(ink) > 180 && Color.red(ink) < 90)
+            // Lines are 840 apart, so a sheet has 35 of them.
+            val marked = colorAt(1, 8000, 40_000 - 35 * 840)
+            val line = colorAt(1, 100, 65 * 840 - 35 * 840)
+            assertTrue("lines down to the end", Color.red(line) < 250)
+            assertTrue("marker", Color.red(marked) > 240 && Color.blue(marked) in 100..200)
+        }
     }
 
     /** Waits until the screen shows something; it is looked at from the test's own thread. */

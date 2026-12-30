@@ -18,7 +18,7 @@ private const val PAGE_GAP = 16f
 
 /** Free space below the writing on a page without a fixed height, and its least height. */
 private const val ENDLESS_REST = 700f
-private const val ENDLESS_HEIGHT = 1414f
+const val ENDLESS_HEIGHT = 1414f
 
 private val ORDER = compareBy<Written>({ it.data.at }, { it.data.id })
 
@@ -71,6 +71,12 @@ class SheetPage(val info: PageInfo) {
 
     private val fixedHeight = info.height?.let { it.toFloat() / fileUnits }
 
+    val isEndless: Boolean get() = fixedHeight == null
+
+    /** Down to where something is on the page. */
+    var usedHeight = 0f
+        private set
+
     /** Where the page begins below the first one's top. */
     var top = 0f
         private set
@@ -80,12 +86,13 @@ class SheetPage(val info: PageInfo) {
     fun place(top: Float) {
         this.top = top
         val textEnd = texts.maxOfOrNull { it.bottom } ?: 0f
+        val pictureEnd = pictures.maxOfOrNull { coveredBy(it, this).bottom } ?: 0f
+        val inkEnd = strokes.maxOfOrNull { it.bottom } ?: 0f
+        usedHeight = maxOf(textEnd, pictureEnd, inkEnd)
         height = if (fixedHeight != null) {
             maxOf(fixedHeight, textEnd)
         } else {
-            val pictureEnd = pictures.maxOfOrNull { (it.y + it.height.toInt()) / fileUnits } ?: 0f
-            val inkEnd = strokes.maxOfOrNull { it.bottom } ?: 0f
-            maxOf(ENDLESS_HEIGHT, maxOf(textEnd, pictureEnd, inkEnd) + ENDLESS_REST)
+            maxOf(ENDLESS_HEIGHT, usedHeight + ENDLESS_REST)
         }
     }
 }

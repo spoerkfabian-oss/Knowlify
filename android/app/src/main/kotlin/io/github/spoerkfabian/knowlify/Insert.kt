@@ -30,7 +30,7 @@ class NewPicture(val data: ByteArray, val width: Int, val height: Int)
 /** A PDF and the sizes of its pages. */
 class NewPdf(val data: ByteArray, val pages: List<PageSize>)
 
-/** Something could not be inserted; the message is for the user. */
+/** Something could not be inserted or shared; the message is for the user. */
 class InsertProblem(message: String) : Exception(message)
 
 /**

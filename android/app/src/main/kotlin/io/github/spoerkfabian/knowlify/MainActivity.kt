@@ -6,8 +6,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -18,7 +20,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.edit
+import androidx.lifecycle.withResumed
 
 private const val DARK = "dark"
 
@@ -73,6 +77,17 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Screen(dark: Boolean, onDark: (Boolean) -> Unit) {
         val open = desk.open
+        val pdf = desk.pdf
+        LaunchedEffect(pdf) {
+            // Android opens nothing while the app is in the background, so the PDF waits for the user.
+            if (pdf != null) withResumed {
+                desk.pdfShared()
+                sharePdf(this@MainActivity, pdf)
+            }
+        }
+        if (desk.isMakingPdf) {
+            AlertDialog({}, confirmButton = {}, text = { Text(stringResource(R.string.making_pdf)) })
+        }
         when {
             open != null -> key(open) { NoteScreen(desk, open, case, dark, onDark) }
             desk.isReady -> NoteListScreen(desk, dark, onDark)

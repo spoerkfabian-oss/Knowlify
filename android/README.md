@@ -24,6 +24,7 @@ The test version is called "Knowlify (test)" and installs beside the later app.
 | `PenInput.kt` | Rules: only the pen writes, fingers move the page, the pen's button erases |
 | `PenView.kt` | Turns touches into strokes and draws the pages |
 | `Eraser.kt`, `Lasso.kt` | Erasing (whole strokes or only what is touched); choosing, moving, turning, scaling, changing and copying strokes, text and pictures |
+| `PdfExport.kt` | A note as PDF, handed to another app |
 | `PageArt.kt`, `PaperColor.kt`, `Images.kt` | Paper, typed text, pictures and PDF pages |
 
 Build (needs JDK 21, Gradle 8.14, the Android SDK 36 with an NDK, `ANDROID_HOME` set, `cargo-ndk` and the

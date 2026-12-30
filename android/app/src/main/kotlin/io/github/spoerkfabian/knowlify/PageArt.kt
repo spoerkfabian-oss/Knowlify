@@ -2,6 +2,7 @@ package io.github.spoerkfabian.knowlify
 
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -84,16 +85,25 @@ class TextBlock(val info: PageText, fileUnits: Float) {
 fun isDark(page: SheetPage, darkPaper: Boolean): Boolean = darkPaper && !page.isPrinted
 
 /** Draws the paper of [page] and its lines between [from] and [to]. All in page units. */
-fun drawPaper(canvas: Canvas, page: SheetPage, darkPaper: Boolean, from: Float, to: Float, scale: Float) {
+fun drawPaper(
+    canvas: Canvas,
+    page: SheetPage,
+    darkPaper: Boolean,
+    from: Float,
+    to: Float,
+    scale: Float,
+    /** The end of the paper. */
+    bottom: Float = page.height,
+) {
     val dark = isDark(page, darkPaper)
     val paint = Paint()
     paint.color = if (dark) DARK_PAPER else Color.WHITE
-    canvas.drawRect(0f, 0f, PAGE_WIDTH, page.height, paint)
+    canvas.drawRect(0f, 0f, PAGE_WIDTH, bottom, paint)
     val step = page.spacing
     if (step * scale < LEAST_SPACING_PX) return
     paint.color = if (dark) DARK_LINE else LIGHT_LINE
     paint.strokeWidth = 1 / scale
-    val end = minOf(to, page.height)
+    val end = minOf(to, bottom)
     val rows = generateSequence(maxOf(1f, (from / step).toInt().toFloat()) * step) { it + step }.takeWhile { it < end }
     val columns = generateSequence(step) { it + step }.takeWhile { it < PAGE_WIDTH }
     if (page.paper == "ruled" || page.paper == "grid") {
@@ -117,6 +127,13 @@ fun placeOf(picture: PagePicture, page: SheetPage): RectF {
         left + picture.width.toFloat() / page.fileUnits,
         top + picture.height.toFloat() / page.fileUnits,
     )
+}
+
+/** What [picture] covers on [page] once it is turned. */
+fun coveredBy(picture: PagePicture, page: SheetPage): RectF {
+    val place = placeOf(picture, page)
+    Matrix().apply { setRotate(picture.angle / 100f, place.centerX(), place.centerY()) }.mapRect(place)
+    return place
 }
 
 /** Draws [picture] at [place]; a frame stands in for it while [image] is not there. */
