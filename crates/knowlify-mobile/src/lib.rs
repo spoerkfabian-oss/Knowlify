@@ -86,6 +86,10 @@ pub struct PageInfo {
     pub paper: String,
     /// Distance between lines or dots, 0 = none.
     pub spacing: u32,
+    /// Own colour of the paper as ARGB.
+    pub paper_color: Option<i32>,
+    /// Whether that colour is a dark one.
+    pub is_dark_paper: bool,
     /// Typed text on the page.
     pub texts: Vec<PageText>,
     /// Pictures and PDF pages, from bottom to top.
@@ -298,6 +302,8 @@ fn page_info(page: &Page) -> PageInfo {
         height: page.height,
         paper: page.background.kind.clone(),
         spacing: page.background.spacing.unwrap_or(0),
+        paper_color: page.background.color.map(argb),
+        is_dark_paper: page.background.is_dark() == Some(true),
         texts: Vec::new(),
         pictures: Vec::new(),
     };
@@ -879,12 +885,14 @@ impl PenNote {
         self.edit_pages(|note| Ok(note.delete_page(&page)))
     }
 
-    /// Gives pages another paper: `blank`, `ruled`, `grid` or `dots`, `spacing` in 1/100 mm.
+    /// Gives pages another paper: `blank`, `ruled`, `grid` or `dots`, `spacing` in 1/100 mm, `color`
+    /// as ARGB (none = white, or dark while the app is dark).
     pub fn set_paper(
         &self,
         pages: Vec<String>,
         paper: String,
         spacing: u32,
+        color: Option<i32>,
     ) -> Result<PageChange, Problem> {
         let pages = ids_of(pages)?;
         let paper = if paper == "blank" {
@@ -892,6 +900,10 @@ impl PenNote {
         } else {
             Background::new(&paper, spacing)
         };
+        let paper = paper.with_color(color.map(|color| {
+            let [a, r, g, b] = color.to_be_bytes();
+            [r, g, b, a]
+        }));
         self.edit_pages(|note| Ok(note.set_paper(&pages, &paper)))
     }
 
@@ -1169,9 +1181,16 @@ mod tests {
         }
         note.delete_page(third).unwrap();
         assert_eq!(order(), [0, 1, 3]);
-        note.set_paper(vec![first.id.clone()], "dots".into(), 500)
-            .unwrap();
-        assert_eq!(note.pages()[0].paper, "dots");
+        note.set_paper(
+            vec![first.id.clone()],
+            "dots".into(),
+            500,
+            Some(0xFF1F_3D32_u32 as i32),
+        )
+        .unwrap();
+        let paper = &note.pages()[0];
+        assert_eq!((&*paper.paper, paper.is_dark_paper), ("dots", true));
+        assert_eq!(paper.paper_color, Some(0xFF1F_3D32_u32 as i32));
 
         let mut text = PageText {
             id: String::new(),

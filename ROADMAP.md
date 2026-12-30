@@ -103,13 +103,13 @@ edits the same notes. Both use `knowlify-core`.
 The owner wants all of them except audio (decided on 2026-12-23). Order: what is used daily comes first. Knowlify's own words
 and icons, not Samsung's.
 
-Block A was finished on 2026-12-27, except coloured paper (moved to block B). Sync (T4) was built the same day. Next: block B.
+Block A was finished on 2026-12-27. Sync (T4) was built the same day. Next: block B.
 
 | Area | Works (tablet) | Block B – more tools | Block C – big or unclear |
 |---|---|---|---|
 | Pens | pressure pen, marker, 3 widths, any colour, favourite pens, held lines and shapes snap (line, circle, ellipse, triangle, rectangle), eraser (whole strokes, exact, marker only), pen button erases, lasso for strokes, text and pictures (move, scale, turn, duplicate, recolour, delete, copy to another page or note) | fountain pen, calligraphy, pencil with tilt, ballpoint, mosaic pen, pipette, laser pointer | |
 | Shapes, text | text typed on the page in 3 sizes, check lists | bold/italic/lists, writing pad with magnifier, straighten lines | handwriting to text, solving sums |
-| Pages, PDF | add, move, delete pages; paper (blank, lines, squares, dots; 3 distances); insert pictures and PDFs, writing on them | coloured paper, tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
+| Pages, PDF | add, move, delete pages; paper (blank, lines, squares, dots; 3 distances, 9 colours); insert pictures and PDFs, writing on them | tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
 | Notes | tiles, folders (make, rename, delete), search in titles, dark mode, rename, move, delete with a 30-day bin, pin, reading mode, share as PDF | tags, folder colours, sorting, export as picture and text | search in handwriting, lock with password, export to Word and PowerPoint |
 | Devices | sync in the same Wi-Fi with other tablets and computers | | |
 

@@ -274,7 +274,9 @@ fn pen_note(
         changes,
         actions,
     );
+    // The ink as it looks on the paper; most notes have only one kind.
     let dark = ui.visuals().dark_mode;
+    let dark = (open.note.pages().first()).map_or(dark, |page| pen_view::is_dark(page, dark));
     pen_case::toolbar(ui, &app.pen_case, dark, actions);
     if let Some(problem) = &open.problem {
         let again = [("Try again", Action::Save)];

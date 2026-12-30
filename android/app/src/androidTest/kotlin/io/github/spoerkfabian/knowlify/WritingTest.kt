@@ -338,7 +338,7 @@ class WritingTest {
             insert { it.insertPdf(first, pdf.data, pdf.pages, 1) }
             assertEquals(listOf(false, true, true, true), pen.sheet.pages.map { it.isPrinted })
             act {
-                pen.change { setPaper(listOf(first), "grid", 500u) }
+                pen.change { setPaper(listOf(first), "grid", 500u, 0xFFFFF1A8.toInt()) }
                 pen.change { insertPage(first, 1) }
                 pen.change { deletePage(pen.sheet.pages[2].id) }
             }
@@ -380,28 +380,39 @@ class WritingTest {
         act {
             pen.change { add(line(5000, false), 1); add(line(40_000, true), 2); undo(); redo() }
         }
+        // Two pixels for a point of the PDF; 1/100 mm on the first page.
+        fun colorAt(file: PdfRenderer, index: Int, x: Int, y: Int): Int = file.openPage(index).use { page ->
+            assertEquals(595, page.width)
+            val picture = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
+            picture.eraseColor(Color.WHITE)
+            page.render(picture, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            save(picture, "sheet$index")
+            picture.getPixel(x * 144 / 2540, y * 144 / 2540)
+        }
         // Not through the window, which would hand it to another app.
         val cache = instrumentation.targetContext.cacheDir
         val pdf = sharedFile(cache, "Test.pdf")
         writePdf(checkNotNull(desk.open).note, cache, pdf)
         PdfRenderer(ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { file ->
             assertEquals(2, file.pageCount)
-            // Two pixels for a point of the PDF; 1/100 mm on the first page.
-            fun colorAt(index: Int, x: Int, y: Int): Int = file.openPage(index).use { page ->
-                assertEquals(595, page.width)
-                val picture = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
-                picture.eraseColor(Color.WHITE)
-                page.render(picture, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                save(picture, "sheet$index")
-                picture.getPixel(x * 144 / 2540, y * 144 / 2540)
-            }
-            val ink = colorAt(0, 8000, 5000)
+            val ink = colorAt(file, 0, 8000, 5000)
             assertTrue("ink", Color.blue(ink) > 180 && Color.red(ink) < 90)
             // Lines are 840 apart, so a sheet has 35 of them.
-            val marked = colorAt(1, 8000, 40_000 - 35 * 840)
-            val line = colorAt(1, 100, 65 * 840 - 35 * 840)
+            val marked = colorAt(file, 1, 8000, 40_000 - 35 * 840)
+            val line = colorAt(file, 1, 100, 65 * 840 - 35 * 840)
             assertTrue("lines down to the end", Color.red(line) < 250)
             assertTrue("marker", Color.red(marked) > 240 && Color.blue(marked) in 100..200)
+        }
+        // Black ink on a blackboard is shown light, in the PDF as well.
+        act {
+            val page = pen.sheet.pages.first().id
+            pen.change { setPaper(listOf(page), "blank", 0u, 0xFF1F3D32.toInt()) }
+            pen.sheet.add(line(8000, false).copy(color = Color.BLACK))
+        }
+        writePdf(checkNotNull(desk.open).note, cache, pdf)
+        PdfRenderer(ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { file ->
+            assertEquals(0xFF1F3D32.toInt(), colorAt(file, 0, 8000, 10_000))
+            assertTrue("ink", Color.red(colorAt(file, 0, 8000, 8000)) > 200)
         }
     }
 

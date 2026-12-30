@@ -55,6 +55,14 @@ pub struct Background {
     /// Distance between lines or dots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spacing: Option<u32>,
+    /// Colour of the paper (red, green, blue, alpha); `None` = white, or dark while the app is dark.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "write_paper_color",
+        deserialize_with = "read_paper_color"
+    )]
+    pub color: Option<[u8; 4]>,
     /// Grows with each change; missing = never changed.
     #[serde(default, skip_serializing_if = "is_unchanged")]
     pub(super) rev: u64,
@@ -72,6 +80,7 @@ impl Background {
         Background {
             kind: "ruled".to_owned(),
             spacing: Some(840),
+            color: None,
             rev: 0,
             extra: Extra::new(),
         }
@@ -82,6 +91,7 @@ impl Background {
         Background {
             kind: "blank".to_owned(),
             spacing: None,
+            color: None,
             rev: 0,
             extra: Extra::new(),
         }
@@ -92,9 +102,23 @@ impl Background {
         Background {
             kind: kind.to_owned(),
             spacing: Some(spacing),
+            color: None,
             rev: 0,
             extra: Extra::new(),
         }
+    }
+
+    /// The same paper in this colour.
+    pub fn with_color(self, color: Option<[u8; 4]>) -> Self {
+        Background { color, ..self }
+    }
+
+    /// Whether dark ink could not be read on the paper's own colour; `None` = it has none.
+    pub fn is_dark(&self) -> Option<bool> {
+        self.color.map(|[r, g, b, _]| {
+            let light = 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b);
+            light < 110_000
+        })
     }
 }
 
@@ -279,6 +303,16 @@ fn write_color<S: Serializer>(color: &[u8; 4], to: S) -> Result<S::Ok, S::Error>
 
 fn read_color<'de, D: Deserializer<'de>>(from: D) -> Result<[u8; 4], D::Error> {
     parse_color(&String::deserialize(from)?).map_err(D::Error::custom)
+}
+
+fn write_paper_color<S: Serializer>(color: &Option<[u8; 4]>, to: S) -> Result<S::Ok, S::Error> {
+    color.map(color_text).serialize(to)
+}
+
+fn read_paper_color<'de, D: Deserializer<'de>>(from: D) -> Result<Option<[u8; 4]>, D::Error> {
+    let text = Option::<String>::deserialize(from)?;
+    let color = text.map(|text| parse_color(&text)).transpose();
+    color.map_err(D::Error::custom)
 }
 
 /// What a stroke was written with.

@@ -83,7 +83,7 @@ One ZIP file per note, version 1:
   equal, kept beats erased. Both devices get the same bytes.
 - Pages are sorted by `pos`; new numbers leave gaps, so a page put in between changes no other. Deleted pages
   stay in the file. When merging, one that the other side wrote on comes back.
-- `background` has `kind` (`blank`, `ruled`, `grid`, `dots`), `spacing` and a `rev` of its own: the newest paper wins.
+- `background` has `kind` (`blank`, `ruled`, `grid`, `dots`), `spacing`, `color` (`rrggbbaa`; none = white, or dark while the app is dark) and a `rev` of its own: the newest paper wins.
 - Limits: 128 MiB per JSON part and 1 GiB in all when unpacked, 256 MiB for the file. A note beyond them is
   not saved either, so whatever was saved can be opened.
 - Unknown fields, items and parts are kept. A higher `version`, or anything in `needs`, means that the

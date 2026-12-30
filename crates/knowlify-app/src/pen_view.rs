@@ -222,10 +222,31 @@ fn page_height(ui: &Ui, page: &Page, scale: f32) -> f32 {
         .min(longest)
 }
 
-/// Whether `page` is drawn dark. A PDF stays white, and dark ink on it must stay dark.
-pub fn is_dark(page: &Page, dark_mode: bool) -> bool {
+/// Whether `page` shows a PDF. It stays white, and dark ink on it must stay dark.
+fn is_printed(page: &Page) -> bool {
     let pdf = |i: &Item| matches!(&i.body, Body::Picture(p) if p.page.is_some());
-    dark_mode && !page.items().any(pdf)
+    page.items().any(pdf)
+}
+
+/// Whether `page` is drawn dark. Paper with a colour of its own keeps it in light and dark mode.
+pub fn is_dark(page: &Page, dark_mode: bool) -> bool {
+    page.background.is_dark().unwrap_or(dark_mode) && !is_printed(page)
+}
+
+/// The colours of the paper and of its lines.
+fn paper_colors(page: &Page, dark: bool) -> (Color32, Color32) {
+    match page.background.color {
+        Some([r, g, b, _]) if !is_printed(page) => {
+            let line = if dark {
+                Color32::from_white_alpha(45)
+            } else {
+                Color32::from_black_alpha(40)
+            };
+            (Color32::from_rgb(r, g, b), line)
+        }
+        _ if dark => (Color32::from_gray(35), Color32::from_gray(58)),
+        _ => (Color32::WHITE, Color32::from_gray(218)),
+    }
 }
 
 fn draw_page(
@@ -276,16 +297,9 @@ pub fn draw_ground(
 ) {
     let dark = is_dark(page, ui.visuals().dark_mode);
     let painter = ui.painter_at(place.intersect(ui.clip_rect()));
-    painter.rect_filled(
-        place,
-        0.0,
-        if dark {
-            Color32::from_gray(35)
-        } else {
-            Color32::WHITE
-        },
-    );
-    draw_paper(&painter, page, place, scale, dark);
+    let (paper, line) = paper_colors(page, dark);
+    painter.rect_filled(place, 0.0, paper);
+    draw_paper(&painter, page, place, scale, line);
     for item in page.items() {
         if let Body::Picture(picture) = &item.body {
             draw_picture(&painter, picture, place.min, scale, &mut get);
@@ -304,12 +318,12 @@ pub fn draw_texts(ui: &Ui, page: &Page, place: Rect, scale: f32) {
     }
 }
 
-fn draw_paper(painter: &egui::Painter, page: &Page, place: Rect, scale: f32, dark: bool) {
+fn draw_paper(painter: &egui::Painter, page: &Page, place: Rect, scale: f32, color: Color32) {
     let step = page.background.spacing.unwrap_or(0) as f32 * scale;
     if step < 3.0 {
         return; // nothing to draw, or only a gray area
     }
-    let line = Line::new(1.0, Color32::from_gray(if dark { 58 } else { 218 }));
+    let line = Line::new(1.0, color);
     let visible = painter.clip_rect();
     let steps = |from: f32, seen: egui::Rangef| {
         let first = ((seen.min - from) / step).ceil().max(1.0) as u32;
@@ -528,6 +542,21 @@ pub fn ink_on_paper([r, g, b, a]: [u8; 4], dark: bool) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use knowlify_core::ink::{Background, Notebook};
+
+    #[test]
+    fn coloured_paper_keeps_its_colour_in_dark_mode() {
+        let mut note = Notebook::new().unwrap();
+        let id = note.pages()[0].id.clone();
+        for (color, dark) in [([255, 240, 200, 255], false), ([31, 61, 50, 255], true)] {
+            let paper = Background::ruled().with_color(Some(color));
+            note.set_paper(std::slice::from_ref(&id), &paper).unwrap();
+            let page = &note.pages()[0];
+            assert_eq!([is_dark(page, false), is_dark(page, true)], [dark; 2]);
+            let [r, g, b, _] = color;
+            assert_eq!(paper_colors(page, dark).0, Color32::from_rgb(r, g, b));
+        }
+    }
 
     #[test]
     fn a_page_grows_with_its_text() {

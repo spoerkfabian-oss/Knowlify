@@ -81,8 +81,23 @@ class TextBlock(val info: PageText, fileUnits: Float) {
     }
 }
 
-/** Whether [page] is drawn dark. */
-fun isDark(page: SheetPage, darkPaper: Boolean): Boolean = darkPaper && !page.isPrinted
+/** Lines on paper with a colour of its own. */
+private const val LINE_ON_LIGHT = 0x28000000
+private const val LINE_ON_DARK = 0x2DFFFFFF
+
+/** Whether [page] is drawn dark. Paper with a colour of its own keeps it in light and dark mode. */
+fun isDark(page: SheetPage, darkPaper: Boolean): Boolean = when {
+    page.isPrinted -> false
+    page.info.paperColor != null -> page.info.isDarkPaper
+    else -> darkPaper
+}
+
+/** The colours of paper and lines: its [own], or the usual ones. */
+fun paperColors(own: Int?, dark: Boolean): Pair<Int, Int> = when {
+    own != null -> (own or 0xFF000000.toInt()) to if (dark) LINE_ON_DARK else LINE_ON_LIGHT
+    dark -> DARK_PAPER to DARK_LINE
+    else -> Color.WHITE to LIGHT_LINE
+}
 
 /** Draws the paper of [page] and its lines between [from] and [to]. All in page units. */
 fun drawPaper(
@@ -97,11 +112,12 @@ fun drawPaper(
 ) {
     val dark = isDark(page, darkPaper)
     val paint = Paint()
-    paint.color = if (dark) DARK_PAPER else Color.WHITE
+    val (ground, line) = paperColors(page.info.paperColor.takeIf { !page.isPrinted }, dark)
+    paint.color = ground
     canvas.drawRect(0f, 0f, PAGE_WIDTH, bottom, paint)
     val step = page.spacing
     if (step * scale < LEAST_SPACING_PX) return
-    paint.color = if (dark) DARK_LINE else LIGHT_LINE
+    paint.color = line
     paint.strokeWidth = 1 / scale
     val end = minOf(to, bottom)
     val rows = generateSequence(maxOf(1f, (from / step).toInt().toFloat()) * step) { it + step }.takeWhile { it < end }

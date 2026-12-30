@@ -350,8 +350,8 @@ impl Notebook {
 
     /// Gives these pages another paper.
     pub fn set_paper(&mut self, pages: &[Id], paper: &Background) -> Option<Changed> {
-        let differs =
-            |p: &Page| (&p.background.kind, p.background.spacing) != (&paper.kind, paper.spacing);
+        let look = |b: &Background| (b.kind.clone(), b.spacing, b.color);
+        let differs = |p: &Page| look(&p.background) != look(paper);
         let old = pages.iter().filter_map(|id| self.content.pages.get(id));
         let step: Vec<_> = old
             .filter(|p| differs(p))
@@ -627,7 +627,7 @@ fn merge_page(mine: &mut Page, theirs: Page) {
         }
     }
     (mine.width, mine.height) = (mine.width, mine.height).max((theirs.width, theirs.height));
-    let paper = |b: &Background| (b.rev, b.kind.clone(), b.spacing);
+    let paper = |b: &Background| (b.rev, b.kind.clone(), b.spacing, b.color);
     match paper(&theirs.background).cmp(&paper(&mine.background)) {
         Ordering::Greater => mine.background = theirs.background,
         Ordering::Less => {}

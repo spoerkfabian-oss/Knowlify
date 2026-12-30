@@ -65,7 +65,7 @@ private class Prints(private val images: ImageReader, private val side: Int) {
     }
 }
 
-/** Writes [note] as a PDF into [target], on white paper. Slow; not for the main thread. */
+/** Writes [note] as a PDF into [target], on white paper or that of the page's own colour. Slow; not for the main thread. */
 fun writePdf(note: PenNote, cache: File, target: File) {
     val pdf = PdfDocument()
     try {
@@ -99,6 +99,7 @@ private fun drawSheet(pdf: PdfDocument, page: SheetPage, slice: Slice, images: P
 }
 
 private fun drawSlice(canvas: Canvas, page: SheetPage, slice: Slice, scale: Float, images: Prints) {
+    val dark = isDark(page, darkPaper = false)
     canvas.clipRect(0f, slice.from, PAGE_WIDTH, slice.to)
     drawPaper(canvas, page, false, slice.from, slice.to, scale, bottom = slice.to)
     for (picture in page.pictures) {
@@ -109,13 +110,13 @@ private fun drawSlice(canvas: Canvas, page: SheetPage, slice: Slice, scale: Floa
     // Marker below ink, as on the screen.
     for (item in page.strokes.sortedByDescending { it.data.marker }) {
         val box = item.box ?: continue
-        if (box.yMax >= slice.from && box.yMin <= slice.to) drawLine(canvas, item, page.fileUnits)
+        if (box.yMax >= slice.from && box.yMin <= slice.to) drawLine(canvas, item, page.fileUnits, dark)
     }
-    for (text in page.texts) text.draw(canvas, false)
+    for (text in page.texts) text.draw(canvas, dark)
 }
 
 /** Draws a stroke as lines, which stay sharp at every size. */
-private fun drawLine(canvas: Canvas, item: Written, fileUnits: Float) {
+private fun drawLine(canvas: Canvas, item: Written, fileUnits: Float, dark: Boolean) {
     val data = item.data
     val full = data.width.toFloat() / fileUnits
     val points = data.filePoints().toList()
@@ -123,7 +124,7 @@ private fun drawLine(canvas: Canvas, item: Written, fileUnits: Float) {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        color = data.color
+        color = inkOnPaper(data.color, dark)
         strokeWidth = full
     }
     val isOpaque = data.color ushr 24 == 0xFF

@@ -48,6 +48,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
     var writing by remember { mutableStateOf<Pair<String, PageText>?>(null) }
     var isReading by remember { mutableStateOf(false) }
     var hasSelection by remember { mutableStateOf(false) }
+    var isDarkPage by remember { mutableStateOf(dark) }
     var canUndo by remember { mutableStateOf(open.sheet.canUndo) }
     var canRedo by remember { mutableStateOf(open.sheet.canRedo) }
     val context = LocalContext.current
@@ -61,6 +62,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
             desk.changed()
         }
         view.onSelected = { hasSelection = it }
+        view.onDarkPage = { isDarkPage = it }
         view.onText = { page, text -> writing = page to text }
         open.redraw = {
             showSteps()
@@ -131,7 +133,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
         }
         if (!isReading) Toolbar(
             case,
-            dark,
+            isDarkPage,
             hasSelection,
             view,
             Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp),

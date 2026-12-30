@@ -99,6 +99,10 @@ class PenView(
     /** Told whether something is chosen, each time that changes. */
     var onSelected: (Boolean) -> Unit = {}
 
+    /** Told whether the page in the middle of the screen is dark, at first and each time that changes. */
+    var onDarkPage: (Boolean) -> Unit = {}
+    private var wasDarkPage: Boolean? = null
+
     /** Told that the user wants to change a text, or to write a new one: then it has no id. */
     var onText: (page: String, text: PageText) -> Unit = { _, _ -> }
 
@@ -570,6 +574,11 @@ class PenView(
         }
 
         override fun onDraw(canvas: Canvas) {
+            val isDarkPage = pageInView()?.let { isDark(it, darkPaper) } ?: darkPaper
+            if (isDarkPage != wasDarkPage) {
+                wasDarkPage = isDarkPage
+                post { onDarkPage(isDarkPage) } // not while drawing
+            }
             val first = -shiftY / scale
             val last = first + height / scale
             for (page in sheet.pages) {

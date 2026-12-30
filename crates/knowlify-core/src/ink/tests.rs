@@ -597,6 +597,24 @@ fn the_newest_paper_wins_on_both_devices() {
 }
 
 #[test]
+fn paper_has_a_colour() {
+    let mut note = Notebook::new().unwrap();
+    let page = first_page(&note);
+    let blue = Background::ruled().with_color(Some([0xD6, 0xE8, 0xFA, 0xFF]));
+    note.set_paper(std::slice::from_ref(&page), &blue).unwrap();
+    assert_eq!(note.set_paper(std::slice::from_ref(&page), &blue), None);
+    let paper = reopen(&note).pages()[0].background.clone();
+    assert_eq!((paper.color, paper.is_dark()), (blue.color, Some(false)));
+    let board = Background::blank().with_color(Some([0x1F, 0x3D, 0x32, 0xFF]));
+    assert_eq!(board.is_dark(), Some(true));
+    // Notes without a colour look as they always did.
+    note.undo();
+    let paper = serde_json::to_value(&note.pages()[0].background).unwrap();
+    assert_eq!(paper.get("color"), None);
+    assert_eq!(note.pages()[0].background.is_dark(), None);
+}
+
+#[test]
 fn text_and_pictures_are_changed_like_strokes() {
     let mut n = Notebook::new().unwrap();
     let p = first_page(&n);
