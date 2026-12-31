@@ -43,6 +43,7 @@ crates/
    ├─ monitor.rs    # lets Timesaver measure the window and the threads; on/off in the settings
    ├─ devices.rs    # owns the sync engine, on the worker; devices_page.rs draws its page
    ├─ look.rs       # fonts, colours, spacing
+   ├─ icons.rs      # the signs on the buttons (SVG in assets/icons)
    ├─ claude.rs     # connects Claude Code by running knowlify-cli beside the program
    ├─ demo.rs       # --demo: a made-up vault in a private cache folder
    └─ main.rs       # command line, window, screenshot

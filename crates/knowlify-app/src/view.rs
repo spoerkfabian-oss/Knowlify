@@ -3,13 +3,16 @@
 use std::borrow::Cow;
 
 use egui::text::{CCursor, CCursorRange};
-use egui::{Align, Key, KeyboardShortcut, Layout, Modifiers, RichText, TextEdit};
+use egui::{
+    Align, Key, KeyboardShortcut, Layout, Modifiers, Rect, RichText, Role, TextEdit, Vec2,
+    WidgetInfo,
+};
 use knowlify_core::path::{NoteKind, NotePath};
 
 use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem};
 use crate::claude::Claude;
 use crate::pen_case::Held;
-use crate::{devices_page, look, monitor, page_menu, pen_case, pen_view, tiles, typing};
+use crate::{devices_page, icons, look, monitor, page_menu, pen_case, pen_view, tiles, typing};
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -17,19 +20,25 @@ const NEW_NOTE_ID: &str = "new note name";
 /// Draws the window.
 pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
     let mut actions = Vec::new();
+    egui_extras::install_image_loaders(ui.ctx()); // Does nothing after the first time.
     shortcuts(ui.ctx(), app, &mut actions);
     look::paint_back(ui);
     let area = look::area(ui.style());
-    egui::Panel::bottom("status")
-        .frame(look::bare(ui.style()))
-        .show_separator_line(false)
-        .show(ui, |ui| status(ui, app, &mut actions));
+    if app.notice.is_some() || app.scanned.is_some_and(|unread| unread > 0) {
+        egui::Panel::bottom("messages")
+            .frame(area)
+            .show_separator_line(false)
+            .show(ui, |ui| messages(ui, app));
+    } else {
+        // Whatever comes next keeps its id, or menus would close when a message appears.
+        ui.skip_ahead_auto_ids(1);
+    }
     // An open note has the whole window, as on the tablet.
     let is_home = app.current.is_none() && app.pen.is_none();
     if app.vault.is_some() && is_home {
         egui::Panel::left("folders")
-            .default_size(230.0)
-            .frame(area)
+            .default_size(250.0)
+            .frame(look::card(ui.style()).outer_margin(10))
             .show_separator_line(false)
             .show(ui, |ui| sidebar(ui, app, &mut actions));
     }
@@ -133,60 +142,14 @@ fn welcome(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     });
 }
 
-fn status(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
-    /// Kept free for the buttons, so that a long message wraps before it.
-    const BUTTONS: f32 = 270.0;
-    ui.horizontal_top(|ui| {
-        let width = (ui.available_width() - BUTTONS).max(0.0);
-        ui.vertical(|ui| {
-            ui.set_width(width);
-            ui.horizontal_wrapped(|ui| status_text(ui, app));
-        });
-        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-            let button = ui.button("Claude Code…");
-            if button
-                .on_hover_text("Let Claude Code use your notes")
-                .clicked()
-            {
-                actions.push(Action::ShowClaude);
-            }
-            // Without a folder there is no thread that could remember them.
-            if app.vault.is_some() && ui.button("Settings…").clicked() {
-                actions.push(Action::ShowSettings);
-            }
-            // Without a state nothing can be remembered, as in the demo.
-            if app.devices.is_some() {
-                let button = ui.button("Devices…");
-                if button
-                    .on_hover_text("Keep the notes alike on your tablet and computers")
-                    .clicked()
-                {
-                    actions.push(Action::ShowDevices);
-                }
-            }
-        });
-    });
-}
-
-fn status_text(ui: &mut egui::Ui, app: &App) {
-    if let Some(root) = &app.vault {
-        match app.scanned {
-            None => {
-                ui.spinner();
-                ui.label("Reading the folder…");
-            }
-            Some(0) => {}
-            Some(n) => {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    format!("{n} files or folders could not be read"),
-                );
-            }
-        }
-        ui.weak(root.display().to_string());
+/// What went wrong.
+fn messages(ui: &mut egui::Ui, app: &App) {
+    let warn = ui.visuals().warn_fg_color;
+    if let Some(n) = app.scanned.filter(|n| *n > 0) {
+        ui.colored_label(warn, format!("{n} files or folders could not be read"));
     }
     if let Some(notice) = &app.notice {
-        ui.colored_label(ui.visuals().warn_fg_color, notice);
+        ui.colored_label(warn, notice);
     }
 }
 
@@ -196,21 +159,49 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
         ui.add_space(8.0);
         ui.heading("Knowlify");
     });
-    ui.add_space(10.0);
+    ui.add_space(8.0);
+    // Without a state nothing can be remembered, as in the demo.
+    let has_devices = app.devices.is_some();
+    let root = app.vault.as_ref().map(|root| root.display().to_string());
+    let rows = [
+        (
+            icons::DEVICES,
+            "Devices…",
+            "Keep the notes alike on your tablet and computers",
+            has_devices.then_some(Action::ShowDevices),
+        ),
+        (
+            icons::IMPORT,
+            "Import…",
+            "Bring in notes from Samsung Notes",
+            Some(Action::PickImport),
+        ),
+        (
+            icons::OPEN,
+            "Open folder…",
+            root.as_deref().unwrap_or_default(),
+            Some(Action::PickFolder),
+        ),
+        (
+            icons::CHAT,
+            "Claude Code…",
+            "Let Claude Code use your notes",
+            Some(Action::ShowClaude),
+        ),
+        (icons::SETTINGS, "Settings…", "", Some(Action::ShowSettings)),
+    ];
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            if ui.button("Open folder…").clicked() {
-                actions.push(Action::PickFolder);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (icon, name, hint, action) in rows.into_iter().rev() {
+            let Some(action) = action else { continue };
+            let mut row = tiles::side_row(ui, icon, name, None, 0, false);
+            if !hint.is_empty() {
+                row = row.on_hover_text(hint);
             }
-            let import = ui.button("Import…");
-            if import
-                .on_hover_text("Bring in notes from Samsung Notes")
-                .clicked()
-            {
-                actions.push(Action::PickImport);
+            if row.clicked() {
+                actions.push(action);
             }
-        });
+        }
         ui.separator();
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             tiles::folders(ui, app, actions);
@@ -220,7 +211,8 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
 
 /// The notes of the chosen folder as tiles, with the search above them.
 fn home(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
-    ui.add_space(8.0);
+    let whole = ui.max_rect();
+    ui.add_space(14.0);
     ui.horizontal(|ui| {
         let folder = app.folder.as_deref().unwrap_or("All notes");
         ui.heading(folder.rsplit('/').next().unwrap_or(folder));
@@ -228,46 +220,92 @@ fn home(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
             1 => "1 note".to_owned(),
             n => format!("{n} notes"),
         });
+        if app.scanned.is_none() {
+            ui.spinner().on_hover_text("Reading the folder…");
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let new = ui.button("New note");
-            if new
-                .on_hover_text("To draw, write and type (Ctrl+N)")
-                .clicked()
-            {
-                actions.push(Action::NewNote(NoteKind::Pen));
-            }
-            let plain = ui.button("New text file");
-            let what = "Plain words in a .md file, for Obsidian and Claude Code";
+            let plain = ui.add(icons::TEXT.button("New text file"));
+            let what = "New text file: plain words in a .md file, for Obsidian and Claude Code";
             if plain.on_hover_text(what).clicked() {
                 actions.push(Action::NewNote(NoteKind::Text));
             }
-            let mut search = app.search.clone();
-            let field = TextEdit::singleline(&mut search)
-                .id(egui::Id::unique(SEARCH_ID))
-                .hint_text("Search words or #tags")
-                .desired_width(240.0);
-            if ui.add(field).changed() {
-                actions.push(Action::Search(search));
-            }
+            search(ui, app, actions);
         });
     });
-    ui.add_space(10.0);
+    ui.add_space(12.0);
     if !app.listed.is_empty() {
         tiles::show(ui, app, actions);
     } else if app.scanned.is_some() {
         ui.centered_and_justified(|ui| {
             ui.weak(if app.all == 0 {
-                "Create your first note with “New note”."
+                "Create your first note with the pencil at the bottom right."
             } else {
                 "Nothing found."
             });
         });
     }
+    new_note_button(ui, whole, actions);
+}
+
+fn search(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
+    /// Room for the magnifier.
+    const SIGN: i8 = 36;
+    let mut search = app.search.clone();
+    let field = TextEdit::singleline(&mut search)
+        .id(egui::Id::unique(SEARCH_ID))
+        .hint_text("Search words or #tags")
+        .frame(
+            egui::Frame::new()
+                .fill(ui.visuals().window_fill)
+                .corner_radius(18)
+                .inner_margin(egui::Margin {
+                    left: SIGN,
+                    right: 14,
+                    top: 9,
+                    bottom: 9,
+                }),
+        )
+        .desired_width(220.0);
+    let field = ui.add(field);
+    let place = field.rect;
+    let sign = egui::pos2(place.left() + f32::from(SIGN) / 2.0, place.center().y);
+    let sign = Rect::from_center_size(sign, Vec2::splat(18.0));
+    icons::SEARCH.paint(ui, sign, ui.visuals().weak_text_color());
+    if field.changed() {
+        actions.push(Action::Search(search));
+    }
+}
+
+/// The round button over the tiles, at the bottom right of `whole`.
+fn new_note_button(ui: &mut egui::Ui, whole: Rect, actions: &mut Vec<Action>) {
+    const SIZE: f32 = 56.0;
+    let center = whole.right_bottom() - Vec2::splat(SIZE / 2.0 + 14.0);
+    let place = Rect::from_center_size(center, Vec2::splat(SIZE));
+    let button = ui.interact(place, egui::Id::unique("new"), egui::Sense::click());
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, "New note"));
+    let visuals = ui.visuals();
+    let (fill, sign) = look::accent(visuals);
+    let grown = if button.hovered() || button.has_focus() {
+        2.0
+    } else {
+        0.0
+    };
+    let shadow = visuals.popup_shadow.as_shape(place, SIZE / 2.0);
+    ui.painter().add(shadow);
+    ui.painter().circle_filled(center, SIZE / 2.0 + grown, fill);
+    icons::EDIT.paint(ui, Rect::from_center_size(center, Vec2::splat(24.0)), sign);
+    let what = "New note: draw, write and type (Ctrl+N)";
+    if button.on_hover_text(what).clicked() {
+        actions.push(Action::NewNote(NoteKind::Pen));
+    }
 }
 
 fn back(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-    let button = ui.button("‹ Notes");
-    if button.on_hover_text("Alt+Left").clicked() {
+    let button = ui.add(icons::BACK.button("Back"));
+    if button
+        .on_hover_text("Back to the notes (Alt+Left)")
+        .clicked()
+    {
         actions.push(Action::Home);
     }
 }
@@ -279,36 +317,34 @@ fn pen_note(
     open: &OpenPen,
     actions: &mut Vec<Action>,
 ) {
+    let state = state(ui, open.problem.is_some(), open.saving, open.is_dirty());
     let changes = (open.note.can_undo(), open.note.can_redo());
-    header(
-        ui,
-        path,
-        state(ui, open.problem.is_some(), open.saving, open.is_dirty()),
-        changes,
-        actions,
-    );
     // Asked now: a click beside a menu closes it before the page is drawn.
     let is_menu_open = egui::Popup::is_any_open(ui.ctx());
     // The ink as it looks on the paper.
     let dark = ui.visuals().dark_mode;
     let page = pen_view::page_in_view(ui, &open.note);
     let dark = page.map_or(dark, |page| pen_view::is_dark(page, dark));
-    ui.horizontal_wrapped(|ui| {
-        pen_case::toolbar(ui, &app.pen_case, dark, actions);
-        if app.pen_case.held == Held::Text {
-            ui.separator();
-            typing::tools(ui, open.typing.as_ref(), actions);
-        }
+    header(ui, path, state, changes, actions, |ui, actions| {
         if let Some(page) = page {
-            ui.separator();
             page_menu::show(ui, page, &open.note, actions);
         }
+    });
+    look::card(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            pen_case::toolbar(ui, &app.pen_case, dark, actions);
+            if app.pen_case.held == Held::Text {
+                ui.separator();
+                typing::tools(ui, open.typing.as_ref(), actions);
+            }
+        });
     });
     if let Some(problem) = &open.problem {
         let again = [("Try again", Action::Save)];
         banner(ui, problem, &again, actions);
     }
-    ui.separator();
+    ui.add_space(4.0);
     let hand = pen_view::Hand {
         case: &app.pen_case,
         drawing: app.drawing.as_ref(),
@@ -331,27 +367,36 @@ fn state(ui: &egui::Ui, failed: bool, saving: bool, dirty: bool) -> RichText {
     RichText::new(state).color(color)
 }
 
-/// The top of an open note. `changes`: whether there is something to undo and redo.
+/// The top of an open note. `changes`: whether there is something to undo and redo. `more` draws other
+/// buttons at the right.
 fn header(
     ui: &mut egui::Ui,
     path: &NotePath,
     state: RichText,
     changes: (bool, bool),
     actions: &mut Vec<Action>,
+    more: impl FnOnce(&mut egui::Ui, &mut Vec<Action>),
 ) {
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
         back(ui, actions);
-        ui.heading(path.title());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            more(ui, actions);
+            for (icon, name, hint, is_possible, action) in [
+                (icons::REDO, "Redo", "Ctrl+Y", changes.1, Action::Redo),
+                (icons::UNDO, "Undo", "Ctrl+Z", changes.0, Action::Undo),
+            ] {
+                let button = ui.add_enabled(is_possible, icon.button(name));
+                if button.on_hover_text(format!("{name} ({hint})")).clicked() {
+                    actions.push(action);
+                }
+            }
             ui.label(state);
-            let redo = egui::Button::new("Redo");
-            if ui.add_enabled(changes.1, redo).clicked() {
-                actions.push(Action::Redo);
-            }
-            let undo = egui::Button::new("Undo");
-            if ui.add_enabled(changes.0, undo).clicked() {
-                actions.push(Action::Undo);
-            }
+            // What is left is for the title.
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let title = RichText::new(path.title()).heading().size(17.0);
+                ui.add(egui::Label::new(title).truncate());
+            });
         });
     });
 }
@@ -365,11 +410,11 @@ fn editor(
 ) {
     let state = state(ui, note.problem.is_some(), note.saving, note.doc.is_dirty());
     let changes = (note.doc.can_undo(), note.doc.can_redo());
-    header(ui, path, state, changes, actions);
+    header(ui, path, state, changes, actions, |_, _| {});
     if let Some(problem) = &note.problem {
         problem_banner(ui, problem, actions);
     }
-    ui.separator();
+    ui.add_space(8.0);
     // One id per note: cursor and scroll position belong to the note.
     let id = egui::Id::unique(("editor", path.as_str()));
     egui::ScrollArea::vertical()

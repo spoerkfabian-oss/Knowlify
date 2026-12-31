@@ -21,30 +21,31 @@ Knowlify does not update itself yet: install the newer version over the old one.
 
 1. In Samsung Notes, choose the notes, then share or save them as "Samsung Notes file" (`.sdocx`), and copy
    them to the computer.
-2. In Knowlify, click "Import…" at the top left and choose all of them at once.
+2. In Knowlify, click "Import…" at the bottom left and choose all of them at once.
 
 They end up in the folder `Samsung Notes`. Handwriting, typed text, tables, pictures and PDF pages come over; a
 report lists what does not (such as shapes and recordings). Keep the originals until you have checked the result.
 
-The other way: open a note and choose "Page" → "Save note as Samsung Notes file…" (tablet: the share button → "Share as
+The other way: open a note and click the sheet at the top right → "Save note as Samsung Notes file…" (tablet: the share button → "Share as
 Samsung Notes file"). Open that file in Samsung Notes to go on there. It is a copy; changes do not come back by themselves.
 
 ## Draw, write and type on the computer
 
-"New note" makes a page to write on with a pen or the mouse; notes from the tablet and from Samsung Notes can be
+The round button with the pencil makes a page to write on with a pen or the mouse; notes from the tablet and from Samsung Notes can be
 written on too. Pick pen, marker or eraser, a colour, a width and a kind of pen (fountain pen, ballpoint, calligraphy,
 pencil) at the top. Ctrl+Z takes a stroke back. Hold still at the end of a line, circle, ellipse, triangle or
 rectangle, and it becomes a clean one (on the tablet, too). Saved by itself.
-"Text" types on the page where you click; click a text again to change it, "Check box" makes a list to tick off. Typed
-words are found by the search. "New text file" makes a plain `.md` file instead, for Obsidian and Claude Code.
-"Page" adds, moves and deletes pages and changes their paper and its colour.
+The "T" among the tools types on the page where you click; click a text again to change it, "Check box" makes a list to tick off. Typed
+words are found by the search. The "T" at the top right of the list makes a
+plain `.md` file instead, for Obsidian and Claude Code.
+The sheet at the top right adds, moves and deletes pages and changes their paper and its colour.
 
 ## The same notes on tablet and computers
 
 Knowlify exchanges notes directly between your devices, without account or cloud. They must be in the same Wi-Fi, and
 Knowlify must be open on both.
 
-1. On the computer, open the folder for your notes, click "Devices…" at the bottom right, then "Turn on". If Windows
+1. On the computer, open the folder for your notes, click "Devices…" at the bottom left, then "Turn on". If Windows
    asks whether Knowlify may use the network, allow it for private networks.
 2. On the tablet, tap "My devices" at the left and turn on the switch.
 3. On one of them choose "Show a code here", type the code on the other and choose "Connect". This is needed once.
@@ -73,13 +74,13 @@ Knowlify for Windows and Linux can be measured by [Timesaver](https://github.com
 to find out why something is slow. This is on by default: Knowlify looks once a second for Timesaver on the
 same computer (`127.0.0.1:47800`) and records nothing until it is open. Only names of tasks such as "Search"
 and how long they take are passed on, never titles, texts or folders. To turn it off, click "Settings…" at the
-bottom right. The tablet app does not have it.
+bottom left. The tablet app does not have it.
 
 ## Claude Code and the command line
 
 `knowlify-cli` lets Claude Code (or another assistant that speaks MCP) search, read, create and edit
 your notes. Once per computer: open your notes folder in Knowlify, then click "Claude Code…" at the
-bottom right and "Connect" (or run `knowlify-cli connect-claude`).
+bottom left and "Connect" (or run `knowlify-cli connect-claude`).
 
 Then start a new Claude Code session and ask it about your notes. What Claude reads is sent to
 Anthropic like the rest of the conversation. The same tools work by hand; `knowlify-cli help` lists

@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use egui::{
     vec2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
-    Shadow, Stroke, Style, TextStyle, Theme, Visuals,
+    Shadow, Stroke, Style, TextStyle, Theme,
 };
 
 /// Corners of the tiles.
 pub const TILE_RADIUS: f32 = 14.0;
+/// Corners of the boxes for folders and tools.
+const CARD_RADIUS: CornerRadius = CornerRadius::same(22);
 /// Corners of buttons and fields.
-const RADIUS: CornerRadius = CornerRadius::same(9);
+const RADIUS: CornerRadius = CornerRadius::same(14);
 
 /// Name of the font for titles.
 const SEMIBOLD: &str = "semibold";
@@ -59,13 +61,13 @@ fn set_style(style: &mut Style, theme: Theme) {
     let gray =
         |on_dark: u8, on_light: u8| Color32::from_gray(if dark { on_dark } else { on_light });
     let v = &mut style.visuals;
-    v.panel_fill = gray(27, 252);
-    v.window_fill = gray(33, 252);
+    v.panel_fill = gray(12, 242);
+    v.window_fill = gray(28, 252);
     v.window_stroke = Stroke::new(1.0, gray(62, 200));
-    v.window_corner_radius = CornerRadius::same(14);
+    v.window_corner_radius = CARD_RADIUS;
     v.menu_corner_radius = RADIUS;
     v.extreme_bg_color = gray(16, 236);
-    v.faint_bg_color = gray(31, 244);
+    v.faint_bg_color = gray(28, 255);
     v.popup_shadow = Shadow {
         offset: [0, 6],
         blur: 18,
@@ -83,7 +85,7 @@ fn set_style(style: &mut Style, theme: Theme) {
     v.selection.stroke = Stroke::new(1.0, rgb(on_selected));
     let w = &mut v.widgets;
     for (state, fill, text) in [
-        (&mut w.noninteractive, gray(27, 252), gray(200, 50)),
+        (&mut w.noninteractive, gray(28, 252), gray(205, 45)),
         (&mut w.inactive, gray(43, 232), gray(222, 40)),
         (&mut w.hovered, gray(58, 218), gray(255, 0)),
         (&mut w.active, gray(70, 205), gray(255, 0)),
@@ -107,7 +109,7 @@ fn set_style(style: &mut Style, theme: Theme) {
         (TextStyle::Small, 10.5),
         (TextStyle::Body, 12.5),
         (TextStyle::Button, 12.5),
-        (TextStyle::Heading, 20.0),
+        (TextStyle::Heading, 22.0),
     ] {
         let family = if text == TextStyle::Heading {
             FontFamily::Name(SEMIBOLD.into())
@@ -118,28 +120,28 @@ fn set_style(style: &mut Style, theme: Theme) {
     }
 }
 
-/// Behind the areas.
-fn back(visuals: &Visuals) -> Color32 {
-    Color32::from_gray(if visuals.dark_mode { 12 } else { 222 })
-}
-
-/// Fills the gaps between the areas.
+/// Fills the window behind everything.
 pub fn paint_back(ui: &egui::Ui) {
     let rect = ui.ctx().viewport_rect();
-    ui.painter().rect_filled(rect, 0.0, back(ui.visuals()));
+    ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
 }
 
-/// The frame of one of the window's areas: a flat box with a thin gap to its neighbours.
+/// The frame of the window's large area, which lies directly on the background.
 pub fn area(style: &Style) -> Frame {
     Frame::new()
         .fill(style.visuals.panel_fill)
-        .inner_margin(Margin::symmetric(12, 6))
-        .outer_margin(Margin::same(1))
+        .inner_margin(Margin::symmetric(16, 6))
 }
 
-/// The frame of the status line, which lies directly on the background.
-pub fn bare(style: &Style) -> Frame {
+/// The frame of a round box on the background, such as the list of folders.
+pub fn card(style: &Style) -> Frame {
     Frame::new()
-        .fill(back(&style.visuals))
-        .inner_margin(Margin::symmetric(9, 2))
+        .fill(style.visuals.window_fill)
+        .corner_radius(CARD_RADIUS)
+        .inner_margin(Margin::symmetric(8, 8))
+}
+
+/// Colour of the button for a new note, and of the sign on it.
+pub fn accent(visuals: &egui::Visuals) -> (Color32, Color32) {
+    (visuals.selection.bg_fill, visuals.selection.stroke.color)
 }

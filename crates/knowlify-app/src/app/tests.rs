@@ -51,7 +51,7 @@ fn click(window: &mut Window, label: &str) {
 /// Clicks a note's tile, after going back to the tiles if a note is open.
 fn open(window: &mut Window, title: &str) {
     if window.state().current.is_some() || window.state().pen.is_some() {
-        click(window, "‹ Notes");
+        click(window, "Back");
         // A saved note moves to the front, which must not happen during the click.
         wait(window, |app| app.notes.values().all(|n| !n.saving));
     }
@@ -123,7 +123,7 @@ fn undo_belongs_to_the_shown_note() {
 #[test]
 fn a_deleted_note_is_not_left_without_asking() {
     let (_dir, mut w) = deleted_with_unsaved_text();
-    click(&mut w, "‹ Notes");
+    click(&mut w, "Back");
     assert_eq!(text(&w), "A!");
     click(&mut w, "Close without saving");
     assert!(w.state().current.is_none() && w.state().notes.is_empty());
@@ -140,7 +140,7 @@ fn a_folder_shows_its_notes_and_takes_new_ones() {
                 && app.folders.contains_key(note(path).folder())
         });
     }
-    click(&mut w, "‹ Notes");
+    click(&mut w, "Back");
     click(&mut w, "S");
     let mut listed: Vec<_> = w
         .state()
@@ -603,7 +603,7 @@ fn a_new_pen_note_is_written_on_and_saved() {
     // Across the stroke with the eraser, and back.
     click(&mut w, "Eraser");
     drag(&mut w, &[(300.0, 250.0), (300.0, 400.0)]);
-    click(&mut w, "‹ Notes");
+    click(&mut w, "Back");
     saved(&mut w);
     assert!(w.state().pens.is_empty(), "nothing to keep in memory");
     assert_eq!(strokes(&fs::read(&file).unwrap()), 0);
@@ -785,7 +785,7 @@ fn text_is_typed_on_the_page_changed_and_saved() {
     w.key_press_modifiers(Modifiers::COMMAND, Key::A);
     w.key_press(Key::Backspace);
     w.run_steps(2);
-    click(&mut w, "‹ Notes");
+    click(&mut w, "Back");
     saved(&mut w);
     assert_eq!(on_disk().len(), 0);
 }
@@ -909,7 +909,7 @@ fn a_pen_note_left_unsaved_is_reported_and_saved_later() {
     let (dir, mut w) = drawn();
     let root = dir.path().to_owned();
     dir.close().unwrap();
-    click(&mut w, "‹ Notes");
+    click(&mut w, "Back");
     wait(&mut w, |app| app.pens.values().all(|p| !p.saving));
     let notice = w.state().notice.clone().unwrap();
     assert!(notice.contains("Plan.knowlify is not saved"), "{notice}");
@@ -1136,4 +1136,27 @@ fn the_report_about_a_samsung_notes_file_is_shown_until_closed() {
     w.get_by_label("Saved as x.sdocx");
     click(&mut w, "Close");
     assert!(w.state().samsung_report.is_none());
+}
+
+#[test]
+fn the_round_button_hides_no_note() {
+    let names: Vec<String> = (10..70).map(|i| format!("n{i}.md")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "x")).collect();
+    let (_dir, mut w) = window(&files);
+    let last = w.state().listed.last().unwrap().path.title().to_owned();
+    assert!(w.query_by_label(&last).is_none(), "further down");
+    let first = w.state().listed[0].path.title().to_owned();
+    w.get_by_label(&first).hover();
+    w.run_steps(1);
+    w.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -100_000.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+    w.run_steps(60);
+    let tile = w.get_by_label(&last).rect();
+    let button = w.get_by_label("New note").rect();
+    assert!(tile.bottom() <= button.top(), "{tile} {button}");
 }

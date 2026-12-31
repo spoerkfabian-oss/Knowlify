@@ -1,0 +1,76 @@
+//! The signs on the buttons. They are drawn in one colour, that of the text around them.
+
+use egui::{vec2, Button, Color32, Image, Rect, Ui, Vec2};
+
+/// A sign.
+#[derive(Debug, Clone, Copy)]
+pub struct Icon {
+    uri: &'static str,
+    svg: &'static [u8],
+}
+
+macro_rules! icons {
+    ($($(#[$doc:meta])* $name:ident = $file:literal;)*) => {
+        $($(#[$doc])* pub const $name: Icon = Icon {
+            uri: concat!("bytes://", $file, ".svg"),
+            svg: include_bytes!(concat!("../assets/icons/", $file, ".svg")),
+        };)*
+    };
+}
+
+icons! {
+    /// An arrow to the left.
+    BACK = "back";
+    /// A speech bubble.
+    CHAT = "chat";
+    /// A screen and a phone.
+    DEVICES = "devices";
+    /// A pencil.
+    EDIT = "edit";
+    /// An eraser.
+    ERASER = "eraser";
+    /// A folder.
+    FOLDER = "folder";
+    /// An arrow into a box.
+    IMPORT = "import";
+    /// A marker.
+    MARKER = "marker";
+    /// A written note.
+    NOTES = "notes";
+    /// An open folder.
+    OPEN = "open";
+    /// A sheet of paper.
+    PAGE = "page";
+    /// The tip of a pen.
+    PEN = "pen";
+    /// An arrow that turns right.
+    REDO = "redo";
+    /// A magnifier.
+    SEARCH = "search";
+    /// Two sliders.
+    SETTINGS = "settings";
+    /// The letter T.
+    TEXT = "text";
+    /// An arrow that turns left.
+    UNDO = "undo";
+}
+
+impl Icon {
+    fn image(self, size: f32) -> Image<'static> {
+        Image::from_bytes(self.uri, self.svg).fit_to_exact_size(Vec2::splat(size))
+    }
+
+    /// Draws it into `place`.
+    pub fn paint(self, ui: &Ui, place: Rect, color: Color32) {
+        self.image(place.width()).tint(color).paint_at(ui, place);
+    }
+
+    /// A round button that shows only the sign. Its `name` is for screen readers.
+    pub fn button(self, name: &str) -> Button<'static> {
+        Button::image(self.image(20.0).alt_text(name))
+            .image_tint_follows_text_color(true)
+            .frame_when_inactive(false)
+            .corner_radius(18)
+            .min_size(vec2(36.0, 36.0))
+    }
+}

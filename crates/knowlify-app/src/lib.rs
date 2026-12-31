@@ -5,6 +5,7 @@ pub mod claude;
 pub mod demo;
 pub mod devices;
 mod devices_page;
+mod icons;
 pub mod look;
 pub mod monitor;
 mod page_menu;

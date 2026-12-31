@@ -5,6 +5,7 @@ use egui::{PopupCloseBehavior, Ui};
 use knowlify_core::ink::{Background, Notebook, Page};
 
 use crate::app::{Action, PageStep};
+use crate::icons;
 use crate::pen_case::swatch;
 
 /// Kinds of paper as the file calls them, as on the tablet.
@@ -38,54 +39,57 @@ pub fn show(ui: &mut Ui, page: &Page, note: &Notebook, actions: &mut Vec<Action>
     let everywhere = egui::Id::unique("paper everywhere");
     // It stays open: papers are for trying out.
     let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-    let (_, menu) = MenuButton::new("Page").config(config).ui(ui, |ui| {
-        let mut act = |step| actions.push(Action::Page(page.id.clone(), step));
-        ui.weak(format!("Page {} of {count}", number.unwrap_or(0) + 1));
-        for (name, step, is_possible) in [
-            ("New page", PageStep::Add, true),
-            ("Move page up", PageStep::Up, number > Some(0)),
-            ("Move page down", PageStep::Down, number < Some(count - 1)),
-        ] {
-            let button = egui::Button::new(name);
-            if ui.add_enabled(is_possible, button).clicked() {
-                act(step);
-                ui.close();
+    let (button, menu) = MenuButton::from_button(icons::PAGE.button("Page"))
+        .config(config)
+        .ui(ui, |ui| {
+            let mut act = |step| actions.push(Action::Page(page.id.clone(), step));
+            ui.weak(format!("Page {} of {count}", number.unwrap_or(0) + 1));
+            for (name, step, is_possible) in [
+                ("New page", PageStep::Add, true),
+                ("Move page up", PageStep::Up, number > Some(0)),
+                ("Move page down", PageStep::Down, number < Some(count - 1)),
+            ] {
+                let button = egui::Button::new(name);
+                if ui.add_enabled(is_possible, button).clicked() {
+                    act(step);
+                    ui.close();
+                }
             }
-        }
-        ui.add_enabled_ui(count > 1, |ui| {
-            let is_deleted = if page.items().next().is_none() {
-                ui.button("Delete page").clicked()
-            } else {
-                let ask = ui.menu_button("Delete page", |ui| {
-                    ui.button("Delete with everything on it").clicked()
-                });
-                ask.inner == Some(true)
-            };
-            if is_deleted {
-                act(PageStep::Delete);
+            ui.add_enabled_ui(count > 1, |ui| {
+                let is_deleted = if page.items().next().is_none() {
+                    ui.button("Delete page").clicked()
+                } else {
+                    let ask = ui.menu_button("Delete page", |ui| {
+                        ui.button("Delete with everything on it").clicked()
+                    });
+                    ask.inner == Some(true)
+                };
+                if is_deleted {
+                    act(PageStep::Delete);
+                    ui.close();
+                }
+            });
+            ui.separator();
+            let mut all: bool = ui.data(|d| d.get_temp(everywhere)).unwrap_or(false);
+            // The paper of a PDF page is not seen.
+            ui.add_enabled_ui(all || !page.is_printed(), |ui| {
+                if let Some(paper) = papers(ui, &page.background) {
+                    act(PageStep::Paper {
+                        paper,
+                        everywhere: all,
+                    });
+                }
+            });
+            if ui.checkbox(&mut all, "On all pages").changed() {
+                ui.data_mut(|d| d.insert_temp(everywhere, all));
+            }
+            ui.separator();
+            if ui.button("Save note as Samsung Notes file…").clicked() {
+                actions.push(Action::SaveForSamsung);
                 ui.close();
             }
         });
-        ui.separator();
-        let mut all: bool = ui.data(|d| d.get_temp(everywhere)).unwrap_or(false);
-        // The paper of a PDF page is not seen.
-        ui.add_enabled_ui(all || !page.is_printed(), |ui| {
-            if let Some(paper) = papers(ui, &page.background) {
-                act(PageStep::Paper {
-                    paper,
-                    everywhere: all,
-                });
-            }
-        });
-        if ui.checkbox(&mut all, "On all pages").changed() {
-            ui.data_mut(|d| d.insert_temp(everywhere, all));
-        }
-        ui.separator();
-        if ui.button("Save note as Samsung Notes file…").clicked() {
-            actions.push(Action::SaveForSamsung);
-            ui.close();
-        }
-    });
+    button.on_hover_text("Page and paper");
     if menu.is_none() {
         // The next time it is about one page again.
         ui.data_mut(|d| d.remove::<bool>(everywhere));

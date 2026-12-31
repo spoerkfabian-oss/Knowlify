@@ -9,6 +9,7 @@ use knowlify_core::ink::{
 };
 
 use crate::app::Action;
+use crate::icons;
 use crate::pen_view::ink_on_paper;
 
 /// The colours everyone has, as on the tablet.
@@ -368,34 +369,46 @@ fn smooth(points: &mut [Point]) {
 /// Draws the tools to choose from.
 pub fn toolbar(ui: &mut Ui, case: &PenCase, dark: bool, actions: &mut Vec<Action>) {
     let mut new = *case;
-    for (name, held) in [
-        ("Pen", Held::Pen),
-        ("Marker", Held::Marker),
-        ("Eraser", Held::Eraser),
-        ("Text", Held::Text),
+    for (name, icon, held) in [
+        ("Pen", icons::PEN, Held::Pen),
+        ("Marker", icons::MARKER, Held::Marker),
+        ("Eraser", icons::ERASER, Held::Eraser),
+        ("Text", icons::TEXT, Held::Text),
     ] {
-        ui.selectable_value(&mut new.held, held, name);
+        let is_held = new.held == held;
+        let button = icon.button(name).selected(is_held);
+        let button = button.frame_when_inactive(is_held);
+        if ui.add(button).on_hover_text(name).clicked() {
+            new.held = held;
+        }
     }
     ui.separator();
-    if let Some(look) = new.look() {
-        for (name, color) in COLORS {
-            if swatch(ui, name, color, look.color == color, dark).clicked() {
-                look.color = color;
+    if new.held == Held::Pen {
+        const NIBS: [(&str, Nib); 4] = [
+            ("Fountain pen", Nib::Fountain),
+            ("Ballpoint", Nib::Ball),
+            ("Calligraphy", Nib::Calligraphy),
+            ("Pencil", Nib::Pencil),
+        ];
+        let name = NIBS.iter().find(|(_, nib)| *nib == new.nib);
+        let name = name.map_or("", |(name, _)| *name);
+        ui.menu_button(format!("{name} ⏷"), |ui| {
+            for (name, nib) in NIBS {
+                if ui.selectable_label(new.nib == nib, name).clicked() {
+                    new.nib = nib;
+                    ui.close();
+                }
             }
-        }
-        let [r, g, b] = look.color;
-        let mut own = Color32::from_rgb(r, g, b);
-        let button = ui.color_edit_button_srgba(&mut own);
-        if button.on_hover_text("Another colour").changed() {
-            look.color = [own.r(), own.g(), own.b()];
-        }
-    } else {
+        });
+        ui.separator();
+    }
+    if new.held == Held::Eraser {
         ui.selectable_value(&mut new.exact, false, "Whole strokes")
             .on_hover_text("Erases every stroke it touches");
         ui.selectable_value(&mut new.exact, true, "Exact")
             .on_hover_text("Erases only what it touches");
+        ui.separator();
     }
-    ui.separator();
     let (small, large) = match new.held {
         Held::Text => ("Small", "Large"),
         _ => ("Thin", "Thick"),
@@ -406,22 +419,28 @@ pub fn toolbar(ui: &mut Ui, case: &PenCase, dark: bool, actions: &mut Vec<Action
         Held::Eraser => &mut new.eraser,
         Held::Text => &mut new.text.size,
     };
-    for (name, value) in [
-        (small, Size::Thin),
-        ("Medium", Size::Medium),
-        (large, Size::Thick),
+    for (name, value, radius) in [
+        (small, Size::Thin, 2.5),
+        ("Medium", Size::Medium, 4.5),
+        (large, Size::Thick, 7.0),
     ] {
-        ui.selectable_value(size, value, name);
+        let color = ui.visuals().text_color();
+        if dot(ui, name, radius, color, *size == value).clicked() {
+            *size = value;
+        }
     }
-    if new.held == Held::Pen {
+    if let Some(look) = new.look() {
         ui.separator();
-        for (name, nib) in [
-            ("Fountain pen", Nib::Fountain),
-            ("Ballpoint", Nib::Ball),
-            ("Calligraphy", Nib::Calligraphy),
-            ("Pencil", Nib::Pencil),
-        ] {
-            ui.selectable_value(&mut new.nib, nib, name);
+        for (name, color) in COLORS {
+            if swatch(ui, name, color, look.color == color, dark).clicked() {
+                look.color = color;
+            }
+        }
+        let [r, g, b] = look.color;
+        let mut own = Color32::from_rgb(r, g, b);
+        let button = ui.color_edit_button_srgba(&mut own);
+        if button.on_hover_text("Another colour").changed() {
+            look.color = [own.r(), own.g(), own.b()];
         }
     }
     if new != *case {
@@ -437,12 +456,16 @@ pub fn swatch(
     chosen: bool,
     dark: bool,
 ) -> egui::Response {
+    dot(ui, name, 9.0, ink_on_paper([r, g, b, 255], dark), chosen)
+}
+
+/// A round button that shows a dot; a ring marks the chosen one.
+fn dot(ui: &mut Ui, name: &str, radius: f32, color: Color32, chosen: bool) -> egui::Response {
     let size = egui::Vec2::splat(ui.spacing().interact_size.y);
     let (place, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name));
-    let color = ink_on_paper([r, g, b, 255], dark);
     let painter = ui.painter();
-    painter.circle_filled(place.center(), 9.0, color);
+    painter.circle_filled(place.center(), radius, color);
     if chosen || response.hovered() || response.has_focus() {
         let line = egui::Stroke::new(2.0, ui.visuals().hyperlink_color);
         painter.circle_stroke(place.center(), 12.0, line);

@@ -34,6 +34,8 @@
 - 2026-12-26: Until 28 December only "Knowlify mit Samsung-Notes-Import" builds Knowlify, on
   `claude/keen-lamport-wwnzl5` (it holds everything from `claude/bold-franklin-ac2ko0` up to build-5). The other
   session's unsaved work on the tablet pages is given up; they are built anew here.
+- 2026-12-31: that session stopped with a handover; "Rust Wissens-Notizbuch Projekt-Setup" goes on, on
+  `claude/bold-franklin-ac2ko0`.
 - 2026-12-26: Tablet and PC get the layout of Samsung Notes (folders at the side, notes as tiles with a preview,
   tools at the top), with our own icons and name. This replaces Musiton's layout on the PC.
 
@@ -132,6 +134,9 @@
 
 ## History
 
+- 2026-12-31, owner's wish "the app should look like Samsung Notes": PC: signs instead of words on the buttons (the
+  tablet's drawings), folders and everything else in a round box at the left, a round button with a pencil for a new
+  note, dates below the tiles, all tools in one round bar. The line at the bottom only appears when something went wrong.
 - 2026-12-31: pages and paper on the PC ("Page" menu). It acts on the page in the middle of the window and changes the
   paper at once; Ctrl+Z takes it back. Tablet and PC share the page functions in `Notebook`.
 - 2026-12-30: four kinds of pen (`Nib`). Older versions draw the new ones as a fountain pen and keep them. The width

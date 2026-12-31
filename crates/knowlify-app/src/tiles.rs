@@ -5,9 +5,11 @@ use egui::{
     StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
 };
 
+use jiff::ZonedDateTime;
 use knowlify_core::path::NoteKind;
 
 use crate::app::{Action, App};
+use crate::icons::{self, Icon};
 use crate::previews::{Preview, HEIGHT};
 use crate::worker::Listed;
 use crate::{look, pen_view};
@@ -18,6 +20,9 @@ const MIN_WIDTH: f32 = 150.0;
 const GAP: f32 = 18.0;
 /// Room for title and folder below the picture.
 const CAPTION: f32 = 44.0;
+
+/// Room below the last tiles, so that the round button does not hide them.
+const BELOW: i8 = 80;
 
 /// How many tiles are in a row of this width, and how wide they are.
 fn columns(room: f32) -> (usize, f32) {
@@ -35,15 +40,20 @@ pub fn show(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     let (count, width) = columns(ui.available_width() - ui.spacing().scroll.allocated_width());
     let size = vec2(width, width * HEIGHT + CAPTION);
     let rows = app.listed.len().div_ceil(count);
+    let now = ZonedDateTime::now();
     egui::ScrollArea::vertical()
         .id_salt(id)
         .auto_shrink(false)
+        .content_margin(egui::Margin {
+            bottom: BELOW,
+            ..Default::default()
+        })
         .show_rows(ui, size.y, rows, |ui, rows| {
             for row in rows {
                 ui.horizontal(|ui| {
                     for note in app.listed.iter().skip(row * count).take(count) {
                         let preview = previews.get(ui.ctx(), note);
-                        if tile(ui, app, note, preview, size).clicked() {
+                        if tile(ui, app, note, preview, size, &now).clicked() {
                             actions.push(Action::Open(note.path.clone()));
                         }
                     }
@@ -52,7 +62,14 @@ pub fn show(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
         });
 }
 
-fn tile(ui: &mut Ui, app: &App, note: &Listed, preview: Option<&Preview>, size: Vec2) -> Response {
+fn tile(
+    ui: &mut Ui,
+    app: &App,
+    note: &Listed,
+    preview: Option<&Preview>,
+    size: Vec2,
+    now: &ZonedDateTime,
+) -> Response {
     let (place, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
         let title = note.path.title();
@@ -125,7 +142,17 @@ fn tile(ui: &mut Ui, app: &App, note: &Listed, preview: Option<&Preview>, size: 
         (note.path.title().to_owned(), text)
     };
     caption(7.0, &title, TextStyle::Body, color);
-    caption(24.0, note.path.folder(), TextStyle::Small, weak);
+    let modified = note.stamp.and_then(|stamp| stamp.modified);
+    let modified = modified.and_then(|time| ZonedDateTime::try_from(time).ok());
+    let mut below = modified.map_or(String::new(), |time| short_date(&time, now));
+    // In its own folder it is clear where the note is.
+    if note.path.folder() != app.folder.as_deref().unwrap_or_default() {
+        if !below.is_empty() {
+            below.push_str("  ·  ");
+        }
+        below.push_str(note.path.folder());
+    }
+    caption(24.0, &below, TextStyle::Small, weak);
     response
 }
 
@@ -146,7 +173,10 @@ pub fn folders(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
         .auto_shrink(false)
         .show(ui, |ui| {
             let chosen = app.folder.as_deref();
-            if folder(ui, "All notes", app.all, 0, chosen.is_none()).clicked() {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let all = Some(app.all);
+            let row = side_row(ui, icons::NOTES, "All notes", all, 0, chosen.is_none());
+            if row.clicked() {
                 actions.push(Action::ShowFolder(None));
             }
             for (path, count) in &app.folders {
@@ -154,33 +184,56 @@ pub fn folders(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
                     Some((above, name)) => (above.split('/').count(), name),
                     None => (0, path.as_str()),
                 };
-                if folder(ui, name, *count, depth, chosen == Some(path)).clicked() {
+                let is_chosen = chosen == Some(path);
+                let row = side_row(ui, icons::FOLDER, name, Some(*count), depth, is_chosen);
+                if row.clicked() {
                     actions.push(Action::ShowFolder(Some(path.clone())));
                 }
             }
         });
 }
 
-fn folder(ui: &mut Ui, name: &str, count: usize, depth: usize, chosen: bool) -> Response {
+/// A row at the side of the window: a sign, a name, and how many notes there are.
+pub fn side_row(
+    ui: &mut Ui,
+    icon: Icon,
+    name: &str,
+    count: Option<usize>,
+    depth: usize,
+    chosen: bool,
+) -> Response {
     /// Deeper folders would not fit any more.
     const MAX_DEPTH: usize = 6;
-    let size = vec2(ui.available_width(), 34.0);
+    let size = vec2(ui.available_width(), 38.0);
     let (place, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, name));
     let visuals = ui.visuals();
     let (fill, color) = if chosen {
-        (visuals.selection.bg_fill, visuals.selection.stroke.color)
+        (
+            visuals.widgets.inactive.bg_fill,
+            visuals.strong_text_color(),
+        )
     } else if response.hovered() || response.has_focus() {
-        (visuals.widgets.hovered.bg_fill, visuals.strong_text_color())
+        (visuals.widgets.inactive.bg_fill, visuals.text_color())
     } else {
         (Color32::TRANSPARENT, visuals.text_color())
     };
+    let weak = visuals.weak_text_color();
+    let sign = if chosen {
+        visuals.hyperlink_color
+    } else {
+        color
+    };
     let painter = ui.painter();
-    painter.rect_filled(place, size.y / 2.0, fill);
+    painter.rect_filled(place, 16.0, fill);
     let font = TextStyle::Body.resolve(ui.style());
     let right = pos2(place.right() - 14.0, place.center().y);
-    let count = painter.text(right, Align2::RIGHT_CENTER, count, font.clone(), color);
-    let left = place.left() + 14.0 + depth.min(MAX_DEPTH) as f32 * 14.0;
+    let count = count.map_or(String::new(), |n| n.to_string());
+    let count = painter.text(right, Align2::RIGHT_CENTER, count, font.clone(), weak);
+    let left = place.left() + 12.0 + depth.min(MAX_DEPTH) as f32 * 14.0;
+    let at = pos2(left + 9.0, place.center().y);
+    icon.paint(ui, Rect::from_center_size(at, Vec2::splat(18.0)), sign);
+    let left = left + 30.0;
     let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), font, color);
     let room = (count.left() - 8.0 - left).max(0.0);
     job.wrap = egui::text::TextWrapping::truncate_at_width(room);
@@ -190,9 +243,34 @@ fn folder(ui: &mut Ui, name: &str, count: usize, depth: usize, chosen: bool) -> 
     response
 }
 
+/// `time` in few words: today only the hour, this year without the year.
+fn short_date(time: &ZonedDateTime, now: &ZonedDateTime) -> String {
+    let format = if time.date() == now.date() {
+        "%H:%M"
+    } else if time.year() == now.year() {
+        "%-d %b"
+    } else {
+        "%-d %b %Y"
+    };
+    time.strftime(format).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_are_as_short_as_possible() {
+        let time = |text: &str| -> ZonedDateTime { format!("{text}[UTC]").parse().unwrap() };
+        let now = time("2026-12-31T19:00");
+        for (then, expected) in [
+            ("2026-12-31T08:05", "08:05"),
+            ("2026-03-02T08:05", "2 Mar"),
+            ("2025-12-31T19:00", "31 Dec 2025"),
+        ] {
+            assert_eq!(short_date(&time(then), &now), expected);
+        }
+    }
 
     #[test]
     fn tiles_fill_the_row() {
