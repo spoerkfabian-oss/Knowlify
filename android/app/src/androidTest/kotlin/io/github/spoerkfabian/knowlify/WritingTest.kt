@@ -221,6 +221,41 @@ class WritingTest {
     }
 
     @Test
+    fun everyNibWritesInItsOwnWay() = onNewPage(ownFolder()) { pen ->
+        Nib.entries.forEachIndexed { index, nib ->
+            act { pen.nib = nib; pen.widthFactor = 2f }
+            val x = 100f + 160 * index
+            drag(pen, STYLUS, x to 200f, x + 120 to 320f)
+            drag(pen, STYLUS, x to 520f, x + 120 to 400f)
+        }
+        waitForStrokes(pen, 8)
+        assertEquals(Nib.entries.flatMap { listOf(it.kind, it.kind) }, pen.sheet.items.map { it.data.nib })
+        val opacity = pen.sheet.items.map { it.stroke.brush.colorIntArgb ushr 24 }
+        assertTrue("a pencil is lighter", opacity[6] in 100..200 && opacity.take(6).all { it == 255 })
+        picture("nibs")
+        val pdf = sharedFile(instrumentation.targetContext.cacheDir, "Nibs.pdf")
+        writePdf(checkNotNull(desk.open).note, instrumentation.targetContext.cacheDir, pdf)
+        PdfRenderer(ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { file ->
+            file.openPage(0).use { page ->
+                val shown = Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888)
+                shown.eraseColor(Color.WHITE)
+                page.render(shown, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                save(shown, "nibs-pdf")
+                /** How many dark pixels the stroke has. */
+                fun ink(index: Int): Int {
+                    val box = checkNotNull(pen.sheet.items[index].box)
+                    val scale = shown.width / PAGE_WIDTH
+                    val rows = (box.yMin * scale).toInt()..(box.yMax * scale).toInt()
+                    val columns = (box.xMin * scale).toInt()..(box.xMax * scale).toInt()
+                    return rows.sumOf { y -> columns.count { x -> Color.red(shown.getPixel(x, y)) < 100 } }
+                }
+                assertTrue("a ballpoint writes evenly", ink(2) in ink(3) * 9 / 10..ink(3) * 11 / 10)
+                assertTrue("a broad nib does not", ink(4) > 2 * ink(5))
+            }
+        }
+    }
+
+    @Test
     fun aLineHeldAtItsEndBecomesStraight() = onNewPage(ownFolder()) { pen ->
         // Down and along, but not up: the pen rests.
         drag(pen, STYLUS, 100f to 300f, 700f to 330f, end = MotionEvent.ACTION_MOVE)
@@ -375,7 +410,7 @@ class WritingTest {
             for (step in 0..10) log.add(3000f + step * 1000, y.toFloat(), 1f, step * 10L)
             val page = pen.sheet.pages.first().id
             val color = if (marker) 0x70FFC107 else 0xFF1E5BD0.toInt()
-            return PenStroke("", page, 0, marker, color, 300u, log.toByteArray())
+            return PenStroke("", page, 0, marker, Nib.FOUNTAIN.kind, color, 300u, log.toByteArray())
         }
         act {
             pen.change { add(line(5000, false), 1); add(line(40_000, true), 2); undo(); redo() }

@@ -32,6 +32,7 @@ import kotlin.math.roundToInt
 
 /** Widths in 1/100 mm. */
 private const val PEN_WIDTH = 63u
+private const val CALLIGRAPHY_WIDTH = 150u
 private const val MARKER_WIDTH = 588u
 
 /** Half the medium eraser's width on the screen, in density-independent pixels. */
@@ -79,6 +80,7 @@ class PenView(
             page.invalidate()
         }
     var penColor = Color.BLACK
+    var nib = Nib.FOUNTAIN
 
     /** Nothing can be changed; the pen moves the page like a finger. */
     var isReading = false
@@ -398,17 +400,24 @@ class PenView(
         val on = sheet.pageAt(pageY(event.getY(index))) ?: return
         val isMarker = tool == Tool.MARKER
         val alpha = if (isMarker) 0x70 else 0xFF
-        val width = (if (isMarker) MARKER_WIDTH else PEN_WIDTH).toFloat() * widthFactor
+        val usual = when {
+            isMarker -> MARKER_WIDTH
+            nib == Nib.CALLIGRAPHY -> CALLIGRAPHY_WIDTH
+            else -> PEN_WIDTH
+        }
+        val width = usual.toFloat() * widthFactor
+        val tip = if (isMarker) Nib.FOUNTAIN else nib
         val data = PenStroke(
             id = "",
             page = on.id,
             at = 0,
             marker = isMarker,
+            nib = tip.kind,
             color = ColorUtils.setAlphaComponent(penColor, alpha),
             width = width.roundToInt().toUInt(),
             points = ByteArray(0),
         )
-        val shown = brushOf(isMarker, inkOnPaper(data.color, isDark(on, darkPaper)), width / on.fileUnits)
+        val shown = brushOf(isMarker, tip, inkOnPaper(data.color, isDark(on, darkPaper)), width / on.fileUnits)
         val viewToPage = Matrix()
         viewToPage.setTranslate(-shiftX, -shiftY - on.top * scale)
         viewToPage.postScale(1 / scale, 1 / scale)

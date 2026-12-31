@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use knowlify_core::ink::{
-    clean_shape, Background, Body, Changed, Clip, Id, InkError, Item, Media, NewPage, Notebook,
-    Page, Picture, Point, Rubber, Stroke, TextBox, Tool, Transform,
+    clean_shape, Background, Body, Changed, Clip, Id, InkError, Item, Media, NewPage, Nib,
+    Notebook, Page, Picture, Point, Rubber, Stroke, TextBox, Tool, Transform,
 };
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
 use knowlify_core::vault::{Deleted, ScanItem, Vault};
@@ -151,6 +151,8 @@ pub struct PenStroke {
     pub at: i64,
     /// Marker or pen.
     pub marker: bool,
+    /// Tip of the pen: `fountain`, `ball`, `calligraphy` or `pencil`.
+    pub nib: String,
     /// `0xAARRGGBB`
     pub color: i32,
     /// Width in 1/100 mm.
@@ -269,7 +271,8 @@ fn plain_stroke(stroke: &PenStroke) -> Stroke {
         Tool::Pen
     };
     let points = unpack(&stroke.points);
-    Stroke::new(tool, [r, g, b, a], stroke.width, points)
+    let nib = Nib::from_name(&stroke.nib).unwrap_or_default();
+    Stroke::new(tool, [r, g, b, a], stroke.width, points).with_nib(nib)
 }
 
 /// What the eraser leaves of `stroke`; none = it does not touch it. Changes nothing in the note.
@@ -345,6 +348,7 @@ fn pen_stroke(page: &Page, item: &Item) -> Option<PenStroke> {
         page: page.id.as_str().to_owned(),
         at: item.at,
         marker: stroke.tool == Tool::Marker,
+        nib: stroke.nib.name().to_owned(),
         color: argb(stroke.color),
         width: stroke.width,
         points: pack(&stroke.points),
@@ -1026,6 +1030,7 @@ mod tests {
             page: String::new(),
             at: 0,
             marker: x % 2 == 1,
+            nib: "pencil".into(),
             color: 0x70FF_C107,
             width: 63,
             points: [x, 2, 500, 0, x + 1, -3, 1000, 8]

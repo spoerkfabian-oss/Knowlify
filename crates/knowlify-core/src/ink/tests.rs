@@ -597,6 +597,50 @@ fn the_newest_paper_wins_on_both_devices() {
 }
 
 #[test]
+fn nibs_are_kept_also_newer_ones() {
+    let mut note = Notebook::new().unwrap();
+    let page = first_page(&note);
+    for nib in Nib::ALL {
+        let stroke = line(0, 100).with_nib(nib);
+        note.add_stroke(&page, stroke, 1).unwrap();
+    }
+    let pages = reopen(&note).pages()[0].clone();
+    let nibs = |page: &Page| -> Vec<Nib> {
+        let nib = |i: &Item| match &i.body {
+            Body::Stroke(s) => Some(s.nib),
+            _ => None,
+        };
+        page.items().filter_map(nib).collect()
+    };
+    let mut found = nibs(&pages);
+    found.sort_by_key(|nib| *nib as u8);
+    assert_eq!(found, Nib::ALL);
+    let mut json = serde_json::to_value(line(0, 100)).unwrap();
+    assert_eq!(json.get("nib"), None, "as in older versions");
+    json["nib"] = "feather".into();
+    let new: Stroke = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(new.nib, Nib::Fountain);
+    assert_eq!(serde_json::to_value(&new).unwrap(), json);
+}
+
+#[test]
+fn nibs_write_differently() {
+    let at = |x, y, pressure| Point {
+        x,
+        y,
+        pressure,
+        time: 0,
+    };
+    let look = |nib: Nib, x, y, pressure| nib.look(&at(0, 0, pressure), &at(x, y, pressure));
+    assert_eq!(look(Nib::Fountain, 9, 0, 500), (0.5, 1.0));
+    assert_eq!(look(Nib::Ball, 9, 0, 100), (1.0, 1.0));
+    let broad = line(0, 9).with_nib(Nib::Calligraphy).edge().unwrap();
+    assert!(broad[0] > 10.0 && broad[1] == -broad[0]);
+    assert_eq!(line(0, 9).edge(), None);
+    assert!(look(Nib::Pencil, 9, 0, 200).1 < look(Nib::Pencil, 9, 0, 900).1);
+}
+
+#[test]
 fn paper_has_a_colour() {
     let mut note = Notebook::new().unwrap();
     let page = first_page(&note);

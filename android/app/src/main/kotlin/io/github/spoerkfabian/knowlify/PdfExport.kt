@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.withSave
 import androidx.core.graphics.withTranslation
 import io.github.spoerkfabian.knowlify.core.PagePicture
@@ -138,15 +139,32 @@ private fun drawLine(canvas: Canvas, item: Written, fileUnits: Float, dark: Bool
         canvas.drawPath(path, paint)
         return
     }
+    val nib = nibOf(data.nib)
+    // From the middle of a broad nib to its upper right end.
+    val edge = if (nib == Nib.CALLIGRAPHY) full * (1 - NIB_EDGE) / 2 * sqrt(0.5f) else 0f
+    // Where pieces of a pencil line meet, round ends would make dots.
+    if (nib == Nib.PENCIL) paint.strokeCap = Paint.Cap.BUTT
+    val opaque = paint.color
     points.zipWithNext { from, to ->
-        val pressure = (from.pressure + to.pressure) / 2 / FULL_PRESSURE
-        paint.strokeWidth = full * pressure.coerceIn(LEAST_WIDTH, 1f)
-        canvas.drawLine(from.x / fileUnits, from.y / fileUnits, to.x / fileUnits, to.y / fileUnits, paint)
+        val (width, opacity) = lookOf(nib, (from.pressure + to.pressure) / 2 / FULL_PRESSURE)
+        paint.strokeWidth = full * width
+        paint.color = ColorUtils.setAlphaComponent(opaque, (0xFF * opacity).roundToInt())
+        val (x, y) = from.x / fileUnits to from.y / fileUnits
+        val (toX, toY) = to.x / fileUnits to to.y / fileUnits
+        if (edge == 0f) {
+            canvas.drawLine(x, y, toX, toY, paint)
+        } else {
+            val area = Path()
+            area.moveTo(x - edge, y + edge)
+            area.lineTo(x + edge, y - edge)
+            area.lineTo(toX + edge, toY - edge)
+            area.lineTo(toX - edge, toY + edge)
+            area.close()
+            paint.style = Paint.Style.FILL_AND_STROKE
+            canvas.drawPath(area, paint)
+        }
     }
 }
-
-/** How thin a pen gets without pressure, as a part of its width. */
-private const val LEAST_WIDTH = 0.4f
 
 /** Where files wait for the app they are shared with. */
 fun sharedFile(cache: File, name: String): File {

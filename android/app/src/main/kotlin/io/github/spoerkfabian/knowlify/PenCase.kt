@@ -16,20 +16,24 @@ private const val MAX_FAVORITES = 6
 /** The widths to choose from. */
 enum class PenSize(val factor: Float) { THIN(0.6f), MEDIUM(1f), THICK(2f) }
 
-/** Colour (`0xAARRGGBB`) and width of a pen. */
-data class PenLook(val color: Int, val size: PenSize)
+/** Colour (`0xAARRGGBB`), width and tip of a pen. */
+data class PenLook(val color: Int, val size: PenSize, val nib: Nib = Nib.FOUNTAIN)
 
 /** A pen kept for quick use. */
 data class Favorite(val isMarker: Boolean, val look: PenLook) {
-    override fun toString() = "${if (isMarker) "marker" else "pen"} ${hexOf(look.color)} ${look.size.name}"
+    private val kind get() = if (isMarker) "marker" else "pen"
+
+    override fun toString() = "$kind ${hexOf(look.color)} ${look.size.name} ${look.nib.kind}"
 }
 
 /** Reads what [Favorite.toString] wrote; null if it is something else. */
 fun favoriteOf(text: String): Favorite? {
-    val (kind, hex, name) = text.split(' ').takeIf { it.size == 3 } ?: return null
+    val parts = text.split(' ')
+    if (parts.size !in 3..4) return null
+    val (kind, hex, name) = parts
     val color = colorOf(hex) ?: return null
     val size = PenSize.entries.find { it.name == name } ?: return null
-    return Favorite(kind == "marker", PenLook(color, size))
+    return Favorite(kind == "marker", PenLook(color, size, nibOf(parts.getOrElse(3) { "" })))
 }
 
 /** `#1E5BD0` */
@@ -79,7 +83,11 @@ class PenCase(private val store: SharedPreferences) {
 
     private fun size(key: String) = PenSize.entries.find { it.name == store.getString(key, null) } ?: PenSize.MEDIUM
 
-    private fun look(key: String, color: Int) = PenLook(store.getInt("${key}_color", color), size("${key}_size"))
+    private fun look(key: String, color: Int) = PenLook(
+        store.getInt("${key}_color", color),
+        size("${key}_size"),
+        nibOf(store.getString("${key}_nib", null).orEmpty()),
+    )
 
     /** The marker if it is in hand, or else the pen. */
     val look: PenLook get() = if (tool == Tool.MARKER) marker else pen
@@ -93,6 +101,8 @@ class PenCase(private val store: SharedPreferences) {
     }
 
     fun pick(color: Int) = keep(look.copy(color = color))
+
+    fun pick(nib: Nib) = keep(look.copy(nib = nib))
 
     fun pick(size: PenSize) {
         if (tool == Tool.ERASER) {
@@ -109,6 +119,7 @@ class PenCase(private val store: SharedPreferences) {
         store.edit {
             putInt("${key}_color", look.color)
             putString("${key}_size", look.size.name)
+            putString("${key}_nib", look.nib.kind)
         }
     }
 

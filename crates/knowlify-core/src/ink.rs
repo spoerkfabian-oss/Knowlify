@@ -14,7 +14,7 @@ pub use edit::{Place, Rubber, Transform};
 pub use file::MAX_FILE_MEGABYTES;
 pub use file::{media_name, InkError, Media};
 pub use model::{
-    Background, Body, Id, Item, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
+    Background, Body, Id, Item, Nib, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
 };
 pub use notebook::{Changed, NewPage, Notebook};
 pub use select::Clip;

@@ -72,6 +72,7 @@ One ZIP file per note, version 1:
 
 - Lengths are in 1/100 mm. A stroke holds what the pen reported (`x`, `y`, `p` pressure 0–1000, `t`
   milliseconds), each as the difference to the number before; how it is drawn is up to the program.
+- `nib` of a pen stroke is `ball`, `calligraphy` or `pencil`; missing or unknown = a fountain pen, wider with more pressure.
 - A clean shape made by holding the pen (`ink/shape.rs`) is an ordinary stroke.
 - Typed text is an item of type `text`: `x`, `y`, `width`, `size` of the letters, `line` (height of a line),
   `color`, `text`.

@@ -31,7 +31,7 @@ class Written(val data: PenStroke, private val fileUnits: Float) {
     val stroke: Stroke by lazy(LazyThreadSafetyMode.PUBLICATION) { data.toStroke(fileUnits) }
 
     private val onDark: Stroke by lazy(LazyThreadSafetyMode.NONE) {
-        stroke.copy(stroke.brush.copyWithColorIntArgb(inkOnPaper(data.color, darkPaper = true)))
+        stroke.copy(stroke.brush.copyWithColorIntArgb(inkOnPaper(stroke.brush.colorIntArgb, darkPaper = true)))
     }
 
     /** Where it is on the page; null = nowhere. Known without asking the drawing library again. */

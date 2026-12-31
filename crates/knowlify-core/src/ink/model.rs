@@ -325,12 +325,66 @@ pub enum Tool {
     Marker,
 }
 
+/// The tip of a [`Tool::Pen`]. Versions that do not know one draw it as a fountain pen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Nib {
+    /// Wider with more pressure.
+    #[default]
+    Fountain,
+    /// The same width everywhere.
+    Ball,
+    /// Broad and slanted: thin along a line that rises to the right, wide across it.
+    Calligraphy,
+    /// Darker with more pressure.
+    Pencil,
+}
+
+/// Thickness of the calligraphy nib, as a part of its breadth.
+const NIB_EDGE: f32 = 0.2;
+
+/// How a stroke's file calls its nib.
+const NIB: &str = "nib";
+
+impl Nib {
+    /// All of them.
+    pub const ALL: [Nib; 4] = [Nib::Fountain, Nib::Ball, Nib::Calligraphy, Nib::Pencil];
+
+    /// Its name in files.
+    pub fn name(self) -> &'static str {
+        match self {
+            Nib::Fountain => "fountain",
+            Nib::Ball => "ball",
+            Nib::Calligraphy => "calligraphy",
+            Nib::Pencil => "pencil",
+        }
+    }
+
+    /// The nib with this name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Nib::ALL.into_iter().find(|nib| nib.name() == name)
+    }
+
+    /// Width and opacity, as parts of those of the stroke, where the pen goes from `from` to `to`. For
+    /// [`Nib::Calligraphy`] the width of the thin edge that [`Stroke::edge`] sweeps along the line.
+    pub fn look(self, from: &Point, to: &Point) -> (f32, f32) {
+        let pressure = (from.pressure as f32 + to.pressure as f32) / 2_000.0;
+        match self {
+            Nib::Fountain => (pressure.clamp(0.4, 1.0), 1.0),
+            Nib::Ball => (1.0, 1.0),
+            Nib::Calligraphy => (NIB_EDGE, 1.0),
+            Nib::Pencil => (1.0, (0.25 + 0.75 * pressure).clamp(0.3, 1.0)),
+        }
+    }
+}
+
 /// One line drawn without lifting the pen. Holds what the pen reported, not how it is drawn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "StrokeFile", into = "StrokeFile")]
 pub struct Stroke {
     /// Pen or marker.
     pub tool: Tool,
+    /// Tip of the pen; a marker has only one.
+    pub nib: Nib,
     /// Red, green, blue and opacity.
     pub color: [u8; 4],
     /// Width at normal pressure.
@@ -358,11 +412,23 @@ impl Stroke {
     pub fn new(tool: Tool, color: [u8; 4], width: u32, points: Vec<Point>) -> Self {
         Stroke {
             tool,
+            nib: Nib::default(),
             color,
             width,
             points,
             extra: Extra::new(),
         }
+    }
+
+    /// The same stroke with another nib.
+    pub fn with_nib(self, nib: Nib) -> Self {
+        Stroke { nib, ..self }
+    }
+
+    /// From the middle of a calligraphy nib to its upper right end, in 1/100 mm; `None` = another nib.
+    pub fn edge(&self) -> Option<[f32; 2]> {
+        let half = self.width as f32 * (1.0 - NIB_EDGE) / 2.0 * std::f32::consts::FRAC_1_SQRT_2;
+        (self.tool == Tool::Pen && self.nib == Nib::Calligraphy).then_some([half, -half])
     }
 
     /// The same pen along other points. Their time starts at 0 again.
@@ -416,7 +482,10 @@ fn sums(steps: Vec<i32>) -> impl Iterator<Item = i32> {
 }
 
 impl From<Stroke> for StrokeFile {
-    fn from(s: Stroke) -> Self {
+    fn from(mut s: Stroke) -> Self {
+        if s.nib != Nib::default() {
+            s.extra.insert(NIB.to_owned(), s.nib.name().into());
+        }
         StrokeFile {
             tool: s.tool,
             color: color_text(s.color),
@@ -433,7 +502,7 @@ impl From<Stroke> for StrokeFile {
 impl TryFrom<StrokeFile> for Stroke {
     type Error = &'static str;
 
-    fn try_from(f: StrokeFile) -> Result<Self, Self::Error> {
+    fn try_from(mut f: StrokeFile) -> Result<Self, Self::Error> {
         let color = parse_color(&f.color)?;
         if [f.y.len(), f.p.len(), f.t.len()] != [f.x.len(); 3] {
             return Err("a stroke's lists differ in length");
@@ -448,8 +517,15 @@ impl TryFrom<StrokeFile> for Stroke {
                 time,
             })
             .collect();
+        // One of a newer version stays where it is, to be written back.
+        let nib = f.extra.get(NIB).and_then(Value::as_str);
+        let nib = nib.and_then(Nib::from_name);
+        if nib.is_some() {
+            f.extra.remove(NIB);
+        }
         Ok(Stroke {
             tool: f.tool,
+            nib: nib.unwrap_or_default(),
             color,
             width: f.width,
             points,

@@ -7,12 +7,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +81,7 @@ fun Toolbar(case: PenCase, dark: Boolean, hasSelection: Boolean, view: PenView, 
             Favorites(case, dark)
             when (case.tool) {
                 Tool.PEN, Tool.MARKER -> {
+                    if (case.tool == Tool.PEN) Nibs(case)
                     Sizes(case)
                     Line()
                     Colors(case, dark, case.look.color, case::pick)
@@ -127,13 +131,19 @@ private fun Line() = VerticalDivider(Modifier.padding(horizontal = 4.dp).size(1.
 private fun Favorites(case: PenCase, dark: Boolean) {
     val inHand = case.inHand
     case.favorites.forEachIndexed { index, favorite ->
-        Choice(stringResource(R.string.favorite, index + 1), favorite == inHand, { case.pick(favorite) }) {
+        val nib = stringResource(if (favorite.isMarker) R.string.marker else label(favorite.look.nib))
+        val name = stringResource(R.string.favorite, index + 1, nib)
+        Choice(name, favorite == inHand, { case.pick(favorite) }) {
             Icon(
                 painterResource(if (favorite.isMarker) R.drawable.ic_marker else R.drawable.ic_pen),
                 null,
                 Modifier.size(12.dp + 6.dp * (favorite.look.size.ordinal + 1)),
                 Color(inkOnPaper(favorite.look.color, dark)),
             )
+            // Which kind of pen: its first letter.
+            if (!favorite.isMarker) {
+                Text(nib.take(1), Modifier.align(Alignment.BottomEnd).padding(end = 6.dp), style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
     val isKept = inHand != null && inHand in case.favorites
@@ -155,6 +165,31 @@ private fun Sizes(case: PenCase) {
         Choice(stringResource(label(choice)), case.size == choice, { case.pick(choice) }) {
             val dot = 5.dp + 5.5.dp * choice.ordinal
             Box(Modifier.size(dot).background(MaterialTheme.colorScheme.onSurface, CircleShape))
+        }
+    }
+}
+
+@StringRes
+private fun label(nib: Nib) = when (nib) {
+    Nib.FOUNTAIN -> R.string.fountain_pen
+    Nib.BALL -> R.string.ballpoint
+    Nib.CALLIGRAPHY -> R.string.calligraphy
+    Nib.PENCIL -> R.string.pencil
+}
+
+/** The tip of the pen, and a menu of the others. */
+@Composable
+private fun Nibs(case: PenCase) {
+    var isOpen by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ isOpen = true }) { Text(stringResource(label(case.look.nib))) }
+        DropdownMenu(isOpen, { isOpen = false }) {
+            for (nib in Nib.entries) {
+                DropdownMenuItem({ Text(stringResource(label(nib))) }, {
+                    isOpen = false
+                    case.pick(nib)
+                })
+            }
         }
     }
 }
@@ -198,7 +233,7 @@ private fun Colors(case: PenCase, dark: Boolean, chosen: Int?, onColor: (Int) ->
 
 /** One of several things to choose from; a ring marks the chosen one. */
 @Composable
-private fun Choice(name: String, selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun Choice(name: String, selected: Boolean, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     val ring = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
     Box(
         Modifier

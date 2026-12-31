@@ -1,6 +1,11 @@
 package io.github.spoerkfabian.knowlify
 
+import android.annotation.SuppressLint
+import androidx.core.graphics.ColorUtils
 import androidx.ink.brush.Brush
+import androidx.ink.brush.BrushFamily
+import androidx.ink.brush.BrushTip
+import androidx.ink.brush.ExperimentalInkCustomBrushApi
 import androidx.ink.brush.InputToolType
 import androidx.ink.brush.StockBrushes
 import androidx.ink.strokes.MutableStrokeInputBatch
@@ -16,14 +21,52 @@ const val FULL_PRESSURE = 1000f
 /** Bytes of a point: x, y, pressure and time. */
 private const val POINT_BYTES = 16
 
-/** The brush that draws a pen or marker of this width in page units. */
-fun brushOf(isMarker: Boolean, color: Int, width: Float): Brush {
+/** Tips of the pen as the file calls them. */
+enum class Nib(val kind: String) { FOUNTAIN("fountain"), BALL("ball"), CALLIGRAPHY("calligraphy"), PENCIL("pencil") }
+
+/** The nib the file calls [kind]; what is not known is a fountain pen. */
+fun nibOf(kind: String): Nib = Nib.entries.find { it.kind == kind } ?: Nib.FOUNTAIN
+
+/** Thickness of the calligraphy nib, as a part of its breadth. */
+const val NIB_EDGE = 0.2f
+
+/** How light a pencil writes without pressure. */
+private const val LIGHTEST = 0.25f
+
+// The drawing library is only there on the tablet: made when first used, tests can do without.
+// It calls custom tips internal still; its version is fixed, so an update cannot break them unseen.
+
+/** Broad, and rising to the right. */
+private val CALLIGRAPHY by lazy(::broadTip)
+
+@SuppressLint("RestrictedApi")
+@OptIn(ExperimentalInkCustomBrushApi::class)
+private fun broadTip() =
+    BrushFamily(BrushTip(scaleX = 1f, scaleY = NIB_EDGE, cornerRounding = 1f, rotationDegrees = -45f))
+
+/**
+ * The brush that draws a pen or marker of this width in page units. A pencil line is as dark as the [pressure] from
+ * 0 to 1 in all of it: older versions of Android cannot change that along the way.
+ */
+fun brushOf(isMarker: Boolean, nib: Nib, color: Int, width: Float, pressure: Float = 0.5f): Brush {
     val size = width.coerceIn(0.1f, PAGE_WIDTH)
-    return if (isMarker) {
-        Brush.createWithColorIntArgb(StockBrushes.highlighter(), color, size, 0.1f)
-    } else {
-        Brush.createWithColorIntArgb(StockBrushes.pressurePen(), color, size, 0.05f)
+    val family = when {
+        isMarker -> StockBrushes.highlighter()
+        nib == Nib.BALL || nib == Nib.PENCIL -> StockBrushes.marker()
+        nib == Nib.CALLIGRAPHY -> CALLIGRAPHY
+        else -> StockBrushes.pressurePen()
     }
+    val opacity = if (isMarker) 1f else lookOf(nib, pressure).second
+    val shown = ColorUtils.setAlphaComponent(color, ((color ushr 24) * opacity).roundToInt())
+    return Brush.createWithColorIntArgb(family, shown, size, if (isMarker) 0.1f else 0.05f)
+}
+
+/** Width and opacity where the pen goes with this [pressure] from 0 to 1, as parts of those of the stroke. */
+fun lookOf(nib: Nib, pressure: Float): Pair<Float, Float> = when (nib) {
+    Nib.FOUNTAIN -> pressure.coerceIn(0.4f, 1f) to 1f
+    Nib.BALL -> 1f to 1f
+    Nib.CALLIGRAPHY -> NIB_EDGE to 1f
+    Nib.PENCIL -> 1f to (LIGHTEST + (1 - LIGHTEST) * pressure).coerceIn(0.3f, 1f)
 }
 
 /** Collects what the pen reports while a stroke is written, in the form of the file. */
@@ -76,5 +119,7 @@ fun PenStroke.toStroke(fileUnits: Float): Stroke {
         )
         last = point
     }
-    return Stroke(brushOf(marker, color, width.toFloat() / fileUnits), batch)
+    val pressure = filePoints().map { it.pressure }.average().takeIf { it.isFinite() } ?: 0.0
+    val look = pressure.toFloat() / FULL_PRESSURE
+    return Stroke(brushOf(marker, nibOf(nib), color, width.toFloat() / fileUnits, look), batch)
 }

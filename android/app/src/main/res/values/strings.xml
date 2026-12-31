@@ -29,7 +29,7 @@
         <item quantity="other">%d days left</item>
     </plurals>
     <string name="reading">Reading only</string>
-    <string name="favorite">Favorite %1$d</string>
+    <string name="favorite">Favorite %1$d: %2$s</string>
     <string name="add_favorite">Keep this pen as a favorite</string>
     <string name="remove_favorite">Remove this favorite</string>
     <string name="page">Page</string>
@@ -53,6 +53,10 @@
     <string name="color_board">Blackboard</string>
     <string name="color_navy">Dark blue</string>
     <string name="color_black">Black</string>
+    <string name="fountain_pen">Fountain pen</string>
+    <string name="ballpoint">Ballpoint</string>
+    <string name="calligraphy">Calligraphy</string>
+    <string name="pencil">Pencil</string>
     <string name="narrow">Narrow</string>
     <string name="wide">Wide</string>
     <string name="this_page">This page</string>

@@ -17,6 +17,10 @@ class PenCaseTest {
     fun favoritePensAreReadAsWritten() {
         val pen = Favorite(isMarker = true, PenLook(0xFFFFC107.toInt(), PenSize.THICK))
         assertEquals(pen, favoriteOf(pen.toString()))
+        val pencil = Favorite(isMarker = false, PenLook(0xFF000000.toInt(), PenSize.THIN, Nib.PENCIL))
+        assertEquals(pencil, favoriteOf(pencil.toString()))
+        val old = Favorite(isMarker = false, PenLook(0xFF000000.toInt(), PenSize.THIN))
+        assertEquals("kept by an older version", old, favoriteOf("pen #000000 THIN"))
         for (wrong in listOf("", "pen", "pen #FFC107 HUGE", "pen yellow THIN")) assertNull(wrong, favoriteOf(wrong))
     }
 

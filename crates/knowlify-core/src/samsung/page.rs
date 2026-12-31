@@ -6,7 +6,7 @@ use super::bytes::{Block, Bytes};
 use super::picture::{Placed, PICTURE};
 use super::typed::Typed;
 use super::{lose, Broken, Losses, Lost};
-use crate::ink::{Background, Body, NewPage, Point, Stroke, Tool, A4_WIDTH};
+use crate::ink::{Background, Body, NewPage, Nib, Point, Stroke, Tool, A4_WIDTH};
 
 /// Full pressure in a stroke of ours.
 const FULL_PRESSURE: f64 = 1000.0;
@@ -336,5 +336,38 @@ fn stroke(
         })
         .collect();
     let width = (f64::from(size) * scale).round().max(1.0) as u32;
-    Ok(Some(Stroke::new(tool, color, width, points)))
+    let stroke = Stroke::new(tool, color, width, points);
+    Ok(Some(stroke.with_nib(nib_of(pen))))
+}
+
+/// The nib most like Samsung's `pen`.
+fn nib_of(pen: &str) -> Nib {
+    let is = |names: &[&str]| names.iter().any(|name| pen.contains(name));
+    if is(&["Pencil"]) {
+        Nib::Pencil
+    } else if is(&["Oblique", "Calligraphy"]) {
+        Nib::Calligraphy
+    } else if is(&["Ball"]) {
+        Nib::Ball
+    } else {
+        Nib::Fountain
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samsungs_pens_get_a_like_nib() {
+        for (pen, nib) in [
+            ("Pencil3", Nib::Pencil),
+            ("ObliquePen", Nib::Calligraphy),
+            ("BallPen", Nib::Ball),
+            ("FountainPen", Nib::Fountain),
+            ("", Nib::Fountain),
+        ] {
+            assert_eq!(nib_of(pen), nib, "{pen}");
+        }
+    }
 }

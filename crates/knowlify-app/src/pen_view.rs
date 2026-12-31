@@ -21,6 +21,7 @@ const MIN_WIDTH: f32 = 1.0;
 const MAX_GAP: f32 = 0.3;
 /// Widths that differ less look the same, in points.
 const SAME_WIDTH: f32 = 0.1;
+const SAME_OPACITY: f32 = 0.02;
 /// Gap between two pages.
 const GAP: f32 = 12.0;
 /// Space below the last line of an endless page, in 1/100 mm.
@@ -350,11 +351,6 @@ fn draw_paper(painter: &egui::Painter, page: &Page, place: Rect, scale: f32, col
     }
 }
 
-/// How wide a pen writes that is `full` wide at full pressure. Thinner lines would look faded.
-fn pressure_width(point: &Point, full: f32) -> f32 {
-    (full * (point.pressure as f32 / 1000.0).clamp(0.4, 1.0)).max(MIN_WIDTH)
-}
-
 fn draw_stroke(
     painter: &egui::Painter,
     stroke: &Stroke,
@@ -374,7 +370,7 @@ fn draw_stroke(
         return;
     }
     // Points that fall on the same spot of the screen only cost time.
-    let mut points: Vec<(Pos2, f32)> = Vec::new();
+    let mut points: Vec<(Pos2, &Point)> = Vec::new();
     for (i, point) in stroke.points.iter().enumerate() {
         let place = at(point);
         let last = i + 1 == stroke.points.len();
@@ -383,15 +379,20 @@ fn draw_stroke(
                 .last()
                 .is_none_or(|(p, _)| p.distance_sq(place) > 0.5)
         {
-            points.push((place, pressure_width(point, full)));
+            points.push((place, point));
         }
     }
-    let Some(&(first, first_width)) = points.first() else {
+    let Some(&(first, point)) = points.first() else {
         return;
     };
     let color = ink_on_paper(stroke.color, dark);
+    // Thinner lines would look faded.
+    let look = |from: &Point, to: &Point| {
+        let (width, opacity) = stroke.nib.look(from, to);
+        ((full * width).max(MIN_WIDTH), opacity)
+    };
     if points.len() == 1 {
-        painter.circle_filled(first, first_width / 2.0, color);
+        painter.circle_filled(first, look(point, point).0 / 2.0, color);
         return;
     }
     if stroke.tool == Tool::Marker || stroke.color[3] < 255 {
@@ -400,35 +401,75 @@ fn draw_stroke(
         painter.add(Shape::line(way, Line::new(full, color)));
         return;
     }
-    // In pieces of one width with round joints: a line gets spikes where the pen turns sharply.
-    let is_joint = |i: usize| gap(&points[i - 1..=i + 1]) > MAX_GAP;
-    let width_of = |i: usize| (points[i].1 + points[i + 1].1) / 2.0;
+    if let Some([x, y]) = stroke.edge() {
+        let way: Vec<Pos2> = points.iter().map(|p| p.0).collect();
+        let width = look(point, point).0;
+        draw_broad(painter, &way, vec2(x, y) * scale, Line::new(width, color));
+        return;
+    }
+    // In pieces of one look with round joints: a line gets spikes where the pen turns sharply.
+    let looks: Vec<_> = points.windows(2).map(|p| look(p[0].1, p[1].1)).collect();
+    let is_joint = |i: usize| gap([i - 1, i, i + 1].map(|i| points[i].0), looks[i].0) > MAX_GAP;
     let mut start = 0;
     for i in 1..points.len() {
-        let is_last = i + 1 == points.len();
-        if is_last || is_joint(i) || (width_of(i) - width_of(start)).abs() > SAME_WIDTH {
+        let (width, opacity) = looks[start];
+        let is_new = |look: &(f32, f32)| {
+            (look.0 - width).abs() > SAME_WIDTH || (look.1 - opacity).abs() > SAME_OPACITY
+        };
+        if looks.get(i).is_none_or(is_new) || is_joint(i) {
             let way = points[start..=i].iter().map(|p| p.0).collect();
-            painter.add(Shape::line(way, Line::new(width_of(start), color)));
+            let line = Line::new(width, color.gamma_multiply(opacity));
+            painter.add(Shape::line(way, line));
             start = i;
         }
     }
-    for (i, &(place, width)) in points.iter().enumerate() {
+    for (i, &(place, _)) in points.iter().enumerate() {
+        let (before, after) = (looks[i.saturating_sub(1)], looks[i.min(looks.len() - 1)]);
+        let width = before.0.min(after.0);
         let is_end = i == 0 || i + 1 == points.len();
-        if width > 1.5 && (is_end || is_joint(i)) {
+        // On see-through lines they would be seen.
+        if width > 1.5 && before.1 == 1.0 && (is_end || is_joint(i)) {
             painter.circle_filled(place, width / 2.0, color);
         }
     }
 }
 
-/// How wide the notch is at the outside of the bend in the middle of these three points.
-fn gap(points: &[(Pos2, f32)]) -> f32 {
-    let (before, after) = (points[1].0 - points[0].0, points[2].0 - points[1].0);
-    let (before, after) = (before.normalized(), after.normalized());
+/// Draws the way of a broad nib that reaches from `-edge` to `edge` around the pen and is as thick as `line`.
+fn draw_broad(painter: &egui::Painter, way: &[Pos2], edge: Vec2, line: Line) {
+    let mut area = egui::Mesh::default();
+    for (i, place) in (0..).zip(way) {
+        area.colored_vertex(*place - edge, line.color);
+        area.colored_vertex(*place + edge, line.color);
+        if i > 0 {
+            let last = 2 * (i - 1);
+            area.add_triangle(last, last + 1, last + 2);
+            area.add_triangle(last + 1, last + 2, last + 3);
+        }
+    }
+    painter.add(Shape::mesh(area));
+    // The ends of the nib make smooth borders.
+    for end in [-edge, edge] {
+        let border = way.iter().map(|p| *p + end).collect();
+        painter.add(Shape::line(border, line));
+    }
+    for place in way.first().into_iter().chain(way.last()) {
+        painter.line_segment([*place - edge, *place + edge], line);
+        painter.circle_filled(*place - edge, line.width / 2.0, line.color);
+        painter.circle_filled(*place + edge, line.width / 2.0, line.color);
+    }
+}
+
+/// How wide the notch is at the outside of the bend in the middle of these places of a line.
+fn gap([before, middle, after]: [Pos2; 3], width: f32) -> f32 {
+    let (before, after) = (
+        (middle - before).normalized(),
+        (after - middle).normalized(),
+    );
     if before.dot(after) <= 0.0 {
         return f32::INFINITY;
     }
     let turn = before.x * after.y - before.y * after.x;
-    points[1].1 / 2.0 * turn.abs()
+    width / 2.0 * turn.abs()
 }
 
 fn draw_picture(

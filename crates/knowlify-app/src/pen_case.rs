@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Color32, Ui};
-use knowlify_core::ink::{clean_shape, Body, Id, Notebook, Place, Point, Rubber, Stroke, Tool};
+use knowlify_core::ink::{
+    clean_shape, Body, Id, Nib, Notebook, Place, Point, Rubber, Stroke, Tool,
+};
 
 use crate::app::Action;
 use crate::pen_view::ink_on_paper;
@@ -20,6 +22,7 @@ const COLORS: [(&str, [u8; 3]); 5] = [
 
 /// Widths in 1/100 mm and the opacity of the marker, as on the tablet.
 const PEN_WIDTH: f32 = 63.0;
+const CALLIGRAPHY_WIDTH: f32 = 150.0;
 const MARKER_WIDTH: f32 = 588.0;
 const MARKER_OPACITY: u8 = 0x70;
 /// Half the eraser's width in 1/100 mm.
@@ -78,6 +81,7 @@ pub struct PenCase {
     /// The tool in the hand.
     pub held: Held,
     pen: Look,
+    nib: Nib,
     marker: Look,
     eraser: Size,
     /// The eraser takes only what it touches, not whole strokes.
@@ -93,6 +97,7 @@ impl Default for PenCase {
         PenCase {
             held: Held::Pen,
             pen: look([0, 0, 0]),
+            nib: Nib::Fountain,
             marker: look([0xFF, 0xC1, 0x07]),
             eraser: Size::Medium,
             exact: false,
@@ -116,18 +121,26 @@ impl PenCase {
 
     /// The pointer went down on `page` at the time `now` (seconds).
     pub fn start(&self, page: Id, point: Point, note: &Notebook, now: f64) -> Drawing {
+        let nib = if self.held == Held::Pen {
+            self.nib
+        } else {
+            Nib::default()
+        };
         let ink = |tool, look: Look, width: f32, opacity| {
             let [r, g, b] = look.color;
             let width = (width * look.size.factor()).round() as u32;
             let stroke = Stroke::new(tool, [r, g, b, opacity], width, vec![point]);
             Drawing::Ink {
                 page: page.clone(),
-                stroke,
+                stroke: stroke.with_nib(nib),
                 began: now,
                 resting: None,
             }
         };
         match self.held {
+            Held::Pen if nib == Nib::Calligraphy => {
+                ink(Tool::Pen, self.pen, CALLIGRAPHY_WIDTH, 255)
+            }
             Held::Pen => ink(Tool::Pen, self.pen, PEN_WIDTH, 255),
             Held::Marker => ink(Tool::Marker, self.marker, MARKER_WIDTH, MARKER_OPACITY),
             Held::Eraser => {
@@ -375,6 +388,17 @@ pub fn toolbar(ui: &mut Ui, case: &PenCase, dark: bool, actions: &mut Vec<Action
             ("Thick", Size::Thick),
         ] {
             ui.selectable_value(size, value, name);
+        }
+        if new.held == Held::Pen {
+            ui.separator();
+            for (name, nib) in [
+                ("Fountain pen", Nib::Fountain),
+                ("Ballpoint", Nib::Ball),
+                ("Calligraphy", Nib::Calligraphy),
+                ("Pencil", Nib::Pencil),
+            ] {
+                ui.selectable_value(&mut new.nib, nib, name);
+            }
         }
     });
     if new != *case {

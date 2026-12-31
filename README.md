@@ -29,8 +29,9 @@ report lists what does not (such as shapes and recordings). Keep the originals u
 ## Write by hand on the computer
 
 "New pen note" makes a page to write on with a pen or the mouse; notes from the tablet and from Samsung Notes can be
-written on too. Pick pen, marker or eraser, a colour and a width at the top. Ctrl+Z takes a stroke back.
-Hold still at the end of a line, circle, ellipse, triangle or rectangle, and it becomes a clean one (on the tablet, too). Saved by itself.
+written on too. Pick pen, marker or eraser, a colour, a width and a kind of pen (fountain pen, ballpoint, calligraphy,
+pencil) at the top. Ctrl+Z takes a stroke back. Hold still at the end of a line, circle, ellipse, triangle or
+rectangle, and it becomes a clean one (on the tablet, too). Saved by itself.
 
 ## The same notes on tablet and computers
 

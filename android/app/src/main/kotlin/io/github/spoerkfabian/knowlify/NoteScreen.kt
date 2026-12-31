@@ -145,6 +145,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
                 it.isReading = isReading
                 it.tool = case.tool
                 it.penColor = case.look.color
+                it.nib = case.look.nib
                 it.widthFactor = case.size.factor
                 it.eraserKind = case.eraser
                 it.darkPaper = dark

@@ -132,11 +132,18 @@
 
 ## History
 
-- 2026-12-30: holding the pen still for 0.6 s at the end of a stroke makes a clean shape (`ink/shape.rs`, tablet and PC). It is
-  an ordinary stroke in the file; undo first brings back the drawn one. Things under 10 mm stay writing.
-- 2026-12-30: coloured paper (tablet: Page > Paper; the PC shows it). It keeps its colour in light and dark mode; ink on
-  it is shown light or dark to fit the paper, not the mode. PDF pages stay white; an exported PDF keeps the colour. Older versions show the usual paper.
-- 2026-12-30: tablet: share a note as PDF. White paper, strokes stay sharp lines; an endless page is cut between two
+- 2026-12-30: four kinds of pen (`Nib`). Older versions draw the new ones as a fountain pen and keep them. The width
+  of each is drawn in three places that must agree: `Nib::look` (PC), `brushOf` (tablet), `lookOf` (PDF). The pencil
+  gets darker with pressure (on the tablet's screen the whole stroke at once, as Android before 14 cannot do more); it
+  has no paper grain and no tilt yet. Samsung's pencil, ballpoint and slanted pen are imported as such (names not
+  checked with a real note yet). `androidx.ink` 1.0.0 still calls custom tips internal: look at `StrokeFile.kt` before
+  updating it.
+- 2026-12-30: holding the pen still for 0.6 s at the end of a stroke makes a clean shape (`ink/shape.rs`, tablet and
+  PC). It is an ordinary stroke in the file; undo first brings back the drawn one. Things under 10 mm stay writing.
+- 2026-12-30: coloured paper (tablet: Page > Paper; the PC shows it). It keeps its colour in light and dark mode; ink
+  on it is shown light or dark to fit the paper, not the mode. PDF pages stay white; an exported PDF keeps the colour.
+  Older versions show the usual paper.
+- 2026-12-30: tablet: share a note as PDF. White paper (or its own colour), strokes stay sharp lines; an endless page is cut between two
   ruled lines. Android keeps the whole PDF in memory, so pictures share 256 MB and get smaller when there are many
   (up to about 270); inserted PDF pages become pictures.
 - 2026-12-30: writing on pen notes on the PC. `Vault::save_pen` is now the one way to save a pen note, for PC and
