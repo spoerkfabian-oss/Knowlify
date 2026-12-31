@@ -83,6 +83,7 @@ fn run() -> anyhow::Result<()> {
     // Deleted when the program ends.
     let demo = args.demo.then(demo::create).transpose()?;
     let mut settings = settings::default_folder();
+    monitor::introduce();
     monitor::set(settings.as_deref().is_none_or(settings::monitor));
     if let Some(demo) = &demo {
         settings = None;

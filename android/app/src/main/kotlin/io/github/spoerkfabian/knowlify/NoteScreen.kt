@@ -29,8 +29,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +46,7 @@ import io.github.spoerkfabian.knowlify.core.PageText
 private const val PICTURE_PART = 0.6f
 
 /** Windows less wide than this show their buttons in two rows. */
-private const val NARROW_DP = 600
+private val NARROW = 600.dp
 
 /** The open note: title and steps at the top, the tools below, then the pages. */
 @Composable
@@ -122,7 +123,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
             }
         }
         // A phone has no room for everything in one row.
-        val isNarrow = LocalConfiguration.current.screenWidthDp < NARROW_DP
+        val isNarrow = LocalWindowInfo.current.containerSize.width < with(LocalDensity.current) { NARROW.toPx() }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = desk::close) {
                 Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back))

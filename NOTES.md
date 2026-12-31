@@ -153,6 +153,7 @@
 - 2026-12-27: sync in the same Wi-Fi (phase T4), on PC and tablet. The review found two ways to move notes into
   the bin wrongly (drive unplugged during a scan; renaming only the capital letters on Android), both fixed. Lesson:
   a check must never create what it checks for.
+- 2026-12-31: Knowlify tells Timesaver its name and build (`build.txt`; "own" without one).
 - 2026-12-31: Android: windows narrower than 600 dp (phones) show the buttons of a note in two rows, and the title of the
   list opens the folders. Before, title and "Saved" had no room there.
 - 2026-12-31: Android: "write with the finger" as in Samsung Notes ("Drawing with finger"): on = one finger does what

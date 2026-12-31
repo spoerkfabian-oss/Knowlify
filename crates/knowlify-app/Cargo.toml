@@ -23,7 +23,7 @@ png = "0.18"
 rfd = "0.18"
 tempfile.workspace = true
 # Timesaver's recorder. Only here: the tablet app does not have it.
-trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", tag = "build-11" }
+trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", rev = "32942f2ebcee03b3792306993b147fe18a5088d1" }
 
 [lints]
 workspace = true

@@ -19,6 +19,24 @@ thread_local! {
     static KNOWN: Cell<u64> = const { Cell::new(0) };
 }
 
+/// Tells Timesaver whose numbers these are. Call it once, before the first [`set`].
+pub fn introduce() {
+    let program = std::env::current_exe().ok();
+    let build = program.and_then(|p| std::fs::read_to_string(p.with_file_name("build.txt")).ok());
+    trace_client::set_program("Knowlify", build_of(build.as_deref()));
+}
+
+/// The number in `build.txt`, which only installed versions have beside them.
+fn build_of(file: Option<&str>) -> &str {
+    let number = file.unwrap_or_default().trim();
+    let is_number = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    if is_number {
+        number
+    } else {
+        "own"
+    }
+}
+
 /// Starts or stops the measuring. Returns at once.
 pub fn set(on: bool) {
     let old = {
@@ -51,6 +69,19 @@ pub fn thread(name: &str) {
         let session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(session) = &*session {
             session.handle().register_thread(name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_build_is_a_number_or_our_own() {
+        assert_eq!(build_of(Some("11\n")), "11");
+        for file in [None, Some(""), Some("not a number")] {
+            assert_eq!(build_of(file), "own");
         }
     }
 }
