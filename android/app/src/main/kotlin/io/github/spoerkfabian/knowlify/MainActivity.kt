@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
     private val desk by lazy { (application as KnowlifyApp).desk }
     private val storage = StorageRequest(this)
     private val settings by lazy { settings(this) }
-    private val case by lazy { PenCase(settings) }
+    private val case by lazy { PenCase(settings, hasPen(this)) }
     private var mayUseFolder by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {

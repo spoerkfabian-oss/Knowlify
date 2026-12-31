@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,7 +93,7 @@ fun NoteListScreen(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
             }
             Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
                 val shown = shownNotes(all, desk.shownFolder, desk.search, desk.pins.paths)
-                Header(desk, shown.size, dark, onDark, showsBin = !isWide)
+                Header(desk, shown.size, dark, onDark, isWide)
                 Messages(desk, all.isEmpty(), shown.isEmpty())
                 LazyVerticalGrid(
                     GridCells.Adaptive(150.dp),
@@ -113,29 +115,23 @@ fun NoteListScreen(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun Header(desk: Desk, count: Int, dark: Boolean, onDark: (Boolean) -> Unit, showsBin: Boolean) {
+private fun Header(desk: Desk, count: Int, dark: Boolean, onDark: (Boolean) -> Unit, isWide: Boolean) {
     Row(
         Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(folderName(desk.shownFolder), style = MaterialTheme.typography.headlineMedium, maxLines = 1)
+            if (isWide) Title(desk) else FolderChoice(desk)
             Text(
                 pluralStringResource(R.plurals.count, count, count),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        OutlinedTextField(
-            value = desk.search,
-            onValueChange = { desk.search = it },
-            modifier = Modifier.width(260.dp),
-            placeholder = { Text(stringResource(R.string.search)) },
-            shape = RoundedCornerShape(28.dp),
-            singleLine = true,
-        )
-        if (showsBin) {
+        if (isWide) {
+            Search(desk, Modifier.width(260.dp))
+        } else {
             IconButton(desk::showBin) { Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.bin)) }
             IconButton(desk::showDevices) { Icon(painterResource(R.drawable.ic_devices), stringResource(R.string.devices)) }
         }
@@ -143,7 +139,56 @@ private fun Header(desk: Desk, count: Int, dark: Boolean, onDark: (Boolean) -> U
             Icon(painterResource(R.drawable.ic_dark), stringResource(R.string.dark))
         }
     }
+    if (!isWide) Search(desk, Modifier.fillMaxWidth())
 }
+
+@Composable
+private fun Title(desk: Desk) = Text(
+    folderName(desk.shownFolder),
+    style = MaterialTheme.typography.headlineMedium,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+)
+
+/** The title opens a menu of the folders where they have no room at the side. */
+@Composable
+private fun FolderChoice(desk: Desk) {
+    var isOpen by remember { mutableStateOf(false) }
+    var asksName by remember { mutableStateOf(false) }
+    if (asksName) {
+        NameDialog(R.string.new_folder, "", { asksName = false }) {
+            asksName = false
+            desk.createFolder(it)
+        }
+    }
+    Box {
+        Box(Modifier.clickable { isOpen = true }) { Title(desk) }
+        DropdownMenu(isOpen, { isOpen = false }) {
+            val folders = desk.list?.folders.orEmpty()
+            // Without folders there is only one place, and that is "All notes".
+            for (folder in listOf(null) + if (folders.isEmpty()) emptyList() else listOf("") + folders) {
+                DropdownMenuItem({ Text(folder?.ifEmpty { null } ?: folderName(folder)) }, {
+                    isOpen = false
+                    desk.showFolder(folder)
+                })
+            }
+            DropdownMenuItem({ Text(stringResource(R.string.new_folder)) }, {
+                isOpen = false
+                asksName = true
+            })
+        }
+    }
+}
+
+@Composable
+private fun Search(desk: Desk, modifier: Modifier) = OutlinedTextField(
+    value = desk.search,
+    onValueChange = { desk.search = it },
+    modifier = modifier,
+    placeholder = { Text(stringResource(R.string.search)) },
+    shape = RoundedCornerShape(28.dp),
+    singleLine = true,
+)
 
 @Composable
 private fun Messages(desk: Desk, noNotes: Boolean, nothingShown: Boolean) {

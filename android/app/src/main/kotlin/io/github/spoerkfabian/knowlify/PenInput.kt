@@ -1,5 +1,7 @@
 package io.github.spoerkfabian.knowlify
 
+import android.content.Context
+import android.os.Build
 import android.view.InputDevice
 import android.view.MotionEvent
 
@@ -20,9 +22,11 @@ fun roleOf(toolType: Int, buttons: Int, tool: Tool, isReading: Boolean = false, 
     else -> writingRoleOf(toolType, buttons, tool)
 }
 
-/** Whether this device has a pen of its own, like a tablet with the S Pen. */
-fun hasPen(): Boolean = InputDevice.getDeviceIds().any { id ->
-    InputDevice.getDevice(id)?.supportsSource(InputDevice.SOURCE_STYLUS) == true
+/** Whether this device has a pen of its own. Samsung's say so themselves; some without the S Pen name one all the same. */
+fun hasPen(context: Context): Boolean = if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+    context.packageManager.hasSystemFeature("com.sec.feature.spen_usp")
+} else {
+    InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.supportsSource(InputDevice.SOURCE_STYLUS) == true }
 }
 
 private fun writingRoleOf(toolType: Int, buttons: Int, tool: Tool): Role = when (toolType) {

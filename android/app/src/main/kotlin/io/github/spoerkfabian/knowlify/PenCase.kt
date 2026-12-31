@@ -51,9 +51,9 @@ fun withColor(own: List<Int>, color: Int): List<Int> =
     if (color in COLORS) own else (listOf(color) + (own - color)).take(OWN_COLORS)
 
 /** What was picked in the toolbar. Kept for the next note and the next start. */
-class PenCase(private val store: SharedPreferences) {
+class PenCase(private val store: SharedPreferences, hasPen: Boolean) {
     /** One finger writes and two move the page. At first only where there is no pen. */
-    var fingerWrites by mutableStateOf(store.getBoolean("finger_writes", !hasPen()))
+    var fingerWrites by mutableStateOf(store.getBoolean("finger_writes", !hasPen))
         private set
 
     /** Starts as the pen or marker used last; an eraser in hand would surprise. */

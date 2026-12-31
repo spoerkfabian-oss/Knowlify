@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -41,6 +43,9 @@ import io.github.spoerkfabian.knowlify.core.PageText
 
 /** Width of an inserted picture as a part of the page's. */
 private const val PICTURE_PART = 0.6f
+
+/** Windows less wide than this show their buttons in two rows. */
+private const val NARROW_DP = 600
 
 /** The open note: title and steps at the top, the tools below, then the pages. */
 @Composable
@@ -91,19 +96,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { desk.saveNow() }
     if (desk.mustDecide) UnsavedDialog(open.state, desk::decide)
     Column(Modifier.safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = desk::close) {
-                Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    open.title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                SaveLine(open.state, desk::saveNow)
-            }
+        val tools: @Composable () -> Unit = {
             if (!isReading) {
                 IconToggleButton(case.fingerWrites, case::letFingerWrite) {
                     Icon(painterResource(R.drawable.ic_finger), stringResource(R.string.finger_writes))
@@ -124,15 +117,35 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
             IconToggleButton(isReading, { isReading = it }) {
                 Icon(painterResource(R.drawable.ic_read), stringResource(R.string.reading))
             }
+            IconButton(onClick = { onDark(!dark) }) {
+                Icon(painterResource(R.drawable.ic_dark), stringResource(R.string.dark))
+            }
+        }
+        // A phone has no room for everything in one row.
+        val isNarrow = LocalConfiguration.current.screenWidthDp < NARROW_DP
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = desk::close) {
+                Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    open.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                SaveLine(open.state, desk::saveNow)
+            }
+            if (!isNarrow) tools()
             IconButton(onClick = view::undo, enabled = canUndo && !isReading) {
                 Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.undo))
             }
             IconButton(onClick = view::redo, enabled = canRedo && !isReading) {
                 Icon(painterResource(R.drawable.ic_redo), stringResource(R.string.redo))
             }
-            IconButton(onClick = { onDark(!dark) }) {
-                Icon(painterResource(R.drawable.ic_dark), stringResource(R.string.dark))
-            }
+        }
+        if (isNarrow) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceBetween) { tools() }
         }
         if (!isReading) Toolbar(
             case,
