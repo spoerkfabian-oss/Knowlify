@@ -154,7 +154,8 @@ impl Typing {
         true
     }
 
-    fn field(&self) -> egui::Id {
+    /// The field to type in.
+    pub fn field(&self) -> egui::Id {
         egui::Id::unique(("typing", self.page.as_str(), self.began))
     }
 }

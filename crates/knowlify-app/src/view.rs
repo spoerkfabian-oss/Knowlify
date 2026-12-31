@@ -76,6 +76,9 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
 /// Keyboard shortcuts. They are taken before the text fields see them, so the text field's own
 /// undo (which does not know about switching notes) never runs in the editor.
 fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
+    // It takes back typed words itself.
+    let typing = app.shown_pen().and_then(|open| open.typing.as_ref());
+    let typing = typing.map(typing::Typing::field);
     let ctrl = |key| KeyboardShortcut::new(Modifiers::COMMAND, key);
     let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     let in_other_field = ctx.memory(|m| {
@@ -83,6 +86,7 @@ fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
             id == egui::Id::unique(SEARCH_ID)
                 || id == egui::Id::unique(NEW_NOTE_ID)
                 || devices_page::is_field(id)
+                || typing == Some(id)
         })
     });
     ctx.input_mut(|i| {

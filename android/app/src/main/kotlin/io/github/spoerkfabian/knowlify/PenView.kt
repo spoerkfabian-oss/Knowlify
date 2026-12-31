@@ -306,6 +306,11 @@ class PenView(
             donePen = null
         }
         val pointers = (0 until event.pointerCount).map(event::getPointerId)
+        if (action == MotionEvent.ACTION_POINTER_DOWN && isFinger && donePen in pointers) {
+            // The finger has made its clean shape; with a second one it moves the page.
+            palm.firstTouch()
+            donePen = null
+        }
         val isDone = donePen in pointers
         if (isDone && !isFinger) palm.penSeen(event.eventTime)
         if (action == MotionEvent.ACTION_POINTER_DOWN && penPointer != null) yieldTo(event)

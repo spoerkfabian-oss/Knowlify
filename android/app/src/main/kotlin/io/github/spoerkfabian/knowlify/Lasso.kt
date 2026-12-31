@@ -81,6 +81,9 @@ class Lasso(private val sheet: Sheet, private val onSelected: (Boolean) -> Unit)
             onSelected(value != null)
         }
     private var grip: Grip? = null
+
+    /** What was chosen before the loop that is being drawn. */
+    private var dropped: Selection? = null
     private val loop = mutableListOf<Float>()
     private var startX = 0f
     private var startY = 0f
@@ -108,6 +111,7 @@ class Lasso(private val sheet: Sheet, private val onSelected: (Boolean) -> Unit)
 
     private fun reset() {
         grip = null
+        dropped = null
         loop.clear()
         movement = null
     }
@@ -129,6 +133,7 @@ class Lasso(private val sheet: Sheet, private val onSelected: (Boolean) -> Unit)
             else -> Grip.LOOP
         }
         if (grip == Grip.LOOP) {
+            dropped = chosen
             if (chosen != null) selection = null
             loop += listOf(x, y)
         }
@@ -171,8 +176,15 @@ class Lasso(private val sheet: Sheet, private val onSelected: (Boolean) -> Unit)
         val way = loop.toList()
         val isLoop = grip == Grip.LOOP
         val movement = movement?.takeIf { !it.isIdentity }
+        val before = dropped
         reset()
-        if (canceled) return false
+        if (canceled) {
+            if (before != null) {
+                selection = before
+                findAgain()
+            }
+            return false
+        }
         if (isLoop) {
             val isTap = (2 until way.size).all { abs(way[it] - way[it % 2]) < TAP * pixel }
             if (isTap) chooseAt(way[0], way[1]) else chooseIn(way)

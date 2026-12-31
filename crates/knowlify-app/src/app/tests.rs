@@ -756,6 +756,20 @@ fn text_is_typed_on_the_page_changed_and_saved() {
     key_in(&mut w, " Welt");
     click(&mut w, "Large");
     key_in(&mut w, "!");
+    // Ctrl+Z takes back letters, not the whole text or a stroke.
+    let strokes_before = w.state().shown_pen().unwrap().note.pages()[0]
+        .items()
+        .count();
+    key_in(&mut w, "?");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run_steps(2);
+    let open = w.state().shown_pen().unwrap();
+    let typing = open.typing.as_ref().expect("still typing");
+    assert!("Hallo Welt!?".starts_with(&typing.text.text));
+    assert_ne!(typing.text.text, "Hallo Welt!?");
+    assert_eq!(open.note.pages()[0].items().count(), strokes_before);
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    key_in(&mut w, "Hallo Welt!");
     // A click beside it ends typing.
     press(&mut w, 500.0, 200.0);
     assert!(w.state().shown_pen().unwrap().typing.is_none());

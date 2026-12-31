@@ -241,6 +241,19 @@ class WritingTest {
         waitForStrokes(pen, 3)
         assertEquals(still, middle(), 0f)
 
+        // Moving the page with two fingers does not let go of what the lasso has chosen.
+        var isChosen = false
+        act { pen.onSelected = { isChosen = it }; pen.tool = Tool.LASSO }
+        drag(pen, MotionEvent.TOOL_TYPE_FINGER, 0f to 0f, pen.width.toFloat() to 0f, end = MotionEvent.ACTION_MOVE)
+        drag(pen, MotionEvent.TOOL_TYPE_FINGER, pen.width.toFloat() to pen.height.toFloat(), 0f to pen.height.toFloat(), begin = MotionEvent.ACTION_MOVE)
+        assertTrue(isChosen)
+        fingers(pen, MotionEvent.ACTION_DOWN, 0, 5f to 1000f)
+        fingers(pen, secondDown, 60, 5f to 1000f, 300f to 1000f)
+        fingers(pen, MotionEvent.ACTION_CANCEL, 80, 5f to 1000f, 300f to 1000f)
+        clock += 1000
+        assertTrue("still chosen", isChosen)
+        act { pen.tool = Tool.PEN }
+
         // The pen still writes.
         drag(pen, STYLUS, 100f to 700f, 400f to 700f)
         waitForStrokes(pen, 4)
