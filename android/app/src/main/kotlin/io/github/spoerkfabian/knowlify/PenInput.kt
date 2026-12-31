@@ -1,5 +1,6 @@
 package io.github.spoerkfabian.knowlify
 
+import android.view.InputDevice
 import android.view.MotionEvent
 
 /** What the user picked in the toolbar. */
@@ -9,13 +10,19 @@ enum class Tool { PEN, MARKER, ERASER, LASSO, TEXT }
 enum class Role { WRITE, ERASE, SELECT, MOVE_PAGE }
 
 /**
- * Decides what a pointer does. Only the pen writes: fingers and the palm can never leave a mark.
- * The pen's button, or its rubber end, erases whatever tool is picked. While reading, the pen is a finger, too.
+ * Decides what a pointer does. Only the pen writes, so that fingers and the palm leave no mark, unless the user
+ * lets a finger write ([fingerWrites]): then two fingers move and zoom. The pen's button, or its rubber end, erases
+ * whatever tool is picked. While reading, the pen is a finger, too.
  */
-fun roleOf(toolType: Int, buttons: Int, tool: Tool, isReading: Boolean = false): Role = if (isReading) {
-    Role.MOVE_PAGE
-} else {
-    writingRoleOf(toolType, buttons, tool)
+fun roleOf(toolType: Int, buttons: Int, tool: Tool, isReading: Boolean = false, fingerWrites: Boolean = false): Role = when {
+    isReading -> Role.MOVE_PAGE
+    fingerWrites && toolType == MotionEvent.TOOL_TYPE_FINGER -> writingRoleOf(MotionEvent.TOOL_TYPE_STYLUS, 0, tool)
+    else -> writingRoleOf(toolType, buttons, tool)
+}
+
+/** Whether this device has a pen of its own, like a tablet with the S Pen. */
+fun hasPen(): Boolean = InputDevice.getDeviceIds().any { id ->
+    InputDevice.getDevice(id)?.supportsSource(InputDevice.SOURCE_STYLUS) == true
 }
 
 private fun writingRoleOf(toolType: Int, buttons: Int, tool: Tool): Role = when (toolType) {

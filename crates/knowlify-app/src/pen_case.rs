@@ -45,6 +45,8 @@ pub enum Held {
     Marker,
     /// Erases.
     Eraser,
+    /// Types text where it clicks.
+    Text,
 }
 
 /// How wide something is.
@@ -66,13 +68,24 @@ impl Size {
             Size::Thick => 2.0,
         }
     }
+
+    /// Size of typed letters in 1/100 mm, as on the tablet.
+    pub fn letters(self) -> u32 {
+        match self {
+            Size::Thin => 420,
+            Size::Medium => 560,
+            Size::Thick => 900,
+        }
+    }
 }
 
 /// Colour and width of a pen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Look {
-    color: [u8; 3],
-    size: Size,
+    /// Red, green and blue.
+    pub color: [u8; 3],
+    /// Width of the line, or size of the letters.
+    pub size: Size,
 }
 
 /// What was picked in the toolbar.
@@ -83,6 +96,8 @@ pub struct PenCase {
     pen: Look,
     nib: Nib,
     marker: Look,
+    /// For typed text.
+    pub text: Look,
     eraser: Size,
     /// The eraser takes only what it touches, not whole strokes.
     exact: bool,
@@ -99,6 +114,7 @@ impl Default for PenCase {
             pen: look([0, 0, 0]),
             nib: Nib::Fountain,
             marker: look([0xFF, 0xC1, 0x07]),
+            text: look([0, 0, 0]),
             eraser: Size::Medium,
             exact: false,
         }
@@ -110,6 +126,7 @@ impl PenCase {
         match self.held {
             Held::Pen => Some(&mut self.pen),
             Held::Marker => Some(&mut self.marker),
+            Held::Text => Some(&mut self.text),
             Held::Eraser => None,
         }
     }
@@ -120,7 +137,8 @@ impl PenCase {
     }
 
     /// The pointer went down on `page` at the time `now` (seconds).
-    pub fn start(&self, page: Id, point: Point, note: &Notebook, now: f64) -> Drawing {
+    /// `None` = the tool does not draw.
+    pub fn start(&self, page: Id, point: Point, note: &Notebook, now: f64) -> Option<Drawing> {
         let nib = if self.held == Held::Pen {
             self.nib
         } else {
@@ -137,7 +155,8 @@ impl PenCase {
                 resting: None,
             }
         };
-        match self.held {
+        Some(match self.held {
+            Held::Text => return None,
             Held::Pen if nib == Nib::Calligraphy => {
                 ink(Tool::Pen, self.pen, CALLIGRAPHY_WIDTH, 255)
             }
@@ -153,7 +172,7 @@ impl PenCase {
                 rubber.go_on(page, point, note, now);
                 rubber
             }
-        }
+        })
     }
 }
 
@@ -353,6 +372,7 @@ pub fn toolbar(ui: &mut Ui, case: &PenCase, dark: bool, actions: &mut Vec<Action
         ("Pen", Held::Pen),
         ("Marker", Held::Marker),
         ("Eraser", Held::Eraser),
+        ("Text", Held::Text),
     ] {
         ui.selectable_value(&mut new.held, held, name);
     }
@@ -376,15 +396,20 @@ pub fn toolbar(ui: &mut Ui, case: &PenCase, dark: bool, actions: &mut Vec<Action
             .on_hover_text("Erases only what it touches");
     }
     ui.separator();
+    let (small, large) = match new.held {
+        Held::Text => ("Small", "Large"),
+        _ => ("Thin", "Thick"),
+    };
     let size = match new.held {
         Held::Pen => &mut new.pen.size,
         Held::Marker => &mut new.marker.size,
         Held::Eraser => &mut new.eraser,
+        Held::Text => &mut new.text.size,
     };
     for (name, value) in [
-        ("Thin", Size::Thin),
+        (small, Size::Thin),
         ("Medium", Size::Medium),
-        ("Thick", Size::Thick),
+        (large, Size::Thick),
     ] {
         ui.selectable_value(size, value, name);
     }
@@ -441,7 +466,9 @@ mod tests {
     /// Draws along `way`.
     fn draw(case: &PenCase, note: &mut Notebook, way: &[(i32, i32)]) -> bool {
         let page = note.pages()[0].id.clone();
-        let mut drawing = case.start(page.clone(), point(way[0].0, way[0].1), note, 1.0);
+        let mut drawing = case
+            .start(page.clone(), point(way[0].0, way[0].1), note, 1.0)
+            .unwrap();
         for (x, y) in &way[1..] {
             drawing.go_on(page.clone(), point(*x, *y), note, 1.5);
         }
@@ -472,7 +499,9 @@ mod tests {
     fn a_line_held_at_its_end_becomes_straight() {
         let mut note = Notebook::new().unwrap();
         let page = note.pages()[0].id.clone();
-        let mut line = PenCase::default().start(page.clone(), point(0, 0), &note, 1.0);
+        let mut line = PenCase::default()
+            .start(page.clone(), point(0, 0), &note, 1.0)
+            .unwrap();
         assert_eq!(line.hold(9.0), None);
         for (x, y, time) in [(2_000, 60, 1.2), (4_000, 0, 1.4), (4_050, 9, 1.7)] {
             line.go_on(page.clone(), point(x, y), &note, time);
@@ -488,7 +517,9 @@ mod tests {
         note.undo();
         assert!(strokes(&note).is_empty());
         // Writing goes on after a rest.
-        let mut hook = PenCase::default().start(page.clone(), point(0, 0), &note, 1.0);
+        let mut hook = PenCase::default()
+            .start(page.clone(), point(0, 0), &note, 1.0)
+            .unwrap();
         hook.go_on(page.clone(), point(2_000, 0), &note, 1.1);
         hook.go_on(page.clone(), point(2_000, 2_000), &note, 1.2);
         let hook = hook.snap(&mut note, 5).unwrap().unwrap();

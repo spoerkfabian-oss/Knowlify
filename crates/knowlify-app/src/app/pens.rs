@@ -6,11 +6,15 @@ use knowlify_core::ink::{Background, Id, Point};
 use knowlify_core::vault::SavedPen;
 
 use super::*;
+use crate::pen_case::Held;
+use crate::typing::Typing;
 
 /// A pen note in memory.
 pub struct OpenPen {
     /// Its content.
     pub note: Box<Notebook>,
+    /// Text that is being typed. Counts as a change; saving puts it into `note`.
+    pub typing: Option<Typing>,
     /// What the file should contain.
     base: Arc<[u8]>,
     /// Counts the changes.
@@ -28,6 +32,7 @@ impl OpenPen {
     fn new(note: Box<Notebook>, base: Arc<[u8]>) -> Self {
         OpenPen {
             note,
+            typing: None,
             base,
             edits: 0,
             saved: 0,
@@ -52,6 +57,32 @@ impl OpenPen {
         self.last_edit = now;
     }
 
+    /// Puts the typed text into the note and ends typing. If that fails, both stay as they are.
+    fn end_typing(&mut self) {
+        match self.put_typed() {
+            Ok(()) => self.typing = None,
+            Err(e) => self.problem = Some(e),
+        }
+    }
+
+    fn put_typed(&mut self) -> Result<(), String> {
+        match &mut self.typing {
+            Some(typing) => typing.put(&mut self.note, milliseconds()),
+            None => Ok(()),
+        }
+    }
+
+    /// The note is changed by what another device wrote. The text being typed goes along.
+    fn take_in(&mut self, change: impl FnOnce(&mut Notebook)) {
+        let known = |open: &Self| open.typing.as_ref().and_then(|t| t.in_note(&open.note));
+        let before = known(self);
+        change(&mut self.note);
+        let after = known(self);
+        if before != after {
+            self.typing.take_if(|typing| !typing.follow(after));
+        }
+    }
+
     /// The seconds until the note should save itself; `None` = nothing to save, or the user must decide.
     pub(super) fn wait(&self, now: f64) -> Option<f64> {
         let wants = self.is_dirty() && !self.saving && self.problem.is_none();
@@ -70,6 +101,19 @@ pub enum PenMove {
     Up,
     /// It was taken away; what it did does not count.
     Cancel,
+}
+
+/// What can be done with typed text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextStep {
+    /// Type on this page: change the text that is there, or a new one at this place.
+    Begin(Id, Option<Id>, [i32; 2]),
+    /// The text is now this.
+    Typed(String),
+    /// Done.
+    End,
+    /// Give a text of a page these letters, without typing.
+    Set(Id, Id, String),
 }
 
 /// What can be done with a page.
@@ -114,7 +158,8 @@ impl App {
         };
         match what {
             PenMove::Down(page, point) => {
-                self.drawing = Some(self.pen_case.start(page, point, &open.note, now));
+                open.end_typing();
+                self.drawing = self.pen_case.start(page, point, &open.note, now);
             }
             PenMove::On(page, point) => {
                 if let Some(drawing) = &mut self.drawing {
@@ -151,12 +196,78 @@ impl App {
         None
     }
 
+    /// Takes something else into the hand. While typing, colour and size are those of the text.
+    pub(super) fn pick_pen(&mut self, case: PenCase, now: f64) {
+        let old = std::mem::replace(&mut self.pen_case, case);
+        let Some(open) = self.shown_pen_mut() else {
+            return;
+        };
+        if case.held != Held::Text {
+            open.end_typing();
+            return;
+        }
+        let Some(typing) = &mut open.typing else {
+            return;
+        };
+        typing.wants_keys.set(true); // the click took them away
+        let pages = open.note.pages();
+        let page = pages.iter().find(|p| p.id == typing.page);
+        let spacing = page.and_then(|p| p.background.spacing).unwrap_or(0);
+        if typing.restyle(Some(old.text), case.text, spacing) {
+            open.edited(now);
+        }
+    }
+
+    /// Something about typed text on the shown pen note.
+    pub(super) fn type_text(&mut self, step: TextStep, now: f64) {
+        let look = self.pen_case.text;
+        let Some(open) = self.shown_pen_mut() else {
+            return;
+        };
+        match step {
+            TextStep::Begin(page, item, place) => {
+                open.end_typing();
+                if open.typing.is_some() {
+                    return;
+                }
+                let pages = open.note.pages();
+                let page = pages.iter().find(|p| p.id == page);
+                open.typing = page.and_then(|page| match item {
+                    Some(item) => Typing::existing(page, &item),
+                    None => Some(Typing::new(page, place, look)),
+                });
+            }
+            TextStep::Typed(text) => {
+                if let Some(typing) = &mut open.typing {
+                    typing.set(text);
+                    typing.wants_keys.set(true);
+                    open.edited(now);
+                }
+            }
+            TextStep::End => open.end_typing(),
+            TextStep::Set(page, item, text) => {
+                open.end_typing();
+                let pages = open.note.pages();
+                let page = pages.iter().find(|p| p.id == page);
+                let Some(mut typing) = page.and_then(|page| Typing::existing(page, &item)) else {
+                    return;
+                };
+                typing.set(text);
+                match typing.put(&mut open.note, milliseconds()) {
+                    Ok(()) => open.edited(now),
+                    Err(e) => self.notice = Some(format!("This was not written: {e}")),
+                }
+            }
+        }
+    }
+
     /// Does something with a page of the shown pen note.
     pub(super) fn change_page(&mut self, page: &Id, step: PageStep, now: f64) {
         self.drawing = None;
         let Some(open) = self.shown_pen_mut() else {
             return;
         };
+        open.end_typing();
         let note = &mut open.note;
         let index = |note: &Notebook| note.pages().iter().position(|p| p.id == *page);
         let changed = match step {
@@ -198,6 +309,7 @@ impl App {
     pub(super) fn step_pen(&mut self, now: f64, redo: bool) {
         self.drawing = None;
         if let Some(open) = self.shown_pen_mut() {
+            open.end_typing();
             let step = if redo { Notebook::redo } else { Notebook::undo };
             if step(&mut open.note).is_some() {
                 open.edited(now);
@@ -211,6 +323,9 @@ impl App {
             return;
         }
         self.drawing = None;
+        if let Some(open) = self.shown_pen_mut() {
+            open.end_typing();
+        }
         if let Some(old) = std::mem::replace(&mut self.pen, path) {
             self.save_pen(&old);
         }
@@ -223,6 +338,10 @@ impl App {
             return;
         };
         if !open.is_dirty() || open.saving || open.problem.is_some() {
+            return;
+        }
+        if let Err(e) = open.put_typed() {
+            open.problem = Some(e);
             return;
         }
         open.saving = true;
@@ -284,7 +403,7 @@ impl App {
                 open.base = done.bytes;
                 open.saved = edits;
                 if let Some(merged) = done.merged {
-                    open.note.merge(*merged);
+                    open.take_in(|note| note.merge(*merged));
                 }
                 if done.path != path {
                     self.rename_pen(path, done.path);
@@ -333,9 +452,12 @@ impl App {
             }
             // A save compares with the file itself.
             Some(open) if open.saving || open.base == bytes => {}
-            Some(open) if !open.is_dirty() => *open = OpenPen::new(note, bytes),
+            Some(open) if !open.is_dirty() => {
+                open.take_in(|old| *old = *note);
+                open.base = bytes;
+            }
             Some(open) if note.is_same_note(&open.note) => {
-                open.note.merge(*note);
+                open.take_in(|old| old.merge(*note));
                 open.base = bytes;
             }
             // The next save finds a place for both.

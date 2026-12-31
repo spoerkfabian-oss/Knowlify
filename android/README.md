@@ -21,7 +21,7 @@ The test version is called "Knowlify (test)" and installs beside the later app.
 | `PageMenu.kt`, `TextDialog.kt`, `Insert.kt` | Pages and paper; typing text and check lists; reading pictures and PDFs to insert |
 | `PenCase.kt` | What was picked last: tool, colours, widths, kind of eraser, favourite pens, what was copied |
 | `Sheet.kt`, `StrokeFile.kt` | The note's pages and strokes, between the file's units and the screen's |
-| `PenInput.kt` | Rules: only the pen writes, fingers move the page, the pen's button erases |
+| `PenInput.kt` | Rules: the pen writes and fingers move the page, or one finger writes and two move it; the pen's button erases |
 | `PenView.kt` | Turns touches into strokes and draws the pages |
 | `Eraser.kt`, `Lasso.kt` | Erasing (whole strokes or only what is touched); choosing, moving, turning, scaling, changing and copying strokes, text and pictures |
 | `PdfExport.kt` | A note as PDF, handed to another app |

@@ -89,7 +89,7 @@ fn tile(ui: &mut Ui, app: &App, note: &Listed, preview: Option<&Preview>, size: 
             });
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             painter.image(first.ink.id(), picture, whole, Color32::WHITE);
-            pen_view::draw_texts(ui, page, picture, scale);
+            pen_view::draw_texts(ui, page, picture, scale, None);
             round_corners(ui, picture);
         }
         Some(Preview::Text(content)) => {

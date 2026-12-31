@@ -28,6 +28,7 @@
         <item quantity="one">%d day left</item>
         <item quantity="other">%d days left</item>
     </plurals>
+    <string name="finger_writes">Write with the finger, move with two</string>
     <string name="reading">Reading only</string>
     <string name="favorite">Favorite %1$d: %2$s</string>
     <string name="add_favorite">Keep this pen as a favorite</string>

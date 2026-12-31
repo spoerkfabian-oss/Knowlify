@@ -148,7 +148,7 @@ fn a_folder_shows_its_notes_and_takes_new_ones() {
         .collect();
     listed.sort();
     assert_eq!(listed, ["S/K/c.md", "S/b.md"]);
-    click(&mut w, "New note");
+    click(&mut w, "New text file");
     w.state_mut()
         .execute(Action::NewNoteName("neu".to_owned()), 0.0);
     click(&mut w, "Create");
@@ -296,7 +296,7 @@ fn a_lost_worker_keeps_the_text_and_can_be_restarted() {
 #[test]
 fn new_notes_are_created_and_shown() {
     let (dir, mut w) = window(&[("a.md", "A")]);
-    click(&mut w, "New note");
+    click(&mut w, "New text file");
     w.state_mut()
         .execute(Action::NewNoteName("a".to_owned()), 0.0);
     click(&mut w, "Create");
@@ -572,7 +572,7 @@ fn strokes(bytes: &[u8]) -> usize {
 /// A window with a new pen note, `Plan`, and one stroke on it.
 fn drawn() -> (tempfile::TempDir, Window) {
     let (dir, mut w) = window(&[("a.md", "A")]);
-    click(&mut w, "New pen note");
+    click(&mut w, "New note");
     w.state_mut()
         .execute(Action::NewNoteName("Plan".to_owned()), 0.0);
     click(&mut w, "Create");
@@ -582,7 +582,10 @@ fn drawn() -> (tempfile::TempDir, Window) {
 }
 
 fn saved(window: &mut Window) {
-    wait(window, |app| !app.pens.values().any(OpenPen::has_unsaved));
+    // The save on its way may have begun before the last change. Then the next frame saves again.
+    while window.state().pens.values().any(OpenPen::has_unsaved) {
+        wait(window, |app| !app.pens.values().any(|p| p.saving));
+    }
 }
 
 #[test]
@@ -709,6 +712,144 @@ fn short_pages_are_chosen_by_touching_them() {
     click(&mut w, "Page");
     click(&mut w, "Delete page");
     assert_eq!(left(&w), ids);
+}
+
+/// The typed texts on the first page of the shown note, as they are in memory.
+fn texts(note: &Notebook) -> Vec<knowlify_core::ink::TextBox> {
+    let page = note.pages()[0];
+    let text = |i: &knowlify_core::ink::Item| match &i.body {
+        knowlify_core::ink::Body::Text(text) => Some(text.clone()),
+        _ => None,
+    };
+    page.items().filter_map(text).collect()
+}
+
+/// Clicks at a place of the screen.
+fn press(window: &mut Window, x: f32, y: f32) {
+    drag(window, &[(x, y), (x, y)]);
+}
+
+fn key_in(window: &mut Window, text: &str) {
+    window.event(egui::Event::Text(text.to_owned()));
+    window.run_steps(2);
+}
+
+#[test]
+fn text_is_typed_on_the_page_changed_and_saved() {
+    let (dir, mut w) = drawn();
+    let file = dir.path().join("Plan.knowlify");
+    let on_disk = || texts(&Notebook::from_bytes(&fs::read(&file).unwrap()).unwrap());
+    let shown = |w: &Window| texts(&w.state().shown_pen().unwrap().note);
+    click(&mut w, "Text");
+    press(&mut w, 200.0, 400.0);
+    key_in(&mut w, "Hallo");
+    assert_eq!(shown(&w).len(), 0);
+    // Saving keeps the field open, and typing goes on in the same text.
+    w.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    w.run_steps(2);
+    saved(&mut w);
+    assert_eq!(on_disk()[0].text, "Hallo");
+    // The search knows it.
+    w.state_mut().execute(Action::Search("hallo".into()), 0.0);
+    wait(&mut w, |app| app.listed.len() == 1);
+    assert_eq!(w.state().listed[0].path, note("Plan.knowlify"));
+    key_in(&mut w, " Welt");
+    click(&mut w, "Large");
+    key_in(&mut w, "!");
+    // A click beside it ends typing.
+    press(&mut w, 500.0, 200.0);
+    assert!(w.state().shown_pen().unwrap().typing.is_none());
+    let found = shown(&w);
+    assert_eq!((found.len(), &*found[0].text), (1, "Hallo Welt!"));
+    assert_eq!((found[0].size, found[0].line), (900, Some(1680)));
+
+    // A click on it goes on; without letters it is gone. Leaving the note saves.
+    press(&mut w, 210.0, 400.0);
+    assert!(w.state().shown_pen().unwrap().typing.is_some());
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    w.key_press(Key::Backspace);
+    w.run_steps(2);
+    click(&mut w, "‹ Notes");
+    saved(&mut w);
+    assert_eq!(on_disk().len(), 0);
+}
+
+#[test]
+fn a_text_changed_on_another_device_while_typing_is_not_lost() {
+    let (dir, mut w) = drawn();
+    let file = dir.path().join("Plan.knowlify");
+    let theirs = |text: &str| {
+        let mut note = Notebook::from_bytes(&fs::read(&file).unwrap()).unwrap();
+        let page = note.pages()[0].clone();
+        let is_text =
+            |i: &&knowlify_core::ink::Item| matches!(&i.body, knowlify_core::ink::Body::Text(_));
+        let item = page.items().find(is_text).unwrap().id.clone();
+        let mut typing = crate::typing::Typing::existing(&page, &item).unwrap();
+        typing.set(text.to_owned());
+        typing.put(&mut note, 5).unwrap();
+        fs::write(&file, note.to_bytes().unwrap()).unwrap();
+    };
+    let typed = |w: &Window| {
+        let typing = w.state().shown_pen().unwrap().typing.as_ref();
+        typing.unwrap().text.text.clone()
+    };
+    click(&mut w, "Text");
+    press(&mut w, 200.0, 400.0);
+    key_in(&mut w, "A");
+    w.state_mut().execute(Action::Save, 0.0);
+    saved(&mut w);
+    // Nothing new here: the field shows theirs, and typing goes on in it.
+    theirs("A B");
+    w.state_mut().execute(Action::Refresh, 0.0);
+    wait(&mut w, |app| {
+        let typing = app.shown_pen().unwrap().typing.as_ref();
+        typing.is_none_or(|t| t.text.text == "A B")
+    });
+    w.key_press(Key::End);
+    key_in(&mut w, "C");
+    assert_eq!(typed(&w), "A BC");
+    // Changed on both sides: both stay.
+    theirs("other");
+    w.state_mut().execute(Action::Refresh, 0.0);
+    wait(&mut w, |app| {
+        let typing = app.shown_pen().unwrap().typing.as_ref();
+        typing.is_none_or(|t| t.item.is_none())
+    });
+    key_in(&mut w, "D");
+    w.state_mut().execute(Action::Save, 0.0);
+    saved(&mut w);
+    let note = Notebook::from_bytes(&fs::read(&file).unwrap()).unwrap();
+    let mut all: Vec<_> = texts(&note).into_iter().map(|t| t.text).collect();
+    all.sort();
+    assert_eq!(all, ["A BCD", "other"]);
+}
+
+#[test]
+fn a_check_list_is_typed_and_ticked() {
+    let (_dir, mut w) = drawn();
+    let shown = |w: &Window| texts(&w.state().shown_pen().unwrap().note)[0].text.clone();
+    click(&mut w, "Text");
+    press(&mut w, 200.0, 400.0);
+    click(&mut w, "Check box");
+    key_in(&mut w, "Mil");
+    // Away and back again: the cursor keeps its place in the word.
+    click(&mut w, "Check box");
+    click(&mut w, "Check box");
+    key_in(&mut w, "ch");
+    w.key_press(Key::Enter);
+    w.run_steps(2);
+    key_in(&mut w, "Brot");
+    w.key_press(Key::Escape);
+    w.run_steps(2);
+    assert!(w.state().shown_pen().unwrap().typing.is_none());
+    assert_eq!(shown(&w), "☐ Milch\n☐ Brot");
+    let place = texts(&w.state().shown_pen().unwrap().note)[0].clone();
+    assert!(place.x > 0);
+    press(&mut w, 203.0, 400.0);
+    assert_eq!(shown(&w), "☑ Milch\n☐ Brot");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run_steps(2);
+    assert_eq!(shown(&w), "☐ Milch\n☐ Brot");
 }
 
 #[test]

@@ -176,8 +176,8 @@ impl Vault {
         path
     }
 
-    /// Reads a note.
-    pub fn read(&self, note: &NotePath) -> Result<(Arc<[u8]>, FileStamp), ReadError> {
+    /// Opens a note to read parts of it.
+    pub fn open_note(&self, note: &NotePath) -> Result<(fs::File, FileStamp), ReadError> {
         let stamp = match self.look(note).map_err(ReadError::Io)? {
             Place::Free => return Err(ReadError::Missing),
             Place::NoVault => return Err(ReadError::NoVault),
@@ -189,13 +189,22 @@ impl Vault {
         if stamp.len > limit {
             return Err(ReadError::TooLarge(megabytes));
         }
+        let file = fs::File::open(self.file(note)).map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => ReadError::Missing,
+            _ => ReadError::Io(e),
+        })?;
+        Ok((file, stamp))
+    }
+
+    /// Reads a note.
+    pub fn read(&self, note: &NotePath) -> Result<(Arc<[u8]>, FileStamp), ReadError> {
+        let (file, stamp) = self.open_note(note)?;
+        let megabytes = max_megabytes(note.kind());
+        let limit = megabytes * 1024 * 1024;
         let mut bytes = Vec::new();
-        fs::File::open(self.file(note))
-            .and_then(|f| f.take(limit + 1).read_to_end(&mut bytes))
-            .map_err(|e| match e.kind() {
-                io::ErrorKind::NotFound => ReadError::Missing,
-                _ => ReadError::Io(e),
-            })?;
+        file.take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(ReadError::Io)?;
         if bytes.len() as u64 > limit {
             return Err(ReadError::TooLarge(megabytes));
         }

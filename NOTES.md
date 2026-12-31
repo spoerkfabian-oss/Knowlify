@@ -153,6 +153,19 @@
 - 2026-12-27: sync in the same Wi-Fi (phase T4), on PC and tablet. The review found two ways to move notes into
   the bin wrongly (drive unplugged during a scan; renaming only the capital letters on Android), both fixed. Lesson:
   a check must never create what it checks for.
+- 2026-12-31: Android: "write with the finger" as in Samsung Notes ("Drawing with finger"): on = one finger does what
+  the tool does, two move and zoom, the pen writes too; off = only the pen writes, one finger moves. On at first where the device
+  has no pen (e.g. Galaxy A55, which has no S Pen). A second finger within 0.4 s, before the first went far, drops the
+  begun stroke; later it counts as a palm.
+- 2026-12-31: A text that is being typed and was changed on another device: shown anew if nothing was typed since the last save, or
+  else both texts stay.
+- 2026-12-31: PC: typing on the page. The text being typed lives in `OpenPen::typing` until a save, undo or the end of typing
+  puts it into the note, so one text is few undo steps. egui's fonts with check box signs are built in
+  (`monochrome_emoji_fonts`).
+- 2026-12-31, owner's wish "every note can do everything": "New note" makes a `.knowlify` note everywhere; `.md` files
+  stay as "New text file", because Obsidian and Claude Code need them. Asked for `.sdocx` as the format: no, it is
+  Samsung's undocumented format, a wrong byte could cost a note, and it has no place for what the sync needs (item
+  ids and revisions). Import stays.
 - 2026-12-27: tablet: lasso (move, scale, recolour, duplicate, delete), exact and marker-only eraser, any
   colour; tool, colours and widths are remembered. The lasso does not take pictures or typed text yet.
 - 2026-12-26: PC: notes as tiles with previews, folders at the side, an open note has the whole window. Tablet:

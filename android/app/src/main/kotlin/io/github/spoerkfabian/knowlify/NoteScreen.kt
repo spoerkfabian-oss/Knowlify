@@ -105,6 +105,9 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
                 SaveLine(open.state, desk::saveNow)
             }
             if (!isReading) {
+                IconToggleButton(case.fingerWrites, case::letFingerWrite) {
+                    Icon(painterResource(R.drawable.ic_finger), stringResource(R.string.finger_writes))
+                }
                 PageMenu(view)
                 IconMenu(
                     R.drawable.ic_add,
@@ -143,6 +146,7 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
             modifier = Modifier.weight(1f).fillMaxSize(),
             update = {
                 it.isReading = isReading
+                it.fingerWrites = case.fingerWrites
                 it.tool = case.tool
                 it.penColor = case.look.color
                 it.nib = case.look.nib

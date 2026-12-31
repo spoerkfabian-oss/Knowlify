@@ -52,6 +52,10 @@ fun withColor(own: List<Int>, color: Int): List<Int> =
 
 /** What was picked in the toolbar. Kept for the next note and the next start. */
 class PenCase(private val store: SharedPreferences) {
+    /** One finger writes and two move the page. At first only where there is no pen. */
+    var fingerWrites by mutableStateOf(store.getBoolean("finger_writes", !hasPen()))
+        private set
+
     /** Starts as the pen or marker used last; an eraser in hand would surprise. */
     var tool by mutableStateOf(if (store.getBoolean("marker", false)) Tool.MARKER else Tool.PEN)
         private set
@@ -94,6 +98,11 @@ class PenCase(private val store: SharedPreferences) {
 
     /** Width of the tool in hand. */
     val size: PenSize get() = if (tool == Tool.ERASER) eraserSize else look.size
+
+    fun letFingerWrite(writes: Boolean) {
+        fingerWrites = writes
+        store.edit { putBoolean("finger_writes", writes) }
+    }
 
     fun pick(tool: Tool) {
         this.tool = tool

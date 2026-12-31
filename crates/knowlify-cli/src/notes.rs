@@ -2,12 +2,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, Context as _};
 use knowlify_core::document::{decode, Document};
 use knowlify_core::index::{Index, Query};
+use knowlify_core::ink::typed_text;
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::text::fold;
 use knowlify_core::vault::{FileStamp, SaveError, ScanItem, Vault};
@@ -106,18 +108,25 @@ impl Notes {
             };
             let known = self.index.stamp(&note) == Some(stamp) && stamp.modified.is_some();
             if !known {
-                // Pen notes and files that cannot be read as text are found by their name.
-                let (stamp, text) = match note.kind() {
-                    NoteKind::Pen => (stamp, String::new()),
-                    NoteKind::Text => match self.vault.read(&note) {
-                        Ok((bytes, stamp)) => (stamp, decode(&bytes).unwrap_or_default()),
-                        // Without a time the next refresh tries again.
-                        Err(_) => {
-                            self.unreadable += 1;
-                            let modified = None;
-                            (FileStamp { modified, ..stamp }, String::new())
-                        }
-                    },
+                // Files that cannot be read are found by their name.
+                let read = match note.kind() {
+                    NoteKind::Text => self.vault.read(&note).map(|(bytes, stamp)| {
+                        let text = decode(&bytes).unwrap_or_default();
+                        (stamp, text)
+                    }),
+                    NoteKind::Pen => self.vault.open_note(&note).map(|(file, stamp)| {
+                        let text = typed_text(BufReader::new(file)).unwrap_or_default();
+                        (stamp, text)
+                    }),
+                };
+                let (stamp, text) = match read {
+                    Ok(read) => read,
+                    // Without a time the next refresh tries again.
+                    Err(_) => {
+                        self.unreadable += 1;
+                        let modified = None;
+                        (FileStamp { modified, ..stamp }, String::new())
+                    }
                 };
                 self.index.upsert(note.clone(), stamp, &text);
                 self.texts.insert(note.clone(), text);

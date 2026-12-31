@@ -12,7 +12,7 @@ mod shape;
 
 pub use edit::{Place, Rubber, Transform};
 pub use file::MAX_FILE_MEGABYTES;
-pub use file::{media_name, InkError, Media};
+pub use file::{media_name, typed_text, InkError, Media};
 pub use model::{
     Background, Body, Id, Item, Nib, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
 };

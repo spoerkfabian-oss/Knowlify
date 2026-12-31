@@ -41,6 +41,10 @@ private const val ERASER_RADIUS_DP = 6f
 /** A touch shorter than this is a tap. */
 private const val TAP_MS = 350L
 
+/** How long after the first finger the second one may come to move the page, and how far that may have gone. */
+private const val PINCH_MS = 400L
+private const val PINCH_SLOPS = 4
+
 /** Where new text is put; its right border is this far from the page's, in page units. */
 private const val TEXT_MARGIN = 40f
 private const val MAX_ZOOM = 6f
@@ -56,7 +60,8 @@ private val LIGHT_DESK = Color.rgb(0xE6, 0xE7, 0xEA)
 private val HELPER = Color.rgb(0x2F, 0x86, 0xEB)
 
 /**
- * The pages of a note to write on. The pen writes, erases or chooses, fingers move and zoom the pages.
+ * The pages of a note to write on. The pen writes, erases or chooses, fingers move and zoom the pages. With
+ * [fingerWrites], one finger does what the pen does, and two move and zoom.
  *
  * The stroke being written is drawn by [InProgressStrokesView], which reaches the screen faster than
  * normal drawing. Finished strokes are drawn by the view below it. The note gets a stroke as soon as the
@@ -92,6 +97,9 @@ class PenView(
             }
             field = value
         }
+
+    /** One finger writes, two move and zoom the pages. */
+    var fingerWrites = false
 
     /** 1 = the usual width of pen, marker and eraser. */
     var widthFactor = 1f
@@ -135,8 +143,15 @@ class PenView(
     private var shiftX = 0f
     private var shiftY = 0f
 
-    /** The pen's pointer while it touches the screen. */
+    /** The pointer that writes, while it touches the screen: the pen's or a finger's. */
     private var penPointer: Int? = null
+
+    /** It is a finger. */
+    private var isFinger = false
+
+    /** Where and when that finger came down, as long as a second one makes it move the page instead. */
+    private var pinch: PointF? = null
+    private var pinchUntil = 0L
 
     /** The pen's pointer that has made a clean shape and still rests on the screen. */
     private var donePen: Int? = null
@@ -292,8 +307,10 @@ class PenView(
         }
         val pointers = (0 until event.pointerCount).map(event::getPointerId)
         val isDone = donePen in pointers
-        if (isDone) palm.penSeen(event.eventTime)
-        palm.touching(pointers, event.eventTime, penDown = penPointer != null || isDone)
+        if (isDone && !isFinger) palm.penSeen(event.eventTime)
+        if (action == MotionEvent.ACTION_POINTER_DOWN && penPointer != null) yieldTo(event)
+        val writes = penPointer != null && !(isFinger && event.pointerCount == 1)
+        palm.touching(pointers, event.eventTime, penDown = writes || isDone)
         if (isForTaps) lookForTap(event, action) else tap = null
         when (action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(event)
@@ -310,6 +327,13 @@ class PenView(
             if (lifted == donePen) donePen = null
         }
         return true
+    }
+
+    /** A finger that writes stops for the pen, and for a second finger that comes down right after it. */
+    private fun yieldTo(event: MotionEvent) {
+        val isPen = event.getToolType(event.actionIndex) != MotionEvent.TOOL_TYPE_FINGER
+        val isPinch = pinch != null && event.eventTime <= pinchUntil
+        if (isFinger && (isPen || isPinch)) endPen(event, canceled = true)
     }
 
     /** While the pen is used like a finger, it is no palm. */
@@ -366,14 +390,20 @@ class PenView(
         fingers = null
         if (penPointer != null) return
         val index = event.actionIndex
-        val wanted = roleOf(event.getToolType(index), event.buttonState, tool, isReading)
+        val byFinger = event.getToolType(index) == MotionEvent.TOOL_TYPE_FINGER
+        val wanted = roleOf(event.getToolType(index), event.buttonState, tool, isReading, fingerWrites)
         if (wanted == Role.MOVE_PAGE) return
+        // A finger that joins others moves the page with them, and a palm beside the pen does nothing.
+        if (byFinger && (event.pointerCount > 1 || !palm.mayMove(event.getPointerId(index)))) return
+        isFinger = byFinger
+        pinch = if (byFinger) PointF(event.getX(index), event.getY(index)) else null
+        pinchUntil = event.eventTime + PINCH_MS
         role = wanted
         // Every point the pen reports, at once instead of once per frame.
         requestUnbufferedDispatch(event)
         val pointer = event.getPointerId(index)
         penPointer = pointer
-        palm.penSeen(event.eventTime)
+        if (!isFinger) palm.penSeen(event.eventTime)
         when (role) {
             Role.WRITE -> startWriting(event, index)
             Role.SELECT -> {
@@ -450,7 +480,8 @@ class PenView(
         val pointer = penPointer ?: return movePage(event)
         val index = event.findPointerIndex(pointer)
         if (index < 0) return
-        palm.penSeen(event.eventTime)
+        if (!isFinger) palm.penSeen(event.eventTime)
+        pinch?.let { if (hypot(event.getX(index) - it.x, event.getY(index) - it.y) > PINCH_SLOPS * slop) pinch = null }
         when (role) {
             Role.WRITE -> write(event, index)
             Role.SELECT -> {
@@ -514,7 +545,7 @@ class PenView(
         penPointer = null
         writing = null
         removeCallbacks(held)
-        if (event != null) palm.penSeen(event.eventTime)
+        if (event != null && !isFinger) palm.penSeen(event.eventTime)
         when {
             written != null && event != null && !canceled -> {
                 wet.finishStroke(event, pointer, written.id)

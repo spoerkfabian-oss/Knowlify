@@ -9,9 +9,10 @@ use knowlify_core::ink::{
 };
 use knowlify_core::path::NotePath;
 
-use crate::app::{Action, PenMove};
+use crate::app::{Action, PenMove, TextStep};
 use crate::pen_case::{Drawing, Held, PenCase};
 use crate::pictures::{self, Pictures};
+use crate::typing::{self, Typing};
 
 /// Widest page on the screen.
 const MAX_WIDTH: f32 = 900.0;
@@ -42,6 +43,8 @@ pub struct Hand<'a> {
     pub case: &'a PenCase,
     /// What it is doing.
     pub drawing: Option<&'a Drawing>,
+    /// The text that is being typed.
+    pub typing: Option<&'a Typing>,
     /// A page to scroll to.
     pub wanted: Option<Id>,
     /// A menu was open when this frame began: a press beside it only closes it.
@@ -57,6 +60,45 @@ struct Sheet<'a> {
 }
 
 impl Sheet<'_> {
+    /// Where a text is on the screen, and its letters.
+    fn text_place(&self, ui: &Ui, text: &TextBox) -> (Rect, Arc<Galley>) {
+        let letters = text_layout(ui.painter(), text, self.scale, false);
+        let corner = self.place.min + vec2(text.x as f32, text.y as f32) * self.scale;
+        let size = vec2(text.width as f32 * self.scale, letters.size().y);
+        (Rect::from_min_size(corner, size), letters)
+    }
+
+    /// What a click with the text tool means.
+    fn type_at(&self, ui: &Ui, at: Pos2, typing: Option<&Typing>) -> TextStep {
+        let page = self.page.id.clone();
+        for item in self.page.items().collect::<Vec<_>>().into_iter().rev() {
+            let Body::Text(text) = &item.body else {
+                continue;
+            };
+            let (place, letters) = self.text_place(ui, text);
+            // To the right of short lines the page is free.
+            let place = place.with_max_x(place.left() + letters.size().x);
+            if !place.expand(8.0).contains(at) {
+                continue;
+            }
+            let from = at - place.min;
+            if from.x < text.size as f32 * self.scale * 1.2 {
+                let letter = letters.cursor_from_pos(vec2(0.0, from.y)).index;
+                if let Some(text) = typing::ticked(&text.text, letter.into()) {
+                    return TextStep::Set(page, item.id.clone(), text);
+                }
+            }
+            return TextStep::Begin(page, Some(item.id.clone()), [0, 0]);
+        }
+        match typing {
+            Some(_) => TextStep::End,
+            None => {
+                let point = self.point(at, 0);
+                TextStep::Begin(page, None, [point.x, point.y])
+            }
+        }
+    }
+
     /// The place on the page, or the closest one on it.
     fn point(&self, at: Pos2, pressure: i32) -> Point {
         let at = (at - self.place.min) / self.scale;
@@ -127,7 +169,7 @@ pub fn show(
                 let size = vec2(width, page_height(ui, page, scale));
                 if top < visible.max.y && top + size.y > visible.min.y {
                     let place = Rect::from_min_size(corner + vec2(0.0, top), size);
-                    draw_page(ui, page, place, scale, hand.drawing, |media, page| {
+                    draw_page(ui, page, place, scale, hand, |media, page| {
                         pictures.get(ui.ctx(), note, media, page)
                     });
                     sheets.push(Sheet { page, place, scale });
@@ -145,7 +187,17 @@ pub fn show(
             }
             let size = vec2(room, (top - GAP).max(0.0));
             let canvas = ui.allocate_response(size, egui::Sense::drag());
-            if let Some(touched) = follow(ui, &canvas, &sheets, hand, actions) {
+            let field = hand.typing.and_then(|typing| {
+                let sheet = sheets.iter().find(|s| s.page.id == typing.page)?;
+                Some((typing, sheet, sheet.text_place(ui, &typing.text).0))
+            });
+            let taken = field.as_ref().map(|f| f.2);
+            if let Some((typing, sheet, place)) = field {
+                let dark = is_dark(sheet.page, ui.visuals().dark_mode);
+                let is_menu_open = hand.is_menu_open;
+                typing::field(ui, typing, place, sheet.scale, dark, is_menu_open, actions);
+            }
+            if let Some(touched) = follow(ui, &canvas, &sheets, hand, taken, actions) {
                 chosen = Some((touched, visible.min.y, 0));
             }
             let shown = chosen.as_ref().map(|c| c.0.clone()).or(in_view);
@@ -164,11 +216,16 @@ fn follow(
     canvas: &egui::Response,
     sheets: &[Sheet],
     hand: &Hand,
+    // Where the text field is.
+    taken: Option<Rect>,
     actions: &mut Vec<Action>,
 ) -> Option<Id> {
     let under = |at: Pos2| sheets.iter().find(|s| s.place.contains(at));
     if let Some(at) = canvas.hover_pos().filter(|at| under(*at).is_some()) {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        ui.ctx().set_cursor_icon(match hand.case.held {
+            Held::Text => egui::CursorIcon::Text,
+            _ => egui::CursorIcon::Crosshair,
+        });
         if let (Held::Eraser, Some(sheet)) = (hand.case.held, sheets.first()) {
             let radius = hand.case.eraser_radius() * sheet.scale;
             let line = Line::new(1.5, Color32::from_gray(128));
@@ -189,6 +246,7 @@ fn follow(
     };
     let mut touched = None;
     let mut closes_menu = false;
+    let mut clicked = None;
     let mut tell = |what| actions.push(Action::Draw(what));
     ui.input(|input| {
         for event in &input.events {
@@ -218,6 +276,12 @@ fn follow(
                     touched = Some(sheet.page.id.clone());
                     if hand.is_menu_open {
                         closes_menu = true;
+                        continue;
+                    }
+                    if hand.case.held == Held::Text {
+                        if !taken.is_some_and(|field| field.expand(4.0).contains(*pos)) {
+                            clicked = Some((sheet, *pos));
+                        }
                         continue;
                     }
                     is_down = true;
@@ -251,6 +315,9 @@ fn follow(
             tell(PenMove::Up);
         }
     });
+    if let Some((sheet, at)) = clicked {
+        actions.push(Action::Type(sheet.type_at(ui, at, hand.typing)));
+    }
     if closes_menu {
         egui::Popup::close_all(ui.ctx());
     }
@@ -315,10 +382,11 @@ fn draw_page(
     page: &Page,
     place: Rect,
     scale: f32,
-    drawing: Option<&Drawing>,
+    hand: &Hand,
     get: impl FnMut(&str, Option<u32>) -> pictures::Picture,
 ) {
     draw_ground(ui, page, place, scale, get);
+    let drawing = hand.drawing;
     let dark = is_dark(page, ui.visuals().dark_mode);
     let painter = ui.painter_at(place.intersect(ui.clip_rect()));
     let visible = painter.clip_rect();
@@ -344,7 +412,8 @@ fn draw_page(
             _ => {}
         }
     }
-    draw_texts(ui, page, place, scale);
+    let typed = hand.typing.and_then(|t| t.item.as_ref());
+    draw_texts(ui, page, place, scale, typed);
 }
 
 /// Draws what is below the strokes of `page` into `place`, `scale` points per 1/100 mm. `get` finds the
@@ -368,11 +437,11 @@ pub fn draw_ground(
     }
 }
 
-/// Draws the typed text of `page`.
-pub fn draw_texts(ui: &Ui, page: &Page, place: Rect, scale: f32) {
+/// Draws the typed text of `page` without the one that is being changed.
+pub fn draw_texts(ui: &Ui, page: &Page, place: Rect, scale: f32, without: Option<&Id>) {
     let dark = is_dark(page, ui.visuals().dark_mode);
     let painter = ui.painter_at(place.intersect(ui.clip_rect()));
-    for item in page.items() {
+    for item in page.items().filter(|i| Some(&i.id) != without) {
         if let Body::Text(text) = &item.body {
             draw_text(&painter, text, place.min, scale, dark);
         }
@@ -596,7 +665,8 @@ fn draw_picture(
     painter.add(Shape::mesh(mesh));
 }
 
-fn text_layout(painter: &egui::Painter, text: &TextBox, scale: f32, dark: bool) -> Arc<Galley> {
+/// The letters of `text`, broken into lines.
+pub fn text_layout(painter: &egui::Painter, text: &TextBox, scale: f32, dark: bool) -> Arc<Galley> {
     let size = (text.size as f32 * scale).clamp(1.0, 500.0);
     let mut job = egui::text::LayoutJob::simple(
         text.text.clone(),

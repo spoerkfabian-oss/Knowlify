@@ -13,5 +13,6 @@ mod pen_view;
 pub mod pictures;
 pub mod previews;
 pub mod tiles;
+pub mod typing;
 mod view;
 pub mod worker;

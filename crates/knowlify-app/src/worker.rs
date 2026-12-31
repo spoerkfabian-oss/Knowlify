@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use std::time::Duration;
 
 use knowlify_core::document::decode;
 use knowlify_core::index::{Index, Query};
-use knowlify_core::ink::Notebook;
+use knowlify_core::ink::{typed_text, Notebook};
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::samsung::{self, Losses};
 use knowlify_core::vault::{
@@ -363,7 +364,7 @@ impl State {
     fn put(&mut self, note: &NotePath, stamp: FileStamp, bytes: &[u8]) {
         let text = match note.kind() {
             NoteKind::Text => decode(bytes).unwrap_or_default(),
-            NoteKind::Pen => String::new(),
+            NoteKind::Pen => typed_text(Cursor::new(bytes)).unwrap_or_default(),
         };
         self.index.upsert(note.clone(), stamp, &text);
     }
@@ -435,12 +436,18 @@ impl State {
                 scan.changed += 1;
                 let refresh = scan.changed.is_multiple_of(REFRESH_EVERY);
                 let read = match note.kind() {
-                    NoteKind::Text => self.vault.read(&note).ok(),
-                    // Found by its name only, so there is no need to load it.
-                    NoteKind::Pen => None,
+                    NoteKind::Text => self.vault.read(&note).ok().map(|(bytes, stamp)| {
+                        let text = decode(&bytes).unwrap_or_default();
+                        (text, stamp)
+                    }),
+                    // Without its pictures and PDFs, which may be large.
+                    NoteKind::Pen => self.vault.open_note(&note).ok().map(|(file, stamp)| {
+                        let text = typed_text(BufReader::new(file)).unwrap_or_default();
+                        (text, stamp)
+                    }),
                 };
                 match read {
-                    Some((bytes, stamp)) => self.put(&note, stamp, &bytes),
+                    Some((text, stamp)) => self.index.upsert(note, stamp, &text),
                     // Listed all the same; opening it tells the reason.
                     None => self.index.upsert(note, stamp, ""),
                 }

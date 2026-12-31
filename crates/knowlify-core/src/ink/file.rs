@@ -1,7 +1,7 @@
 //! Reading and writing the `.knowlify` file.
 
 use std::collections::{BTreeMap, HashSet};
-use std::io::{Cursor, Read as _, Write as _};
+use std::io::{Cursor, Read, Seek, Write as _};
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
@@ -11,7 +11,7 @@ use sha2::{Digest as _, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use super::model::{Id, Page};
+use super::model::{Body, Id, Page};
 
 const FORMAT: &str = "knowlify-note";
 const VERSION: u32 = 1;
@@ -144,6 +144,45 @@ fn page_name(id: &Id) -> String {
 
 fn json<T: DeserializeOwned>(name: &str, bytes: &[u8]) -> Result<T, InkError> {
     serde_json::from_slice(bytes).map_err(|e| damaged(format!("{name}: {e}")))
+}
+
+/// The typed text of a pen note, page by page, to search in. Pictures and PDFs are not even read, and pages with
+/// handwriting alone are not taken apart.
+pub fn typed_text(file: impl Read + Seek) -> Result<String, InkError> {
+    let mut zip = ZipArchive::new(file).map_err(damaged)?;
+    let mut left = MAX_TOTAL;
+    let mut part = |name: &str| {
+        let entry = zip.by_name(name).map_err(damaged)?;
+        let limit = MAX_JSON.min(left);
+        let mut data = Vec::new();
+        let read = entry.take(limit + 1).read_to_end(&mut data);
+        if data.len() as u64 > limit {
+            return Err(InkError::TooLarge);
+        }
+        read.map_err(damaged)?;
+        left -= data.len() as u64;
+        Ok(data)
+    };
+    let mut head: Head = json(NOTE, &part(NOTE)?)?;
+    head.pages
+        .sort_by(|a, b| (a.pos, &a.id).cmp(&(b.pos, &b.id)));
+    let mut all = String::new();
+    for entry in head.pages.iter().filter(|e| !e.deleted) {
+        let name = page_name(&entry.id);
+        let data = part(&name)?;
+        let word = b"\"text\"";
+        if !data.windows(word.len()).any(|w| w == word) {
+            continue;
+        }
+        let page: Page = json(&name, &data)?;
+        for item in page.items() {
+            if let Body::Text(text) = &item.body {
+                all.push_str(&text.text);
+                all.push('\n');
+            }
+        }
+    }
+    Ok(all)
 }
 
 impl Content {

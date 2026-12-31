@@ -127,7 +127,9 @@ class WritingTest {
             // The surface must be there before the first touch, not because of it.
             pen?.let { find(it, SurfaceView::class.java) }?.holder?.surface?.isValid == true
         }
-        return checkNotNull(pen) { "no page: ${desk.problem}" }
+        val page = checkNotNull(pen) { "no page: ${desk.problem}" }
+        act { page.fingerWrites = false } // As on a tablet with a pen.
+        return page
     }
 
     private fun closeNote() {
@@ -183,6 +185,65 @@ class WritingTest {
         act { pen.darkPaper = false }
         assertEquals("ink keeps the colour picked", 0xFF000000.toInt(), pen.sheet.items.first().data.color)
         picture("moved")
+    }
+
+    /** Sends one event with these fingers, in pixels of [view]. */
+    private fun fingers(view: PenView, action: Int, at: Long, vararg places: Pair<Float, Float>) {
+        val properties = Array(places.size) { index ->
+            MotionEvent.PointerProperties().apply { id = index; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        }
+        val points = Array(places.size) { index ->
+            MotionEvent.PointerCoords().apply { x = places[index].first; y = places[index].second; pressure = 1f; size = 0.1f }
+        }
+        val source = InputDevice.SOURCE_TOUCHSCREEN
+        val event = MotionEvent.obtain(clock, clock + at, action, places.size, properties, points, 0, 0, 1f, 1f, 0, 0, source, 0)
+        act { view.dispatchTouchEvent(event) }
+        event.recycle()
+    }
+
+    @Test
+    fun oneFingerWritesAndTwoMoveIfTheUserWantsIt() = onNewPage(ownFolder()) { pen ->
+        val secondDown = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        val secondUp = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        fun middle(): Float {
+            var place = 0f
+            act { place = checkNotNull(pen.middle()).second }
+            return place
+        }
+        act { pen.fingerWrites = true }
+        drag(pen, MotionEvent.TOOL_TYPE_FINGER, 100f to 300f, 400f to 350f)
+        drag(pen, MotionEvent.TOOL_TYPE_FINGER, 100f to 500f, 400f to 550f)
+        waitForStrokes(pen, 2)
+
+        // Two fingers, one shortly after the other: zoomed, and nothing is written.
+        val before = middle()
+        fingers(pen, MotionEvent.ACTION_DOWN, 0, 300f to 400f)
+        fingers(pen, MotionEvent.ACTION_MOVE, 20, 302f to 400f)
+        fingers(pen, secondDown, 60, 302f to 400f, 500f to 400f)
+        fingers(pen, MotionEvent.ACTION_MOVE, 80, 302f to 400f, 500f to 400f)
+        fingers(pen, MotionEvent.ACTION_MOVE, 100, 200f to 400f, 600f to 400f)
+        fingers(pen, secondUp, 120, 200f to 400f, 600f to 400f)
+        fingers(pen, MotionEvent.ACTION_MOVE, 140, 210f to 400f)
+        fingers(pen, MotionEvent.ACTION_UP, 160, 210f to 400f)
+        clock += 1000
+        assertTrue("moved from $before", before != middle())
+        assertEquals(2, strokes(pen))
+
+        // A palm in the middle of a stroke neither ends it nor moves the page.
+        val still = middle()
+        fingers(pen, MotionEvent.ACTION_DOWN, 0, 100f to 600f)
+        fingers(pen, MotionEvent.ACTION_MOVE, 100, 300f to 600f)
+        fingers(pen, secondDown, 200, 400f to 600f, 600f to 900f)
+        fingers(pen, MotionEvent.ACTION_MOVE, 300, 500f to 600f, 620f to 900f)
+        fingers(pen, secondUp, 400, 500f to 600f, 620f to 900f)
+        fingers(pen, MotionEvent.ACTION_UP, 500, 500f to 600f)
+        clock += 1000
+        waitForStrokes(pen, 3)
+        assertEquals(still, middle(), 0f)
+
+        // The pen still writes.
+        drag(pen, STYLUS, 100f to 700f, 400f to 700f)
+        waitForStrokes(pen, 4)
     }
 
     @Test

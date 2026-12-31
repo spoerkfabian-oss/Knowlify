@@ -36,6 +36,7 @@ crates/
    ├─ previews.rs   # reads the beginning of each note for its tile, on a thread of its own
    ├─ pen_view.rs   # shows a pen note and follows the pointer on it
    ├─ page_menu.rs  # pages and paper of a pen note
+   ├─ typing.rs     # typing text on a page, check lists
    ├─ pen_case.rs   # tools for writing, and the line being drawn
    ├─ app/pens.rs   # open pen notes: writing, undo, saving
    ├─ pictures.rs   # makes pictures and PDF pages ready on a thread of its own
@@ -77,6 +78,7 @@ One ZIP file per note, version 1:
 - A clean shape made by holding the pen (`ink/shape.rs`) is an ordinary stroke.
 - Typed text is an item of type `text`: `x`, `y`, `width`, `size` of the letters, `line` (height of a line),
   `color`, `text`.
+- `ink::typed_text` reads only this text from the file, for the search.
 - A picture or the page of a PDF is an item of type `picture`: `x`, `y`, `width`, `height`, `angle` (1/100
   degrees), `media`, `page` (PDF only, from 0), `crop` (pixels: left, top, right, bottom).
 - Every item has a random `id` and a `rev` that grows with each change. Erased items stay as

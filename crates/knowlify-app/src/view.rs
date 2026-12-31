@@ -8,7 +8,8 @@ use knowlify_core::path::{NoteKind, NotePath};
 
 use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem};
 use crate::claude::Claude;
-use crate::{devices_page, look, monitor, page_menu, pen_case, pen_view, tiles};
+use crate::pen_case::Held;
+use crate::{devices_page, look, monitor, page_menu, pen_case, pen_view, tiles, typing};
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -97,7 +98,7 @@ fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
             actions.push(Action::Save);
         }
         if i.consume_shortcut(&ctrl(Key::N)) {
-            actions.push(Action::NewNote(NoteKind::Text));
+            actions.push(Action::NewNote(NoteKind::Pen));
         }
         if i.consume_key(Modifiers::NONE, Key::F5) {
             actions.push(Action::Refresh);
@@ -221,12 +222,17 @@ fn home(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
             n => format!("{n} notes"),
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("New note").on_hover_text("Ctrl+N").clicked() {
-                actions.push(Action::NewNote(NoteKind::Text));
-            }
-            let pen = ui.button("New pen note");
-            if pen.on_hover_text("To write on by hand").clicked() {
+            let new = ui.button("New note");
+            if new
+                .on_hover_text("To draw, write and type (Ctrl+N)")
+                .clicked()
+            {
                 actions.push(Action::NewNote(NoteKind::Pen));
+            }
+            let plain = ui.button("New text file");
+            let what = "Plain words in a .md file, for Obsidian and Claude Code";
+            if plain.on_hover_text(what).clicked() {
+                actions.push(Action::NewNote(NoteKind::Text));
             }
             let mut search = app.search.clone();
             let field = TextEdit::singleline(&mut search)
@@ -282,6 +288,10 @@ fn pen_note(
     let dark = page.map_or(dark, |page| pen_view::is_dark(page, dark));
     ui.horizontal_wrapped(|ui| {
         pen_case::toolbar(ui, &app.pen_case, dark, actions);
+        if app.pen_case.held == Held::Text {
+            ui.separator();
+            typing::tools(ui, open.typing.as_ref(), actions);
+        }
         if let Some(page) = page {
             ui.separator();
             page_menu::show(ui, page, &open.note, actions);
@@ -295,6 +305,7 @@ fn pen_note(
     let hand = pen_view::Hand {
         case: &app.pen_case,
         drawing: app.drawing.as_ref(),
+        typing: open.typing.as_ref(),
         wanted: app.wanted_page.take(),
         is_menu_open,
     };
@@ -425,8 +436,8 @@ fn banner(ui: &mut egui::Ui, text: &str, buttons: &[(&str, Action)], actions: &m
 fn new_note(ctx: &egui::Context, new: &NewNote, actions: &mut Vec<Action>) {
     let modal = egui::Modal::new(egui::Id::unique("new note")).show(ctx, |ui| {
         ui.heading(match new.kind {
-            NoteKind::Text => "New note",
-            NoteKind::Pen => "New pen note",
+            NoteKind::Text => "New text file",
+            NoteKind::Pen => "New note",
         });
         ui.label("Name (use / for folders, e.g. Projects/Idea):");
         let mut name = new.name.clone();

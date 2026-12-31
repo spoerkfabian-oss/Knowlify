@@ -26,7 +26,7 @@ use crate::previews::Previews;
 use crate::view;
 use crate::worker::{Command, Listed, Reply, Worker};
 
-pub use pens::{OpenPen, PageStep, PenMove};
+pub use pens::{OpenPen, PageStep, PenMove, TextStep};
 
 /// Seconds after the last edit until a note is saved by itself.
 const AUTOSAVE_AFTER: f64 = 2.0;
@@ -65,6 +65,8 @@ pub enum Action {
     PickPen(PenCase),
     /// The pointer does something on the shown pen note.
     Draw(PenMove),
+    /// Type text on the shown pen note.
+    Type(TextStep),
     /// Change this page of the shown pen note, or its paper.
     Page(Id, PageStep),
     /// Ask for the name of a new note of this kind.
@@ -450,8 +452,9 @@ impl App {
                     note.last_edit = now;
                 }
             }
-            Action::PickPen(case) => self.pen_case = case,
+            Action::PickPen(case) => self.pick_pen(case, now),
             Action::Draw(what) => self.draw(what, now),
+            Action::Type(step) => self.type_text(step, now),
             Action::Page(page, step) => self.change_page(&page, step, now),
             Action::Undo if self.pen.is_some() => self.step_pen(now, false),
             Action::Redo if self.pen.is_some() => self.step_pen(now, true),

@@ -26,12 +26,14 @@ Knowlify does not update itself yet: install the newer version over the old one.
 They end up in the folder `Samsung Notes`. Handwriting, typed text, tables, pictures and PDF pages come over; a
 report lists what does not (such as shapes and recordings). Keep the originals until you have checked the result.
 
-## Write by hand on the computer
+## Draw, write and type on the computer
 
-"New pen note" makes a page to write on with a pen or the mouse; notes from the tablet and from Samsung Notes can be
+"New note" makes a page to write on with a pen or the mouse; notes from the tablet and from Samsung Notes can be
 written on too. Pick pen, marker or eraser, a colour, a width and a kind of pen (fountain pen, ballpoint, calligraphy,
 pencil) at the top. Ctrl+Z takes a stroke back. Hold still at the end of a line, circle, ellipse, triangle or
 rectangle, and it becomes a clean one (on the tablet, too). Saved by itself.
+"Text" types on the page where you click; click a text again to change it, "Check box" makes a list to tick off. Typed
+words are found by the search. "New text file" makes a plain `.md` file instead, for Obsidian and Claude Code.
 "Page" adds, moves and deletes pages and changes their paper and its colour.
 
 ## The same notes on tablet and computers

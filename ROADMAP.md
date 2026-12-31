@@ -60,7 +60,7 @@ A phase starts only when every box of the phase before it is ticked.
 - [x] A note changed by others is never overwritten; line endings survive (tested)
 - [x] `connect-claude` adds it to Claude Code
 - [x] A button in the window does the same; the installers contain `knowlify-cli`
-- [ ] Pen notes: read their typed text (they are listed already)
+- [ ] Pen notes: read their typed text (the search finds it already)
 
 ## Phase 5 – Installers and automatic updates
 - [x] `Knowlify-setup.exe`, `Knowlify-portable.zip`, `.deb`, `.rpm`, `.tar.gz`; releases `build-<n>`
@@ -107,7 +107,7 @@ Block A was finished on 2026-12-27. Sync (T4) was built the same day. Next: bloc
 
 | Area | Works (tablet) | Block B – more tools | Block C – big or unclear |
 |---|---|---|---|
-| Pens | fountain pen, ballpoint, calligraphy, pencil, marker, 3 widths, any colour, favourite pens, held lines and shapes snap (line, circle, ellipse, triangle, rectangle), eraser (whole strokes, exact, marker only), pen button erases, lasso for strokes, text and pictures (move, scale, turn, duplicate, recolour, delete, copy to another page or note) | shading with a tilted pencil, mosaic pen, pipette, laser pointer | |
+| Pens | fountain pen, ballpoint, calligraphy, pencil, marker, 3 widths, any colour, favourite pens, writing with the finger (switch), held lines and shapes snap (line, circle, ellipse, triangle, rectangle), eraser (whole strokes, exact, marker only), pen button erases, lasso for strokes, text and pictures (move, scale, turn, duplicate, recolour, delete, copy to another page or note) | shading with a tilted pencil, mosaic pen, pipette, laser pointer | |
 | Shapes, text | text typed on the page in 3 sizes, check lists | bold/italic/lists, writing pad with magnifier, straighten lines | handwriting to text, solving sums |
 | Pages, PDF | add, move, delete pages; paper (blank, lines, squares, dots; 3 distances, 9 colours); insert pictures and PDFs, writing on them | tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
 | Notes | tiles, folders (make, rename, delete), search in titles, dark mode, rename, move, delete with a 30-day bin, pin, reading mode, share as PDF | tags, folder colours, sorting, export as picture and text | search in handwriting, lock with password, export to Word and PowerPoint |
@@ -120,8 +120,8 @@ server, and the owner chose sync without account or cloud.
 
 The owner wants both to be one (2026-12-31): the PC gets what is missing first.
 
-On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact), 3 widths, any colour, undo, new pen notes, pages and paper. Still only on the
-tablet: lasso, typing on the page, inserting pictures and PDFs, renaming, moving, bin, pin.
+On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact), 3 widths, any colour, undo, new notes, pages and paper,
+typing on the page with check lists, search in typed text. Still only on the tablet: lasso, inserting pictures and PDFs, renaming, moving, bin, pin.
 
 ## Wishes, not planned yet
 Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed with the owner before work starts.

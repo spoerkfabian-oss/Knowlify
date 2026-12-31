@@ -27,6 +27,15 @@ class PenInputTest {
     }
 
     @Test
+    fun aFingerWritesOnlyIfTheUserWantsIt() {
+        val finger = MotionEvent.TOOL_TYPE_FINGER
+        assertEquals(Role.WRITE, roleOf(finger, 0, Tool.PEN, fingerWrites = true))
+        assertEquals(Role.ERASE, roleOf(finger, 0, Tool.ERASER, fingerWrites = true))
+        assertEquals(Role.SELECT, roleOf(finger, 0, Tool.LASSO, fingerWrites = true))
+        assertEquals(Role.MOVE_PAGE, roleOf(finger, 0, Tool.PEN, isReading = true, fingerWrites = true))
+    }
+
+    @Test
     fun whileReadingThePenOnlyMovesThePage() {
         for (tool in Tool.entries) {
             val button = MotionEvent.BUTTON_STYLUS_PRIMARY

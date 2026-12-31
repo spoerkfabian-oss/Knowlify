@@ -336,6 +336,13 @@ fn typed_text_and_new_pages_survive() {
     let again = reopen(&note);
     assert_eq!(again.pages(), note.pages());
     assert_eq!(again.pages().len(), 2);
+    let mut one_gone = reopen(&note);
+    let first = one_gone.pages()[0].id.clone();
+    one_gone.delete_page(&first).unwrap();
+    let typed = |note: &Notebook| typed_text(Cursor::new(note.to_bytes().unwrap())).unwrap();
+    assert_eq!(typed(&note), "Hé\n\"x\"\nHé\n\"x\"\n");
+    assert_eq!(typed(&one_gone), "Hé\n\"x\"\n");
+    assert!(typed_text(Cursor::new(b"PK")).is_err());
     let items: Vec<_> = again.pages()[0].items().collect();
     assert!(matches!(&items[0].body, Body::Text(t) if t.text.starts_with("Hé")));
     assert_eq!(items[0].at, 77);
