@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use knowlify_core::ink::{Id, Point};
+use knowlify_core::ink::{Background, Id, Point};
 use knowlify_core::vault::SavedPen;
 
 use super::*;
@@ -72,6 +72,26 @@ pub enum PenMove {
     Cancel,
 }
 
+/// What can be done with a page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageStep {
+    /// An empty one like it behind it.
+    Add,
+    /// One place up.
+    Up,
+    /// One place down.
+    Down,
+    /// Throw it away.
+    Delete,
+    /// Another paper.
+    Paper {
+        /// The new one.
+        paper: Background,
+        /// For all pages without a PDF, not only this one.
+        everywhere: bool,
+    },
+}
+
 fn milliseconds() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
@@ -129,6 +149,49 @@ impl App {
             Err(e) => self.notice = Some(format!("This was not written: {e}")),
         }
         None
+    }
+
+    /// Does something with a page of the shown pen note.
+    pub(super) fn change_page(&mut self, page: &Id, step: PageStep, now: f64) {
+        self.drawing = None;
+        let Some(open) = self.shown_pen_mut() else {
+            return;
+        };
+        let note = &mut open.note;
+        let index = |note: &Notebook| note.pages().iter().position(|p| p.id == *page);
+        let changed = match step {
+            PageStep::Add => note.add_page_like(page, milliseconds()),
+            PageStep::Up => Ok(note.shift_page(page, false)),
+            PageStep::Down => Ok(note.shift_page(page, true)),
+            PageStep::Delete => Ok(note.delete_page(page)),
+            PageStep::Paper {
+                ref paper,
+                everywhere,
+            } => {
+                let pages = note.pages();
+                let all = pages.iter().filter(|p| !p.is_printed());
+                let pages = if everywhere {
+                    all.map(|p| p.id.clone()).collect()
+                } else {
+                    vec![page.clone()]
+                };
+                Ok(note.set_paper(&pages, paper))
+            }
+        };
+        match changed {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                let shown = match step {
+                    PageStep::Add => index(note).map(|i| i + 1),
+                    PageStep::Up | PageStep::Down => index(note),
+                    PageStep::Delete | PageStep::Paper { .. } => None,
+                };
+                let shown = shown.and_then(|i| note.pages().get(i).map(|p| p.id.clone()));
+                open.edited(now);
+                self.wanted_page.set(shown);
+            }
+            Err(e) => self.notice = Some(format!("The page was not changed: {e}")),
+        }
     }
 
     /// Undo or redo on the shown pen note.

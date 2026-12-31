@@ -7,6 +7,7 @@ pub mod devices;
 mod devices_page;
 pub mod look;
 pub mod monitor;
+mod page_menu;
 pub mod pen_case;
 mod pen_view;
 pub mod pictures;

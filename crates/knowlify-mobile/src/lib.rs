@@ -827,20 +827,7 @@ impl PenNote {
     /// Puts an empty page of the same size and paper behind the page `after`.
     pub fn insert_page(&self, after: String, now: i64) -> Result<PageChange, Problem> {
         let after = id_of(after)?;
-        self.edit_pages(|note| {
-            let pages = note.pages();
-            let Some(like) = pages.iter().find(|p| p.id == after) else {
-                return Ok(None);
-            };
-            let page = NewPage {
-                width: like.width,
-                height: like.height,
-                background: like.background.clone(),
-                items: Vec::new(),
-            };
-            note.insert_pages(Some(&after), vec![page], false, now)
-                .map(Some)
-        })
+        self.edit_pages(|note| note.add_page_like(&after, now))
     }
 
     /// Puts all pages of a PDF behind the page `after`, or in the place of an empty note. `sizes` has the size of each page.
@@ -870,17 +857,7 @@ impl PenNote {
     /// Moves a page one place up or down.
     pub fn move_page(&self, page: String, down: bool) -> Result<PageChange, Problem> {
         let page = id_of(page)?;
-        self.edit_pages(|note| {
-            let ids: Vec<Id> = note.pages().iter().map(|p| p.id.clone()).collect();
-            let place = ids.iter().position(|id| *id == page);
-            let after = match (place, down) {
-                (Some(i), true) if i + 1 < ids.len() => Some(&ids[i + 1]),
-                (Some(1), false) => None,
-                (Some(i), false) if i > 1 => Some(&ids[i - 2]),
-                _ => return Ok(None),
-            };
-            Ok(note.move_page(&page, after))
-        })
+        self.edit_pages(|note| Ok(note.shift_page(&page, down)))
     }
 
     /// Throws a page away; the last one stays.

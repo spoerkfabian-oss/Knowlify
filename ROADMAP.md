@@ -118,8 +118,10 @@ screen and Samsung's cloud belong to Samsung's own app; the "Galaxy AI" helpers 
 Claude Code can already read and write text notes); working on one note at the same time over the internet needs a
 server, and the owner chose sync without account or cloud.
 
-On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact), 3 widths, any colour, undo, new pen notes. Still only on the
-tablet: lasso, typing on the page, inserting pictures and PDFs, changing pages and paper, renaming, moving, bin, pin.
+The owner wants both to be one (2026-12-31): the PC gets what is missing first.
+
+On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact), 3 widths, any colour, undo, new pen notes, pages and paper. Still only on the
+tablet: lasso, typing on the page, inserting pictures and PDFs, renaming, moving, bin, pin.
 
 ## Wishes, not planned yet
 Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed with the owner before work starts.

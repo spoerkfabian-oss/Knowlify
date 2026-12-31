@@ -617,6 +617,101 @@ fn undo_takes_back_a_stroke() {
 }
 
 #[test]
+fn pages_and_paper_are_changed_from_the_menu() {
+    let (_dir, mut w) = drawn();
+    let papers = |w: &Window| -> Vec<(String, Option<[u8; 4]>, usize)> {
+        let pages = w.state().shown_pen().unwrap().note.pages();
+        let look = |p: &&knowlify_core::ink::Page| {
+            let paper = &p.background;
+            (paper.kind.clone(), paper.color, p.items().count())
+        };
+        pages.iter().map(look).collect()
+    };
+    click(&mut w, "Page");
+    click(&mut w, "Squares");
+    click(&mut w, "Cream");
+    let cream = Some([0xFB, 0xF3, 0xDC, 0xFF]);
+    assert_eq!(papers(&w), [("grid".to_owned(), cream, 1)]);
+    // A press beside the menu closes it and leaves no dot.
+    drag(&mut w, &[(200.0, 550.0), (300.0, 550.0)]);
+    assert!(w.query_by_label("Squares").is_none());
+    assert_eq!(papers(&w)[0].2, 1);
+    // The same when press and release come in one frame.
+    click(&mut w, "Page");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: egui::pos2(200.0, 550.0),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let tap = [button(true), button(false)];
+    w.input_mut().events.extend(tap);
+    w.run_steps(4);
+    assert!(w.query_by_label("Squares").is_none());
+    assert_eq!(papers(&w)[0].2, 1);
+
+    click(&mut w, "Page");
+    click(&mut w, "New page");
+    assert_eq!(papers(&w).len(), 2);
+    assert_eq!(papers(&w)[1], ("grid".to_owned(), cream, 0));
+    // The new page is shown now, so it is the one that moves up.
+    click(&mut w, "Page");
+    click(&mut w, "Move page up");
+    assert_eq!(papers(&w)[0].2, 0);
+    click(&mut w, "Page");
+    click(&mut w, "On all pages");
+    assert!(papers(&w).iter().all(|p| p.0 == "grid"), "nothing yet");
+    click(&mut w, "Blank");
+    assert!(papers(&w).iter().all(|p| p.0 == "blank"));
+    click(&mut w, "Delete page");
+    assert_eq!(papers(&w).len(), 1, "an empty page goes at once");
+    assert_eq!(papers(&w)[0].2, 1);
+    click(&mut w, "Page");
+    click(&mut w, "New page");
+    drag(&mut w, &[(200.0, 300.0), (300.0, 350.0)]);
+    click(&mut w, "Page");
+    click(&mut w, "Delete page");
+    assert_eq!(papers(&w).len(), 2, "asks first");
+    click(&mut w, "Delete with everything on it");
+    assert_eq!(papers(&w).len(), 1);
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run_steps(2);
+    assert_eq!(papers(&w).len(), 2);
+}
+
+#[test]
+fn short_pages_are_chosen_by_touching_them() {
+    use knowlify_core::ink::{Background, NewPage};
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    let mut slides = Notebook::new().unwrap();
+    let slide = |_| NewPage {
+        width: 21_000,
+        height: Some(5_000),
+        background: Background::blank(),
+        items: Vec::new(),
+    };
+    let pages = (0..3).map(slide).collect();
+    slides.insert_pages(None, pages, true, 1).unwrap();
+    let ids: Vec<_> = slides.pages().iter().map(|p| p.id.clone()).collect();
+    fs::write(dir.path().join("S.knowlify"), slides.to_bytes().unwrap()).unwrap();
+    w.state_mut().execute(Action::Open(note("S.knowlify")), 0.0);
+    wait(&mut w, |app| app.pen.is_some());
+    let left = |w: &Window| -> Vec<_> {
+        let pages = w.state().shown_pen().unwrap().note.pages();
+        pages.iter().map(|p| p.id.clone()).collect()
+    };
+    // The new page after the last one cannot be scrolled to the top, but it is the one meant.
+    drag(&mut w, &[(200.0, 520.0), (210.0, 520.0)]);
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    click(&mut w, "Page");
+    click(&mut w, "New page");
+    assert_eq!(left(&w)[..3], ids);
+    click(&mut w, "Page");
+    click(&mut w, "Delete page");
+    assert_eq!(left(&w), ids);
+}
+
+#[test]
 fn strokes_from_another_device_and_mine_both_stay() {
     let (dir, mut w) = drawn();
     let file = dir.path().join("Plan.knowlify");

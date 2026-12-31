@@ -132,6 +132,8 @@
 
 ## History
 
+- 2026-12-31: pages and paper on the PC ("Page" menu). It acts on the page in the middle of the window and changes the
+  paper at once; Ctrl+Z takes it back. Tablet and PC share the page functions in `Notebook`.
 - 2026-12-30: four kinds of pen (`Nib`). Older versions draw the new ones as a fountain pen and keep them. The width
   of each is drawn in three places that must agree: `Nib::look` (PC), `brushOf` (tablet), `lookOf` (PDF). The pencil
   gets darker with pressure (on the tablet's screen the whole stroke at once, as Android before 14 cannot do more); it

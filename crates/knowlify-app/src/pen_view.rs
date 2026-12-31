@@ -5,7 +5,7 @@ use std::sync::Arc;
 use egui::emath::Rot2;
 use egui::{pos2, vec2, Color32, Galley, Pos2, Rect, Shape, Stroke as Line, Ui, Vec2};
 use knowlify_core::ink::{
-    Body, Id, Item, Notebook, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
+    Body, Id, Notebook, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
 };
 use knowlify_core::path::NotePath;
 
@@ -42,6 +42,10 @@ pub struct Hand<'a> {
     pub case: &'a PenCase,
     /// What it is doing.
     pub drawing: Option<&'a Drawing>,
+    /// A page to scroll to.
+    pub wanted: Option<Id>,
+    /// A menu was open when this frame began: a press beside it only closes it.
+    pub is_menu_open: bool,
 }
 
 /// A page on the screen.
@@ -66,6 +70,31 @@ impl Sheet<'_> {
     }
 }
 
+/// Where the window remembers the page in its middle.
+fn shown_page() -> egui::Id {
+    egui::Id::unique("shown page")
+}
+
+/// Frames until the window has scrolled to a page.
+const SETTLING: u8 = 4;
+
+/// The page the user touched last or was led to, where the note is scrolled to, and for how many frames
+/// that may still change. It counts until the user scrolls on.
+type Chosen = Option<(Id, f32, u8)>;
+
+/// Where the window remembers it.
+fn chosen_page() -> egui::Id {
+    egui::Id::unique("chosen page")
+}
+
+/// The page of `note` that was touched last, or else the one in the middle of the window.
+pub fn page_in_view<'a>(ui: &Ui, note: &'a Notebook) -> Option<&'a Page> {
+    let shown: Option<Id> = ui.data(|d| d.get_temp(shown_page()));
+    let pages = note.pages();
+    let page = pages.iter().find(|p| Some(&p.id) == shown.as_ref());
+    page.or(pages.first()).copied()
+}
+
 /// Draws the pages of `note` below each other. `path` keeps the places of the notes apart.
 pub fn show(
     ui: &mut Ui,
@@ -85,6 +114,14 @@ pub fn show(
             let corner = ui.max_rect().min + vec2((room - width) / 2.0, 0.0);
             let mut top = 0.0;
             let mut sheets = Vec::new();
+            let middle = visible.center().y;
+            let mut chosen: Chosen = ui.data(|d| d.get_temp(chosen_page())).flatten();
+            chosen.take_if(|(_, y, settling)| *settling == 0 && (*y - visible.min.y).abs() > 1.0);
+            if let Some((_, y, settling)) = &mut chosen {
+                *y = visible.min.y;
+                *settling = settling.saturating_sub(1);
+            }
+            let mut in_view = None;
             for page in note.pages() {
                 let scale = width / page.width.max(1) as f32;
                 let size = vec2(width, page_height(ui, page, scale));
@@ -95,22 +132,40 @@ pub fn show(
                     });
                     sheets.push(Sheet { page, place, scale });
                 }
+                if top <= middle {
+                    in_view = Some(page.id.clone());
+                }
+                if hand.wanted.as_ref() == Some(&page.id) {
+                    let start = Rect::from_min_size(corner + vec2(0.0, top), vec2(width, 1.0));
+                    let at_once = egui::style::ScrollAnimation::none();
+                    ui.scroll_to_rect_animation(start, Some(egui::Align::Min), at_once);
+                    chosen = Some((page.id.clone(), 0.0, SETTLING));
+                }
                 top += size.y + GAP;
             }
             let size = vec2(room, (top - GAP).max(0.0));
             let canvas = ui.allocate_response(size, egui::Sense::drag());
-            follow(ui, &canvas, &sheets, hand, actions);
+            if let Some(touched) = follow(ui, &canvas, &sheets, hand, actions) {
+                chosen = Some((touched, visible.min.y, 0));
+            }
+            let shown = chosen.as_ref().map(|c| c.0.clone()).or(in_view);
+            ui.data_mut(|d| {
+                d.insert_temp(chosen_page(), chosen);
+                if let Some(shown) = shown {
+                    d.insert_temp(shown_page(), shown);
+                }
+            });
         });
 }
 
-/// Tells what the pointer did on the pages since the last frame.
+/// Tells what the pointer did on the pages since the last frame. Returns the page it pressed on.
 fn follow(
     ui: &Ui,
     canvas: &egui::Response,
     sheets: &[Sheet],
     hand: &Hand,
     actions: &mut Vec<Action>,
-) {
+) -> Option<Id> {
     let under = |at: Pos2| sheets.iter().find(|s| s.place.contains(at));
     if let Some(at) = canvas.hover_pos().filter(|at| under(*at).is_some()) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -132,6 +187,8 @@ fn follow(
         let force = touch.filter(|t| t.0 == at).and_then(|t| t.1);
         force.map_or(USUAL_PRESSURE, |f| ((f * 1000.0) as i32).clamp(1, 1000))
     };
+    let mut touched = None;
+    let mut closes_menu = false;
     let mut tell = |what| actions.push(Action::Draw(what));
     ui.input(|input| {
         for event in &input.events {
@@ -158,6 +215,11 @@ fn follow(
                     let Some(sheet) = under(*pos) else {
                         continue;
                     };
+                    touched = Some(sheet.page.id.clone());
+                    if hand.is_menu_open {
+                        closes_menu = true;
+                        continue;
+                    }
                     is_down = true;
                     bound = (hand.case.held != Held::Eraser).then(|| sheet.page.id.clone());
                     let point = sheet.point(*pos, pressure(touch, *pos));
@@ -189,6 +251,10 @@ fn follow(
             tell(PenMove::Up);
         }
     });
+    if closes_menu {
+        egui::Popup::close_all(ui.ctx());
+    }
+    touched
 }
 
 /// On the screen. A page grows with typed text that does not fit on it.
@@ -223,21 +289,15 @@ fn page_height(ui: &Ui, page: &Page, scale: f32) -> f32 {
         .min(longest)
 }
 
-/// Whether `page` shows a PDF. It stays white, and dark ink on it must stay dark.
-fn is_printed(page: &Page) -> bool {
-    let pdf = |i: &Item| matches!(&i.body, Body::Picture(p) if p.page.is_some());
-    page.items().any(pdf)
-}
-
 /// Whether `page` is drawn dark. Paper with a colour of its own keeps it in light and dark mode.
 pub fn is_dark(page: &Page, dark_mode: bool) -> bool {
-    page.background.is_dark().unwrap_or(dark_mode) && !is_printed(page)
+    page.background.is_dark().unwrap_or(dark_mode) && !page.is_printed()
 }
 
 /// The colours of the paper and of its lines.
 fn paper_colors(page: &Page, dark: bool) -> (Color32, Color32) {
     match page.background.color {
-        Some([r, g, b, _]) if !is_printed(page) => {
+        Some([r, g, b, _]) if !page.is_printed() => {
             let line = if dark {
                 Color32::from_white_alpha(45)
             } else {

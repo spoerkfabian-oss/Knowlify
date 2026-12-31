@@ -8,7 +8,7 @@ use knowlify_core::path::{NoteKind, NotePath};
 
 use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem};
 use crate::claude::Claude;
-use crate::{devices_page, look, monitor, pen_case, pen_view, tiles};
+use crate::{devices_page, look, monitor, page_menu, pen_case, pen_view, tiles};
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -274,10 +274,19 @@ fn pen_note(
         changes,
         actions,
     );
-    // The ink as it looks on the paper; most notes have only one kind.
+    // Asked now: a click beside a menu closes it before the page is drawn.
+    let is_menu_open = egui::Popup::is_any_open(ui.ctx());
+    // The ink as it looks on the paper.
     let dark = ui.visuals().dark_mode;
-    let dark = (open.note.pages().first()).map_or(dark, |page| pen_view::is_dark(page, dark));
-    pen_case::toolbar(ui, &app.pen_case, dark, actions);
+    let page = pen_view::page_in_view(ui, &open.note);
+    let dark = page.map_or(dark, |page| pen_view::is_dark(page, dark));
+    ui.horizontal_wrapped(|ui| {
+        pen_case::toolbar(ui, &app.pen_case, dark, actions);
+        if let Some(page) = page {
+            ui.separator();
+            page_menu::show(ui, page, &open.note, actions);
+        }
+    });
     if let Some(problem) = &open.problem {
         let again = [("Try again", Action::Save)];
         banner(ui, problem, &again, actions);
@@ -286,6 +295,8 @@ fn pen_note(
     let hand = pen_view::Hand {
         case: &app.pen_case,
         drawing: app.drawing.as_ref(),
+        wanted: app.wanted_page.take(),
+        is_menu_open,
     };
     let pictures = &mut app.pictures.borrow_mut();
     pen_view::show(ui, path, &open.note, pictures, &hand, actions);

@@ -349,65 +349,69 @@ fn smooth(points: &mut [Point]) {
 /// Draws the tools to choose from.
 pub fn toolbar(ui: &mut Ui, case: &PenCase, dark: bool, actions: &mut Vec<Action>) {
     let mut new = *case;
-    ui.horizontal_wrapped(|ui| {
-        for (name, held) in [
-            ("Pen", Held::Pen),
-            ("Marker", Held::Marker),
-            ("Eraser", Held::Eraser),
-        ] {
-            ui.selectable_value(&mut new.held, held, name);
+    for (name, held) in [
+        ("Pen", Held::Pen),
+        ("Marker", Held::Marker),
+        ("Eraser", Held::Eraser),
+    ] {
+        ui.selectable_value(&mut new.held, held, name);
+    }
+    ui.separator();
+    if let Some(look) = new.look() {
+        for (name, color) in COLORS {
+            if swatch(ui, name, color, look.color == color, dark).clicked() {
+                look.color = color;
+            }
         }
+        let [r, g, b] = look.color;
+        let mut own = Color32::from_rgb(r, g, b);
+        let button = ui.color_edit_button_srgba(&mut own);
+        if button.on_hover_text("Another colour").changed() {
+            look.color = [own.r(), own.g(), own.b()];
+        }
+    } else {
+        ui.selectable_value(&mut new.exact, false, "Whole strokes")
+            .on_hover_text("Erases every stroke it touches");
+        ui.selectable_value(&mut new.exact, true, "Exact")
+            .on_hover_text("Erases only what it touches");
+    }
+    ui.separator();
+    let size = match new.held {
+        Held::Pen => &mut new.pen.size,
+        Held::Marker => &mut new.marker.size,
+        Held::Eraser => &mut new.eraser,
+    };
+    for (name, value) in [
+        ("Thin", Size::Thin),
+        ("Medium", Size::Medium),
+        ("Thick", Size::Thick),
+    ] {
+        ui.selectable_value(size, value, name);
+    }
+    if new.held == Held::Pen {
         ui.separator();
-        if let Some(look) = new.look() {
-            for (name, color) in COLORS {
-                if swatch(ui, name, color, look.color == color, dark).clicked() {
-                    look.color = color;
-                }
-            }
-            let [r, g, b] = look.color;
-            let mut own = Color32::from_rgb(r, g, b);
-            let button = ui.color_edit_button_srgba(&mut own);
-            if button.on_hover_text("Another colour").changed() {
-                look.color = [own.r(), own.g(), own.b()];
-            }
-        } else {
-            ui.selectable_value(&mut new.exact, false, "Whole strokes")
-                .on_hover_text("Erases every stroke it touches");
-            ui.selectable_value(&mut new.exact, true, "Exact")
-                .on_hover_text("Erases only what it touches");
-        }
-        ui.separator();
-        let size = match new.held {
-            Held::Pen => &mut new.pen.size,
-            Held::Marker => &mut new.marker.size,
-            Held::Eraser => &mut new.eraser,
-        };
-        for (name, value) in [
-            ("Thin", Size::Thin),
-            ("Medium", Size::Medium),
-            ("Thick", Size::Thick),
+        for (name, nib) in [
+            ("Fountain pen", Nib::Fountain),
+            ("Ballpoint", Nib::Ball),
+            ("Calligraphy", Nib::Calligraphy),
+            ("Pencil", Nib::Pencil),
         ] {
-            ui.selectable_value(size, value, name);
+            ui.selectable_value(&mut new.nib, nib, name);
         }
-        if new.held == Held::Pen {
-            ui.separator();
-            for (name, nib) in [
-                ("Fountain pen", Nib::Fountain),
-                ("Ballpoint", Nib::Ball),
-                ("Calligraphy", Nib::Calligraphy),
-                ("Pencil", Nib::Pencil),
-            ] {
-                ui.selectable_value(&mut new.nib, nib, name);
-            }
-        }
-    });
+    }
     if new != *case {
         actions.push(Action::PickPen(new));
     }
 }
 
 /// A round button in the colour as it looks on the paper.
-fn swatch(ui: &mut Ui, name: &str, [r, g, b]: [u8; 3], chosen: bool, dark: bool) -> egui::Response {
+pub fn swatch(
+    ui: &mut Ui,
+    name: &str,
+    [r, g, b]: [u8; 3],
+    chosen: bool,
+    dark: bool,
+) -> egui::Response {
     let size = egui::Vec2::splat(ui.spacing().interact_size.y);
     let (place, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name));

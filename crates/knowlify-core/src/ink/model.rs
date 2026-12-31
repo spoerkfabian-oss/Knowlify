@@ -141,6 +141,12 @@ pub struct Page {
 }
 
 impl Page {
+    /// Whether it shows a page of a PDF. Such a page stays white.
+    pub fn is_printed(&self) -> bool {
+        let pdf = |i: &Item| matches!(&i.body, Body::Picture(p) if p.page.is_some());
+        self.items().any(pdf)
+    }
+
     pub(super) fn endless(id: Id) -> Self {
         Page {
             id,

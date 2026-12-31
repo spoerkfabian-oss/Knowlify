@@ -340,6 +340,35 @@ impl Notebook {
         })
     }
 
+    /// Puts an empty page of the same size and paper behind the page `after`.
+    pub fn add_page_like(&mut self, after: &Id, now: i64) -> Result<Option<Changed>, InkError> {
+        let pages = self.pages();
+        let Some(like) = pages.iter().find(|p| p.id == *after) else {
+            return Ok(None);
+        };
+        let page = NewPage {
+            width: like.width,
+            height: like.height,
+            background: like.background.clone(),
+            items: Vec::new(),
+        };
+        self.insert_pages(Some(after), vec![page], false, now)
+            .map(Some)
+    }
+
+    /// Moves a page one place up or down.
+    pub fn shift_page(&mut self, page: &Id, down: bool) -> Option<Changed> {
+        let ids: Vec<Id> = self.pages().iter().map(|p| p.id.clone()).collect();
+        let place = ids.iter().position(|id| id == page)?;
+        let after = if down {
+            Some(ids.get(place + 1)?)
+        } else {
+            let before = place.checked_sub(1)?;
+            before.checked_sub(1).map(|i| &ids[i])
+        };
+        self.move_page(page, after)
+    }
+
     /// Throws a page away. The last one stays: a note has at least one page.
     pub fn delete_page(&mut self, page: &Id) -> Option<Changed> {
         let entries = self.entries();

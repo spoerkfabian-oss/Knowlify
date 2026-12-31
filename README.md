@@ -32,6 +32,7 @@ report lists what does not (such as shapes and recordings). Keep the originals u
 written on too. Pick pen, marker or eraser, a colour, a width and a kind of pen (fountain pen, ballpoint, calligraphy,
 pencil) at the top. Ctrl+Z takes a stroke back. Hold still at the end of a line, circle, ellipse, triangle or
 rectangle, and it becomes a clean one (on the tablet, too). Saved by itself.
+"Page" adds, moves and deletes pages and changes their paper and its colour.
 
 ## The same notes on tablet and computers
 

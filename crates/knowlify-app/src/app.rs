@@ -2,7 +2,7 @@
 
 mod pens;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use knowlify_core::document::Document;
-use knowlify_core::ink::Notebook;
+use knowlify_core::ink::{Id, Notebook};
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::samsung::Losses;
 use knowlify_core::vault::{ReadError, SaveError};
@@ -26,7 +26,7 @@ use crate::previews::Previews;
 use crate::view;
 use crate::worker::{Command, Listed, Reply, Worker};
 
-pub use pens::{OpenPen, PenMove};
+pub use pens::{OpenPen, PageStep, PenMove};
 
 /// Seconds after the last edit until a note is saved by itself.
 const AUTOSAVE_AFTER: f64 = 2.0;
@@ -65,6 +65,8 @@ pub enum Action {
     PickPen(PenCase),
     /// The pointer does something on the shown pen note.
     Draw(PenMove),
+    /// Change this page of the shown pen note, or its paper.
+    Page(Id, PageStep),
     /// Ask for the name of a new note of this kind.
     NewNote(NoteKind),
     /// The typed name of the new note.
@@ -227,6 +229,8 @@ pub struct App {
     pub(crate) pen_case: PenCase,
     /// What the pointer is doing on it.
     pub(crate) drawing: Option<Drawing>,
+    /// A page of it that the view should scroll to once.
+    pub(crate) wanted_page: Cell<Option<Id>>,
     /// Its pictures. The view asks for those it draws.
     pub(crate) pictures: RefCell<Pictures>,
     /// The note that will be shown once it is read.
@@ -283,6 +287,7 @@ impl App {
             pen: None,
             pen_case: PenCase::default(),
             drawing: None,
+            wanted_page: Cell::default(),
             pictures: RefCell::default(),
             loading: None,
             search: String::new(),
@@ -447,6 +452,7 @@ impl App {
             }
             Action::PickPen(case) => self.pen_case = case,
             Action::Draw(what) => self.draw(what, now),
+            Action::Page(page, step) => self.change_page(&page, step, now),
             Action::Undo if self.pen.is_some() => self.step_pen(now, false),
             Action::Redo if self.pen.is_some() => self.step_pen(now, true),
             Action::Undo => self.step(now, Document::undo),
