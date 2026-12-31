@@ -26,6 +26,9 @@ Knowlify does not update itself yet: install the newer version over the old one.
 They end up in the folder `Samsung Notes`. Handwriting, typed text, tables, pictures and PDF pages come over; a
 report lists what does not (such as shapes and recordings). Keep the originals until you have checked the result.
 
+The other way: open a note and choose "Page" → "Save note as Samsung Notes file…" (tablet: the share button → "Share as
+Samsung Notes file"). Open that file in Samsung Notes to go on there. It is a copy; changes do not come back by themselves.
+
 ## Draw, write and type on the computer
 
 "New note" makes a page to write on with a pen or the mouse; notes from the tablet and from Samsung Notes can be

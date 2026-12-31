@@ -80,6 +80,11 @@ pub fn show(ui: &mut Ui, page: &Page, note: &Notebook, actions: &mut Vec<Action>
         if ui.checkbox(&mut all, "On all pages").changed() {
             ui.data_mut(|d| d.insert_temp(everywhere, all));
         }
+        ui.separator();
+        if ui.button("Save note as Samsung Notes file…").clicked() {
+            actions.push(Action::SaveForSamsung);
+            ui.close();
+        }
     });
     if menu.is_none() {
         // The next time it is about one page again.

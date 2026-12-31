@@ -2,52 +2,20 @@
 
 use std::io::{Cursor, Write as _};
 
+use super::out::Out;
 use super::*;
-use crate::ink::{Picture, Stroke, Tool};
+use crate::ink::{Background, NewPage, Nib, Picture, Point, Stroke, TextBox, Tool};
 
-/// Writes numbers as Samsung Notes does.
-#[derive(Default, Clone)]
-struct Out(Vec<u8>);
-
+/// More for files that are not as we write them.
 impl Out {
-    fn raw(mut self, bytes: &[u8]) -> Self {
-        self.0.extend(bytes);
-        self
-    }
-    fn u8(self, n: u8) -> Self {
-        self.raw(&[n])
-    }
-    fn u16(self, n: u16) -> Self {
-        self.raw(&n.to_le_bytes())
-    }
-    fn u32(self, n: u32) -> Self {
-        self.raw(&n.to_le_bytes())
-    }
-    fn i64(self, n: i64) -> Self {
-        self.raw(&n.to_le_bytes())
-    }
-    fn f32(self, n: f32) -> Self {
-        self.raw(&n.to_le_bytes())
-    }
-    fn f64(self, n: f64) -> Self {
-        self.raw(&n.to_le_bytes())
-    }
     fn flags(self, n: u32) -> Self {
         self.u8(4).u32(n)
-    }
-    fn text16(self, text: &str) -> Self {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        let out = self.u16(units.len() as u16);
-        units.into_iter().fold(out, Out::u16)
-    }
-    fn zeros(self, count: usize) -> Self {
-        self.raw(&vec![0; count])
     }
     /// The size (which counts itself), then the content.
     fn sized(self, content: Out) -> Self {
         self.u32(content.0.len() as u32 + 4).raw(&content.0)
     }
-    fn block(self, kind: u16, properties: u32, fields: u32, fixed: Out, optional: Out) -> Self {
+    fn old_block(self, kind: u16, properties: u32, fields: u32, fixed: Out, optional: Out) -> Self {
         let head = 4 + 2 + 4 + 5 + 5;
         let content = Out::default()
             .u16(kind)
@@ -76,7 +44,7 @@ fn base_on(left: f64, top: f64, right: f64, page: Option<u32>) -> Out {
         ),
         None => (0, Out::default()),
     };
-    Out::default().block(0, 8, fields, fixed, optional)
+    Out::default().old_block(0, 8, fields, fixed, optional)
 }
 
 /// (kind, line, first value, second value)
@@ -115,13 +83,9 @@ fn typed_with(
         common = common.u32(entry.0.len() as u32).raw(&entry.0);
     }
     let common = Out::default().u32(common.0.len() as u32).raw(&common.0);
-    place.block(6, 0, 0, Out::default(), Out::default()).block(
-        7,
-        0,
-        1,
-        Out::default().u32(4),
-        common,
-    )
+    place
+        .old_block(6, 0, 0, Out::default(), Out::default())
+        .old_block(7, 0, 1, Out::default().u32(4), common)
 }
 
 /// A picture 200 wide and 100 high, turned by 90 degrees, of which only a part is visible.
@@ -132,9 +96,9 @@ fn picture(place: Out, left: f64, top: f64, file: u32) -> Out {
     let filling = Out::default().u32(0).u8(2).u8(0).u32(file).zeros(50);
     let crop = Out::default().u32(1).u32(2).u32(30).u32(40);
     place
-        .block(6, 0, 0, Out::default(), Out::default())
-        .block(7, 0, 1 << 5, shape, filling)
-        .block(3, 0, 1 << 1, Out::default(), crop)
+        .old_block(6, 0, 0, Out::default(), Out::default())
+        .old_block(7, 0, 1 << 5, shape, filling)
+        .old_block(3, 0, 1 << 1, Out::default(), crop)
 }
 
 /// A stroke in blue, 10 wide, from (100, 200) to the right and up.
@@ -154,7 +118,7 @@ fn stroke(packed: bool, pen: u32) -> Out {
     fixed = fixed.u16(2);
     let optional = Out::default().raw(&[255, 0, 0, 128]).f32(10.0).u32(pen);
     let fields = 1 << 2 | 1 << 3 | 1 << 7;
-    base(100.0, 198.0, 103.0).block(1, packed.into(), fields, fixed, optional)
+    base(100.0, 198.0, 103.0).old_block(1, packed.into(), fields, fixed, optional)
 }
 
 fn page(objects: &[(u8, Out)]) -> Out {
@@ -456,7 +420,7 @@ fn text_makes_room_for_pictures_and_goes_on_on_the_next_page() {
     // Until 500 the text makes room.
     let fixed = Out::default().u32(4000).u16(0).i64(0);
     let fixed = fixed.f64(0.0).f64(0.0).f64(200.0).f64(500.0);
-    let wall = Out::default().block(0, 8, 1 << 15, fixed, Out::default().u8(2));
+    let wall = Out::default().old_block(0, 8, 1 << 15, fixed, Out::default().u8(2));
     let first = page(&[(1, stroke(true, 0)), (3, picture(wall, 0.0, 0.0, 0))]);
     // A line is 17 * 1.45 * 1000 / 360 = 68.5 high. From 500, 21 lines fit on the page.
     let text = format!("a\nb{}c", "\n".repeat(21));
@@ -511,9 +475,9 @@ fn table(rows: &[&[(u32, &str)]]) -> Out {
     }
     let empty = Out::default;
     base(0.0, 0.0, 100.0)
-        .block(6, 0, 0, empty(), empty())
-        .block(7, 0, 0, empty(), empty())
-        .block(22, 0, 1 | 1 << 2 | 1 << 3, empty(), fields)
+        .old_block(6, 0, 0, empty(), empty())
+        .old_block(7, 0, 0, empty(), empty())
+        .old_block(22, 0, 1 | 1 << 2 | 1 << 3, empty(), fields)
 }
 
 #[test]
@@ -577,7 +541,7 @@ fn a_title_with_a_picture_is_reported() {
 fn an_endless_picture_does_not_stop_the_import() {
     let fixed = Out::default().u32(4000).u16(0).i64(0);
     let fixed = fixed.f64(0.0).f64(0.0).f64(200.0).f64(f64::INFINITY);
-    let wall = Out::default().block(0, 8, 1 << 15, fixed, Out::default().u8(2));
+    let wall = Out::default().old_block(0, 8, 1 << 15, fixed, Out::default().u8(2));
     let body = typed(base(0.0, 0.0, 0.0), "a", &[], &[]);
     let pages = [page(&[(3, picture(wall, 0.0, 0.0, 0))])];
     let new = run(file_with(note("t", body), &pages, &[PNG])).unwrap();
@@ -655,4 +619,196 @@ fn write_example() {
         "/../knowlify-app/src/app/example.sdocx"
     );
     std::fs::write(target, file(note("Idea", no_text()), &pages)).unwrap();
+}
+
+const NOW: i64 = 1_800_000_000_000;
+
+/// Brings `pages` to Samsung's format and back.
+fn there_and_back(pages: Vec<NewPage>, media: &[&[u8]]) -> (Notebook, Losses) {
+    let media = media.iter().map(|m| (media_name(m).unwrap(), (*m).into()));
+    let note = Notebook::from_pages(pages, media.collect(), 0).unwrap();
+    let file = export(&note, "Mathe: 1", NOW).unwrap();
+    let new = run(file.bytes).unwrap();
+    assert!(new.lost.is_empty(), "{:?}", new.lost);
+    assert_eq!(new.path.as_str(), "Samsung Notes/Mathe- 1.knowlify");
+    (Notebook::from_bytes(&new.bytes).unwrap(), file.lost)
+}
+
+fn a4(items: Vec<Body>) -> NewPage {
+    NewPage {
+        width: 21_000,
+        height: Some(29_692),
+        background: Background::new("grid", 840),
+        items,
+    }
+}
+
+fn way(places: &[(i32, i32)]) -> Vec<Point> {
+    let points = (0..).zip(places).map(|(i, (x, y))| Point {
+        x: *x,
+        y: *y,
+        pressure: 400 + 10 * i,
+        time: 8 * i,
+    });
+    points.collect()
+}
+
+#[test]
+fn handwriting_survives_the_way_there_and_back() {
+    let points = way(&[(2000, 3000), (2101, 2950), (2177, 2961), (2100, 3333)]);
+    let mut even = points.clone();
+    even.iter_mut().for_each(|p| p.pressure = 1000);
+    let pens = [
+        Stroke::new(Tool::Pen, [10, 20, 30, 255], 60, points.clone()),
+        Stroke::new(Tool::Pen, [9, 9, 9, 255], 50, even).with_nib(Nib::Ball),
+        Stroke::new(Tool::Pen, [1, 2, 3, 255], 60, points.clone()).with_nib(Nib::Pencil),
+        Stroke::new(Tool::Pen, [1, 2, 3, 255], 90, points.clone()).with_nib(Nib::Calligraphy),
+        Stroke::new(Tool::Marker, [255, 230, 0, 100], 500, points),
+    ];
+    let items = pens.iter().map(|s| Body::Stroke(s.clone().into()));
+    let empty = a4(Vec::new());
+    let pages = vec![empty, a4(items.collect())];
+    let (note, lost) = there_and_back(pages, &[]);
+    assert!(lost.is_empty());
+    assert_eq!(note.pages().len(), 2, "without the spare page at the end");
+    let page = note.pages()[1];
+    assert_eq!((page.width, page.height), (21_000, Some(29_692)));
+    assert_eq!(page.background, Background::new("grid", 840));
+    assert_eq!(strokes(&note, 1), pens);
+}
+
+#[test]
+fn dots_long_lines_and_endless_strokes_are_exported() {
+    let stroke = |points| Body::Stroke(Stroke::new(Tool::Pen, [0, 0, 0, 255], 60, points).into());
+    let many: Vec<_> = (0..70_000).map(|i| (5000 + i % 50, 9000)).collect();
+    let mut page = a4(vec![
+        stroke(way(&[(1000, 1000)])),
+        stroke(way(&[(1000, 1000), (20_000, 50_000)])),
+        stroke(way(&many)),
+        stroke(Vec::new()),
+    ]);
+    page.height = None;
+    let (note, lost) = there_and_back(vec![page], &[]);
+    assert!(lost.is_empty());
+    let height = note.pages()[0].height.unwrap();
+    assert!((50_900..=51_100).contains(&height), "{height}");
+    let found = strokes(&note, 0);
+    assert_eq!(
+        found.len(),
+        4,
+        "the long one in two parts, the empty one left out"
+    );
+    assert_eq!(found[0].points.len(), 2);
+    let line = &found[1].points;
+    let end = line.last().unwrap();
+    assert_eq!((end.x, end.y, end.time), (20_000, 50_000, 8));
+    let step = |p: &[Point]| (p[1].x - p[0].x).abs().max((p[1].y - p[0].y).abs());
+    assert!(line.windows(2).all(|p| step(p) < 70), "it stays straight");
+    assert_eq!(
+        found[2].points.last(),
+        found[3]
+            .points
+            .first()
+            .map(|p| Point {
+                time: found[2].points.last().unwrap().time,
+                ..*p
+            })
+            .as_ref()
+    );
+}
+
+#[test]
+fn text_pictures_and_pdfs_survive_the_way_there_and_back() {
+    let ink =
+        || Body::Stroke(Stroke::new(Tool::Pen, [0, 0, 0, 255], 60, way(&[(1, 1), (9, 9)])).into());
+    let png: &[u8] = b"\x89PNG picture";
+    let pdf: &[u8] = b"%PDF-1";
+    let text = "Einkauf 🛒\n- [x] Milch\n- [ ] Brot\n- Eier";
+    let text = TextBox::new([3000, 4000], 9000, 1000, [200, 0, 0, 255], text.to_owned());
+    let mut photo = Picture::new([5000, 6000], [4000, 3000], media_name(png).unwrap());
+    photo.angle = 4500;
+    photo.crop = Some([1, 2, 30, 40]);
+    let mut sheet = Picture::new([0, 0], [21_000, 29_692], media_name(pdf).unwrap());
+    sheet.page = Some(3);
+    let missing = Picture::new([0, 0], [9, 9], "media/none.png".to_owned());
+    let mut printed = a4(vec![Body::Picture(sheet.clone())]);
+    printed.background = Background::blank();
+    let pages = vec![
+        a4(vec![
+            Body::Text(text.clone()),
+            Body::Picture(photo.clone()),
+            Body::Picture(photo.clone()),
+            Body::Picture(missing),
+            ink(),
+        ]),
+        printed,
+    ];
+    let (note, lost) = there_and_back(pages, &[png, pdf]);
+    assert_eq!(lost, Losses::from([(Lost::Pictures, 1)]));
+    let bodies =
+        |page: usize| -> Vec<Body> { note.pages()[page].items().map(|i| i.body.clone()).collect() };
+    let first = bodies(0);
+    let Body::Text(mut back) = first[0].clone() else {
+        panic!("{first:?}");
+    };
+    assert_eq!(back.line.take(), Some(1450), "Samsung's usual distance");
+    assert_eq!(back, text);
+    assert_eq!(
+        first[1..3],
+        [Body::Picture(photo.clone()), Body::Picture(photo)]
+    );
+    let Body::Picture(back) = &bodies(1)[0] else {
+        panic!("no PDF");
+    };
+    assert_eq!((back.page, &back.media), (Some(3), &sheet.media));
+    assert_eq!(note.media(&sheet.media).map(|m| &m[..]), Some(pdf));
+}
+
+#[test]
+fn the_checksums_belong_to_the_content() {
+    let ink = Stroke::new(Tool::Pen, [0, 0, 0, 255], 60, way(&[(1, 1), (9, 9)]));
+    let pages = vec![a4(vec![Body::Stroke(ink.into())])];
+    let note = Notebook::from_pages(pages, BTreeMap::new(), 0).unwrap();
+    let file = export(&note, "a", NOW).unwrap().bytes;
+    let mut zip = ZipArchive::new(Cursor::new(&file)).unwrap();
+    let mut part = |name: &str| {
+        let mut data = Vec::new();
+        zip.by_name(name).unwrap().read_to_end(&mut data).unwrap();
+        data
+    };
+    let head = part("note.note");
+    let (content, sum) = head.split_at(head.len() - 32);
+    assert_eq!(out::checksum(content), sum);
+    let order = part("pageIdInfo.dat");
+    assert_eq!(order[..32], *sum);
+    let ids = page_order(&order).unwrap();
+    assert_eq!(ids.len(), 2);
+    let page = part(&format!("{}.page", ids[0]));
+    let sum = page.strip_suffix(b"Page for SAMSUNG S-Pen SDK").unwrap();
+    let listed = 32 + 2 + 2 + 2 * ids[0].len();
+    assert_eq!(order[listed..listed + 32], sum[sum.len() - 32..]);
+    assert!(file.ends_with(&part("end_tag.bin")));
+}
+
+#[test]
+fn odd_strokes_and_papers_are_exported_too() {
+    let far = |i: i32| {
+        (
+            if i % 2 == 0 {
+                -2_000_000_000
+            } else {
+                2_000_000_000
+            },
+            i,
+        )
+    };
+    let wild: Vec<_> = (0..5000).map(far).collect();
+    let wild = Stroke::new(Tool::Pen, [0, 0, 0, 255], 60, way(&wild));
+    let mut page = a4(vec![Body::Stroke(wild.into())]);
+    page.background = Background::new("music", 840);
+    let note = Notebook::from_pages(vec![page], BTreeMap::new(), 0).unwrap();
+    let file = export(&note, "a", NOW).unwrap();
+    assert!(file.bytes.len() < 10_000_000);
+    assert_eq!(file.lost, Losses::from([(Lost::Paper, 1)]));
+    assert!(run(file.bytes).is_ok());
 }

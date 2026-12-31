@@ -87,6 +87,8 @@ edits the same notes. Both use `knowlify-core`.
 - [x] Tables (as Markdown)
 - [ ] Shapes, tape, groups, colours in typed text, pictures in Samsung's own format (SPI)
 - [x] What cannot be read is listed; the original file is never changed
+- [x] A note can be saved as a Samsung Notes file (`.sdocx`)
+- [ ] The owner has opened such a file in Samsung Notes
 - [x] Only MIT/Apache-licensed sources are used (`sdocx2pdf`, `samsung-notes-format`), not the GPL `sdocx` crate
 
 ### T3 – Android app for the Tab S6 Lite

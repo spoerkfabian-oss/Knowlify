@@ -23,6 +23,7 @@ use crate::monitor;
 use crate::pen_case::{Drawing, PenCase};
 use crate::pictures::Pictures;
 use crate::previews::Previews;
+use crate::samsung_file;
 use crate::view;
 use crate::worker::{Command, Listed, Reply, Worker};
 
@@ -123,6 +124,10 @@ pub enum Action {
     Import(Vec<PathBuf>),
     /// Close the report about the import.
     CloseImport,
+    /// Save the shown pen note as a Samsung Notes file.
+    SaveForSamsung,
+    /// Close the window about that file.
+    CloseSamsungFile,
 }
 
 /// Why a note is not saved by itself at the moment. The user decides.
@@ -270,6 +275,10 @@ pub struct App {
     connecting: Option<mpsc::Receiver<Result<(), String>>>,
     pub(crate) import: Option<Import>,
     import_picker: Option<mpsc::Receiver<Vec<PathBuf>>>,
+    /// A Samsung Notes file is being saved; what to tell the user then.
+    samsung_file: Option<mpsc::Receiver<Option<String>>>,
+    /// How saving it went.
+    pub(crate) samsung_report: Option<String>,
     picker: Option<mpsc::Receiver<Option<PathBuf>>>,
     /// Folder for settings; `None` = remember nothing.
     settings: Option<PathBuf>,
@@ -313,6 +322,8 @@ impl App {
             connecting: None,
             import: None,
             import_picker: None,
+            samsung_file: None,
+            samsung_report: None,
             picker: None,
             settings,
             screenshot: None,
@@ -564,6 +575,8 @@ impl App {
                 }
             }
             Action::PickImport => self.pick_import(),
+            Action::SaveForSamsung => self.save_for_samsung(),
+            Action::CloseSamsungFile => self.samsung_report = None,
             Action::Import(files) => {
                 if self.vault.is_some() && !files.is_empty() {
                     self.import.get_or_insert_default().queue.extend(files);
@@ -791,6 +804,25 @@ impl App {
         self.import_picker = Some(rx);
     }
 
+    fn save_for_samsung(&mut self) {
+        let shown = self.pen.as_ref().and_then(|p| Some((p, self.pens.get(p)?)));
+        let Some((path, open)) = shown.filter(|_| self.samsung_file.is_none()) else {
+            return;
+        };
+        let (title, note) = (path.title().to_owned(), open.note.clone());
+        let (tx, rx) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(samsung_file::ask_and_save(
+                &note,
+                &title,
+                pens::milliseconds(),
+            ));
+            ctx.request_repaint();
+        });
+        self.samsung_file = Some(rx);
+    }
+
     fn connect_claude(&mut self) {
         self.claude = Some(Claude::Connecting);
         if self.connecting.is_some() {
@@ -828,6 +860,16 @@ impl App {
                     self.import_picker = None;
                     let files = answer.unwrap_or_default();
                     self.execute(Action::Import(files), 0.0);
+                }
+            }
+        }
+        if let Some(saving) = &self.samsung_file {
+            match saving.try_recv() {
+                Err(TryRecvError::Empty) => {}
+                answer => {
+                    self.samsung_file = None;
+                    let lost = "The Samsung Notes file was not saved. Please try again.";
+                    self.samsung_report = answer.unwrap_or_else(|_| Some(lost.to_owned()));
                 }
             }
         }

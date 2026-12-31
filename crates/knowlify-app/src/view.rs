@@ -67,6 +67,9 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
     if let Some(import) = &app.import {
         import_dialog(ui.ctx(), import, &mut actions);
     }
+    if let Some(report) = &app.samsung_report {
+        samsung_dialog(ui.ctx(), report, &mut actions);
+    }
     if let Some(unsaved) = app.blocking_leave() {
         leave_dialog(ui.ctx(), app, &unsaved, &mut actions);
     }
@@ -594,6 +597,21 @@ fn import_dialog(ctx: &egui::Context, import: &Import, actions: &mut Vec<Action>
     });
     if modal.should_close() {
         actions.push(Action::CloseImport);
+    }
+}
+
+fn samsung_dialog(ctx: &egui::Context, report: &str, actions: &mut Vec<Action>) {
+    let modal = egui::Modal::new(egui::Id::unique("samsung file")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        ui.heading("Samsung Notes file");
+        ui.label(report);
+        ui.add_space(4.0);
+        if ui.button("Close").clicked() {
+            actions.push(Action::CloseSamsungFile);
+        }
+    });
+    if modal.should_close() {
+        actions.push(Action::CloseSamsungFile);
     }
 }
 

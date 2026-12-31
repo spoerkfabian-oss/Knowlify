@@ -10,7 +10,7 @@ crates/
 │  ├─ parse.rs      # finds #tags and [[links]] in Markdown
 │  ├─ index.rs      # Index: search by words and tags; Query
 │  ├─ ink.rs        # Notebook: an open pen note (ink/model.rs, ink/file.rs, ink/notebook.rs)
-│  ├─ samsung.rs    # turns a Samsung Notes file into a note (files in samsung/)
+│  ├─ samsung.rs    # turns a Samsung Notes file into a note and back (files in samsung/)
 │  ├─ document.rs   # Document: text, undo/redo, line endings, saved state
 │  ├─ settings.rs   # remembers the last vault
 │  └─ vault.rs      # Vault: scan, read, create, atomic save. The only code that touches notes on disk
@@ -133,6 +133,9 @@ empty files `.expired-<day>` beside it count the days on which it was seen older
   and pictures push text down.
 - What cannot be taken over is counted (`Lost`) and shown in the report. A file with a group of items or an
   unknown structure is refused as a whole, with the reason.
+- `samsung/export.rs` writes a pen note as `.sdocx` (blocks and numbers: `samsung/out.rs`). What cannot go along is
+  returned as `Losses`. The window saves it on its own thread (`samsung_file.rs`), always with the ending `.sdocx`, so a
+  note is never replaced; Android hands it on like a PDF.
 - `crates/knowlify-app/src/app/example.sdocx` is made by the ignored test `write_example`, not a real note.
 
 ## Command line and MCP

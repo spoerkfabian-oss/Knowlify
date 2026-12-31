@@ -79,7 +79,11 @@ fun NoteMenu(desk: Desk, note: NoteInfo) {
         }
         Item(R.string.share_pdf) {
             close()
-            desk.exportPdf(note.path, note.title)
+            desk.export(note.path, note.title, ExportKind.PDF)
+        }
+        Item(R.string.share_samsung) {
+            close()
+            desk.export(note.path, note.title, ExportKind.SAMSUNG)
         }
         Item(R.string.rename) { ask(Asking.NAME) }
         Item(R.string.move) { ask(Asking.FOLDER) }

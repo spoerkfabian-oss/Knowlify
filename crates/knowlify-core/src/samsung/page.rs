@@ -326,7 +326,7 @@ fn stroke(
     // Numbers out of range become the nearest possible one.
     let scale = f64::from(A4_WIDTH) / f64::from(page_width);
     let start = points.first().map_or(0, |p| p.3);
-    let points = points
+    let points: Vec<_> = points
         .iter()
         .map(|(x, y, pressure, time)| Point {
             x: (x * scale).round() as i32,
@@ -336,8 +336,15 @@ fn stroke(
         })
         .collect();
     let width = (f64::from(size) * scale).round().max(1.0) as u32;
+    // Our ball pen is exported as this one, always with full pressure. No hand writes like that.
+    let is_even = points.iter().all(|p| p.pressure == FULL_PRESSURE as i32);
+    let nib = if pen == "InkPen2" && is_even {
+        Nib::Ball
+    } else {
+        nib_of(pen)
+    };
     let stroke = Stroke::new(tool, color, width, points);
-    Ok(Some(stroke.with_nib(nib_of(pen))))
+    Ok(Some(stroke.with_nib(nib)))
 }
 
 /// The nib most like Samsung's `pen`.

@@ -9,7 +9,7 @@ use super::typed::{Typed, MARGIN, OBJECT, TEXT_WIDTH};
 use super::{lose, Losses, Lost};
 
 /// Average width of a letter, as a part of the text size. Only to guess where long lines break.
-const LETTER: f64 = 0.5;
+pub(super) const LETTER: f64 = 0.5;
 
 /// A run of lines without a gap.
 struct Run {

@@ -112,9 +112,14 @@ fun NoteScreen(desk: Desk, open: OpenNote, case: PenCase, dark: Boolean, onDark:
                     ),
                 )
             }
-            IconButton({ desk.exportPdf("", open.title) }) {
-                Icon(painterResource(R.drawable.ic_share), stringResource(R.string.share_pdf))
-            }
+            IconMenu(
+                R.drawable.ic_share,
+                R.string.share,
+                listOf(
+                    R.string.share_pdf to { desk.export("", open.title, ExportKind.PDF) },
+                    R.string.share_samsung to { desk.export("", open.title, ExportKind.SAMSUNG) },
+                ),
+            )
             IconToggleButton(isReading, { isReading = it }) {
                 Icon(painterResource(R.drawable.ic_read), stringResource(R.string.reading))
             }

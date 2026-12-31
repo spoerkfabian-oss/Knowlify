@@ -136,7 +136,8 @@ pub enum PageStep {
     },
 }
 
-fn milliseconds() -> i64 {
+/// Now, since 1970.
+pub(super) fn milliseconds() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }

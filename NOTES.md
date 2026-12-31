@@ -153,6 +153,10 @@
 - 2026-12-27: sync in the same Wi-Fi (phase T4), on PC and tablet. The review found two ways to move notes into
   the bin wrongly (drive unplugged during a scan; renaming only the capital letters on Android), both fixed. Lesson:
   a check must never create what it checks for.
+- 2026-12-31: "Save as Samsung Notes file" (PC: menu "Page"; Android: share). The format, its checksums and the end mark
+  come from the MIT-licensed `TypeToInk`; the code is our own. Tested only with our own import: **not yet opened in the
+  real Samsung Notes** (the owner must try). Least sure: the pen names other than `InkPen2`, typed boxes, PDF pages.
+  Not kept: height of typed lines, plain list marks stay letters, paper distances become the nearest of three.
 - 2026-12-31: Knowlify tells Timesaver its name and build (`build.txt`; "own" without one).
 - 2026-12-31: Android: windows narrower than 600 dp (phones) show the buttons of a note in two rows, and the title of the
   list opens the folders. Before, title and "Saved" had no room there.
@@ -168,7 +172,7 @@
 - 2026-12-31, owner's wish "every note can do everything": "New note" makes a `.knowlify` note everywhere; `.md` files
   stay as "New text file", because Obsidian and Claude Code need them. Asked for `.sdocx` as the format: no, it is
   Samsung's undocumented format, a wrong byte could cost a note, and it has no place for what the sync needs (item
-  ids and revisions). Import stays.
+  ids and revisions). Import stays, and a note can be saved as `.sdocx` (next entry).
 - 2026-12-27: tablet: lasso (move, scale, recolour, duplicate, delete), exact and marker-only eraser, any
   colour; tool, colours and widths are remembered. The lasso does not take pictures or typed text yet.
 - 2026-12-26: PC: notes as tiles with previews, folders at the side, an open note has the whole window. Tablet:

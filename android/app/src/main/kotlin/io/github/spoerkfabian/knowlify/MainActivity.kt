@@ -77,16 +77,16 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Screen(dark: Boolean, onDark: (Boolean) -> Unit) {
         val open = desk.open
-        val pdf = desk.pdf
-        LaunchedEffect(pdf) {
-            // Android opens nothing while the app is in the background, so the PDF waits for the user.
-            if (pdf != null) withResumed {
-                desk.pdfShared()
-                sharePdf(this@MainActivity, pdf)
+        val shared = desk.shared
+        LaunchedEffect(shared) {
+            // Android opens nothing while the app is in the background, so the file waits for the user.
+            if (shared != null) withResumed {
+                desk.handedOn()
+                share(this@MainActivity, shared)
             }
         }
-        if (desk.isMakingPdf) {
-            AlertDialog({}, confirmButton = {}, text = { Text(stringResource(R.string.making_pdf)) })
+        if (desk.isExporting) {
+            AlertDialog({}, confirmButton = {}, text = { Text(stringResource(R.string.making_file)) })
         }
         when {
             open != null -> key(open) { NoteScreen(desk, open, case, dark, onDark) }

@@ -12,6 +12,7 @@ pub mod pen_case;
 mod pen_view;
 pub mod pictures;
 pub mod previews;
+mod samsung_file;
 pub mod tiles;
 pub mod typing;
 mod view;

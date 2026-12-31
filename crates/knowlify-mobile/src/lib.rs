@@ -17,6 +17,7 @@ use knowlify_core::ink::{
     Notebook, Page, Picture, Point, Rubber, Stroke, TextBox, Tool, Transform,
 };
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
+use knowlify_core::samsung;
 use knowlify_core::vault::{Deleted, ScanItem, Vault};
 
 pub use devices::{Contact, DeviceInfo, Devices, DevicesState, DevicesWatcher, Pairing};
@@ -34,6 +35,15 @@ pub enum Problem {
 
 fn failed(reason: impl Display) -> Problem {
     Problem::Failed(reason.to_string())
+}
+
+/// A note to go on with in Samsung Notes.
+#[derive(Debug, PartialEq, uniffi::Record)]
+pub struct SamsungFile {
+    /// The content of the `.sdocx` file.
+    pub bytes: Vec<u8>,
+    /// What is not in it, such as "1 picture".
+    pub missing: Vec<String>,
 }
 
 /// A pen note in the list.
@@ -677,6 +687,20 @@ impl PenNote {
     pub fn media(&self, name: String) -> Option<Vec<u8>> {
         let file = lock(&self.open).note.media(&name).cloned();
         file.map(|bytes| bytes.to_vec())
+    }
+
+    /// The note as a Samsung Notes file. `now` is in milliseconds since 1970. Slow for large notes.
+    pub fn samsung_file(&self, now: i64) -> Result<SamsungFile, Problem> {
+        let open = lock(&self.open);
+        // Quick, and writing goes on meanwhile.
+        let (note, title) = (open.note.clone(), open.path.title().to_owned());
+        drop(open);
+        let file = samsung::export(&note, &title, now).map_err(failed)?;
+        let lost = file.lost.iter().map(|(what, n)| what.describe(*n));
+        Ok(SamsungFile {
+            bytes: file.bytes,
+            missing: lost.collect(),
+        })
     }
 
     /// Adds a finished stroke on top of its page. Its `id` and `at` are ignored; the result has the real
@@ -1360,5 +1384,18 @@ mod tests {
         assert_eq!(on_second.page, pages[1].id);
         assert_eq!(note.undo().removed, [on_second.id]);
         assert_eq!(note.pages(), pages);
+    }
+
+    #[test]
+    fn a_note_goes_to_samsung_notes_and_back() {
+        let (_dir, notes) = folder();
+        let note = notes.create_pen_note(String::new(), "Song".into()).unwrap();
+        note.write(1000, 1);
+        let file = note.samsung_file(1_800_000_000_000).unwrap();
+        assert!(file.missing.is_empty());
+        let back = samsung::import(std::io::Cursor::new(file.bytes), "x", "Back").unwrap();
+        assert_eq!(back.path.title(), "Song");
+        let back = Notebook::from_bytes(&back.bytes).unwrap();
+        assert_eq!(back.pages()[0].items().count(), 1);
     }
 }

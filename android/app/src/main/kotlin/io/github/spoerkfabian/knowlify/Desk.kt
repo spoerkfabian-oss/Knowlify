@@ -94,12 +94,12 @@ class Desk(
     var bin: List<DeletedNote>? by mutableStateOf(null)
         private set
 
-    /** A PDF is being made, which may take a while. */
-    var isMakingPdf by mutableStateOf(false)
+    /** A file for other apps is being made, which may take a while. */
+    var isExporting by mutableStateOf(false)
         private set
 
-    /** A finished PDF that waits for the user to choose where it goes. */
-    var pdf: File? by mutableStateOf(null)
+    /** A finished file that waits for the user to choose where it goes. */
+    var shared: Shared? by mutableStateOf(null)
         private set
 
     /** The page about the user's other devices is shown instead of the list. */
@@ -294,29 +294,39 @@ class Desk(
         done()
     }
 
-    /** Makes a PDF of the open note or else of the one at [path], see [pdf]. */
-    fun exportPdf(path: String, title: String) = work {
+    /** Makes a file of this [kind] from the open note or else from the one at [path], see [shared]. */
+    fun export(path: String, title: String, kind: ExportKind) = work {
         val folder = folder ?: return@work
         val shown = open?.note
-        isMakingPdf = true
+        isExporting = true
         try {
-            pdf = withContext(drawing) {
-                val file = sharedFile(cache, "$title.pdf")
-                writePdf(shown ?: folder.openPenNote(path), cache, file)
-                file
+            var missing = emptyList<String>()
+            shared = withContext(drawing) {
+                val file = sharedFile(cache, "$title.${kind.ending}")
+                val note = shown ?: folder.openPenNote(path)
+                when (kind) {
+                    ExportKind.PDF -> writePdf(note, cache, file)
+                    ExportKind.SAMSUNG -> {
+                        val made = note.samsungFile(System.currentTimeMillis())
+                        missing = made.missing
+                        file.writeBytes(made.bytes)
+                    }
+                }
+                Shared(file, kind)
             }
+            if (missing.isNotEmpty()) problem = "The Samsung Notes file is without ${missing.joinToString()}."
         } catch (e: IOException) {
-            throw InsertProblem("The PDF could not be written: ${e.message}")
+            throw InsertProblem("The file could not be written: ${e.message}")
         } catch (_: OutOfMemoryError) {
-            throw InsertProblem("There is not enough memory for this PDF.")
+            throw InsertProblem("There is not enough memory for this file.")
         } finally {
-            isMakingPdf = false
+            isExporting = false
         }
     }
 
-    /** The finished PDF was handed on. */
-    fun pdfShared() {
-        pdf = null
+    /** The finished file was handed on. */
+    fun handedOn() {
+        shared = null
     }
 
     /** The user has read the message. */

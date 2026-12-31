@@ -12,13 +12,13 @@ pub(super) const TEXT_WIDTH: f64 = 360.0;
 const DEFAULT_SIZE: f32 = 17.0;
 /// Height of a line as a multiple of the text size, if none is given. Found by comparing a note's text
 /// with the handwriting around it.
-const DEFAULT_SPACING: f32 = 1.45;
+pub(super) const DEFAULT_SPACING: f32 = 1.45;
 /// Distance of the text from the border of the page or box.
 pub(super) const MARGIN: (f64, f64) = (16.0, 10.0);
 
 // Kinds of styles for a part of the text.
-const COLOR: u32 = 1;
-const SIZE: u32 = 3;
+pub(super) const COLOR: u32 = 1;
+pub(super) const SIZE: u32 = 3;
 const BOLD: u32 = 5;
 const ITALIC: u32 = 6;
 const UNDERLINE: u32 = 7;
@@ -26,7 +26,7 @@ const BACKGROUND: u32 = 17;
 const STRIKETHROUGH: u32 = 20;
 // Kinds of properties of a paragraph.
 const SPACING: u32 = 4;
-const LIST: u32 = 5;
+pub(super) const LIST: u32 = 5;
 
 /// Stands in the text for a thing between the words.
 pub(super) const OBJECT: char = '\u{fffc}';

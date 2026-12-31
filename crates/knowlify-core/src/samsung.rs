@@ -1,4 +1,4 @@
-//! Import of Samsung Notes files (`.sdocx`).
+//! Import and export of Samsung Notes files (`.sdocx`).
 //!
 //! The format is not documented by Samsung. What is known here comes from the MIT-licensed projects
 //! `sdocx2pdf` and `samsung-notes-format`, checked against notes of a Galaxy Tab S6 Lite. The file is a
@@ -7,7 +7,9 @@
 //! that start with their size, so an unknown part can be skipped.
 
 mod bytes;
+mod export;
 mod flow;
+mod out;
 mod page;
 mod picture;
 mod table;
@@ -24,6 +26,8 @@ use crate::ink::{media_name, Body, InkError, Notebook};
 use crate::path::{NoteKind, NotePath, PathError};
 use bytes::Bytes;
 use typed::{Typed, OBJECT};
+
+pub use export::{export, ExportError, Exported};
 
 /// Largest part that is read, unpacked. Stops files made to fill the memory.
 const MAX_PART: u64 = 256 * 1024 * 1024;

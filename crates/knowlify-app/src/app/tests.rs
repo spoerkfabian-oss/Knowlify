@@ -52,6 +52,8 @@ fn click(window: &mut Window, label: &str) {
 fn open(window: &mut Window, title: &str) {
     if window.state().current.is_some() || window.state().pen.is_some() {
         click(window, "‹ Notes");
+        // A saved note moves to the front, which must not happen during the click.
+        wait(window, |app| app.notes.values().all(|n| !n.saving));
     }
     click(window, title);
     wait(window, |app| {
@@ -1124,4 +1126,14 @@ fn the_page_about_devices_connects_them() {
     w.get_by_label("connected");
     click(&mut w, "Close");
     assert!(w.query_by_label("My devices").is_none());
+}
+
+#[test]
+fn the_report_about_a_samsung_notes_file_is_shown_until_closed() {
+    let (_dir, mut w) = window(&[("a.md", "A")]);
+    w.state_mut().samsung_report = Some("Saved as x.sdocx".to_owned());
+    w.run_steps(2);
+    w.get_by_label("Saved as x.sdocx");
+    click(&mut w, "Close");
+    assert!(w.state().samsung_report.is_none());
 }

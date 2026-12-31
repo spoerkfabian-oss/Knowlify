@@ -174,11 +174,21 @@ fun sharedFile(cache: File, name: String): File {
     return folder.resolve(name)
 }
 
-/** Lets the user choose where the PDF goes: another app, the printer or a folder. */
-fun sharePdf(context: Context, file: File) {
+/** What a note can be handed on as. No app but Samsung's knows the type of its files. */
+enum class ExportKind(val ending: String, val type: String) {
+    PDF("pdf", "application/pdf"),
+    SAMSUNG("sdocx", "application/octet-stream"),
+}
+
+/** A file for another app. */
+class Shared(val file: File, val kind: ExportKind)
+
+/** Lets the user choose where the file goes: another app, the printer or a folder. */
+fun share(context: Context, shared: Shared) {
+    val file = shared.file
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val send = Intent(Intent.ACTION_SEND)
-        .setType("application/pdf")
+        .setType(shared.kind.type)
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = ClipData.newRawUri(file.name, uri) // so the chooser may read it as well
