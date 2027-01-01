@@ -125,7 +125,7 @@ Tablet, phone and PC have the arrangement of the owner's pictures (2027-01-01): 
 way at the top, cards for the tools.
 
 On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact, marker only, all of a page), widths from 1 to 100, straight lines, any colour, quick colours, undo, new notes, pages and paper,
-typing on the page with check lists, search in typed text. The lasso is there, too. Still only on the tablet: favourite pens, all pages small, full screen, folder colours, German, inserting pictures and PDFs, pin.
+typing on the page with check lists, search in typed text. The lasso and inserting pictures and PDFs are there, too. Still only on the tablet: favourite pens, all pages small, full screen, folder colours, German, pin.
 Renaming, moving and the 30-day bin work on the PC since 2027-01-01, for notes and folders.
 
 ## Wishes, not planned yet

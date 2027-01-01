@@ -1629,8 +1629,14 @@ fn pictures_and_pdfs_are_inserted() {
 
     // An empty note becomes the PDF.
     click(&mut w, "Undo");
-    insert(&mut w, vec![pdf]);
+    insert(&mut w, vec![pdf.clone()]);
     assert_eq!(pages(&w).len(), 1);
+    click(&mut w, "Undo");
+    // But not if a picture goes on its page.
+    let picture = others.path().join("c.png");
+    image::RgbImage::new(40, 20).save(&picture).unwrap();
+    insert(&mut w, vec![pdf, picture]);
+    assert_eq!(pages(&w).iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
 }
 
 #[test]
@@ -1641,6 +1647,20 @@ fn a_copied_picture_is_pasted() {
     w.run_steps(1);
     take_inserted(&mut w);
     assert_eq!(chosen(&w), 1);
+    // What is being drawn is finished first.
+    let page = w.state().shown_pen().unwrap().note.pages()[0].id.clone();
+    let point = knowlify_core::ink::Point::default();
+    let begin = Action::Draw(PenMove::Loop(page.clone(), point, None));
+    w.state_mut().execute(begin, 0.0);
+    let picture = Arc::new(egui::ColorImage::filled([8, 8], egui::Color32::BLUE));
+    let source = crate::insert::Source::Image(picture);
+    w.state_mut()
+        .execute(Action::Insert(source, page, [0, 0]), 0.0);
+    w.state_mut().take_inserts(0.0);
+    assert_eq!(w.state().inserting.len(), 1);
+    w.state_mut().execute(Action::Draw(PenMove::Cancel), 0.0);
+    take_inserted(&mut w);
+    assert!(w.state().inserting.is_empty());
     // Nothing is lost or put elsewhere if the note is left meanwhile.
     let page = w.state().shown_pen().unwrap().note.pages()[0].id.clone();
     let source = crate::insert::Source::Files(Vec::new());

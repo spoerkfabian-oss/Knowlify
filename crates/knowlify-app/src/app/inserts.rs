@@ -41,6 +41,9 @@ impl App {
 
     /// Puts in what was read since the last frame.
     pub(super) fn take_inserts(&mut self, now: f64) {
+        if self.drawing.is_some() {
+            return; // It would be lost. The frame that ends it asks again.
+        }
         let mut ready = Vec::new();
         self.inserting
             .retain(|inserting| match inserting.found.try_recv() {
@@ -109,13 +112,15 @@ struct Done {
 fn put_all(
     note: &mut Notebook,
     target: &Target,
-    inserts: Vec<Insert>,
+    mut inserts: Vec<Insert>,
     problems: &mut Vec<String>,
 ) -> Done {
     let mut done = Done::default();
     let mut page = target.page.clone();
     let time = pens::milliseconds();
     let mut count = 0;
+    // Pictures first: a PDF may take the place of their empty page.
+    inserts.sort_by_key(|insert| matches!(insert, Insert::Pdf(..)));
     for insert in inserts {
         let result = match insert {
             Insert::Picture(media, size) => {

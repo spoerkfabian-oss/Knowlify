@@ -135,13 +135,18 @@ fn picture(data: Vec<u8>) -> Result<Insert, String> {
     let reader = reader.with_guessed_format().map_err(|e| e.to_string())?;
     let format = reader.format();
     let mut decoder = reader.into_decoder().map_err(bad)?;
+    let limits = pictures::limits();
+    if decoder.total_bytes() > limits.max_alloc.unwrap_or(u64::MAX) {
+        return Err("it has too many pixels".to_owned());
+    }
     let turned = decoder.orientation().map_err(bad)?;
+    // It may tell where a photo was taken.
+    let has_secrets = decoder.exif_metadata().map_err(bad)?.is_some();
     let mut image = DynamicImage::from_decoder(decoder).map_err(bad)?;
     let size = [image.width(), image.height()];
     let is_upright = turned == image::metadata::Orientation::NoTransforms;
-    // A photo is written anew in any case: it may tell where it was taken.
     let is_photo = format == Some(ImageFormat::Jpeg);
-    if is_upright && !is_photo && size[0].max(size[1]) <= MAX_PIXELS {
+    if is_upright && !is_photo && !has_secrets && size[0].max(size[1]) <= MAX_PIXELS {
         let media = Media::new(data).map_err(|e| e.to_string())?;
         return Ok(Insert::Picture(media, size));
     }
@@ -230,6 +235,40 @@ mod tests {
         };
         assert_eq!(size, [20, 40]);
         assert!(!media.data().windows(4).any(|w| w == b"Exif"));
+    }
+
+    #[test]
+    fn secrets_and_huge_pictures_are_kept_out() {
+        use image::ImageEncoder as _;
+        let mut png = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+        encoder
+            .set_exif_metadata(b"II*\0GPS here".to_vec())
+            .unwrap();
+        let color = image::ExtendedColorType::Rgb8;
+        encoder.write_image(&[9; 12], 2, 2, color).unwrap();
+        assert!(png.windows(3).any(|w| w == b"GPS"));
+        let Insert::Picture(media, [2, 2]) = picture(png).unwrap() else {
+            panic!("no picture");
+        };
+        assert!(!media.data().windows(3).any(|w| w == b"GPS"));
+
+        // A small file that tells it is 30 000 by 30 000 pixels large.
+        let mut huge = encoded(image::RgbaImage::new(1, 1), ImageFormat::Png);
+        huge[16..24].copy_from_slice(&[0, 0, 0x75, 0x30, 0, 0, 0x75, 0x30]);
+        let sum = crc(&huge[12..29]).to_be_bytes();
+        huge[29..33].copy_from_slice(&sum);
+        assert_eq!(picture(huge).unwrap_err(), "it has too many pixels");
+    }
+
+    /// The checksum of a part of a PNG file.
+    fn crc(data: &[u8]) -> u32 {
+        !data.iter().fold(u32::MAX, |sum, byte| {
+            (0..8).fold(sum ^ u32::from(*byte), |sum, _| {
+                let bit = sum & 1;
+                (sum >> 1) ^ (bit * 0xEDB8_8320)
+            })
+        })
     }
 
     #[test]

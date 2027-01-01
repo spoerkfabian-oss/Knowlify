@@ -407,6 +407,7 @@ impl App {
         self.pens.clear();
         self.pen = None;
         self.drawing = None;
+        self.inserting.clear();
         self.import = None;
         self.loading = None;
         self.search.clear();

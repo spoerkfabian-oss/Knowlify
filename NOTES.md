@@ -34,6 +34,11 @@
 - 2026-12-26: Until 28 December only "Knowlify mit Samsung-Notes-Import" builds Knowlify, on
   `claude/keen-lamport-wwnzl5` (it holds everything from `claude/bold-franklin-ac2ko0` up to build-5). The other
   session's unsaved work on the tablet pages is given up; they are built anew here.
+- 2027-01-01: PC: pictures and PDFs are inserted with a button, by dropping files on the window or with Ctrl+V (`insert.rs`,
+  `app/inserts.rs`). Limits as on the tablet: 100 MB, 3000 pixels. Photos and pictures with EXIF data are written anew, upright and
+  without the place where they were taken; other pictures stay as they are. The PDF pages come behind the page in view.
+- 2027-01-01: the system's clipboard was never switched on in the PC app (feature `clipboard` of `eframe`), so text could not be copied
+  to or from other programs. It is on now. Lesson: tests that put events in by hand do not show that the system sends them.
 - 2027-01-01: PC: the lasso (`lasso.rs`). Draw around things or click one; inside the frame they are moved, the full dot scales, the
   ring turns (not text). Colours, duplicate, copy, paste (also into another note), delete; Ctrl+A/C/X/V/D, Del, Esc. Every change is
   one undo step. Copying also gives other programs the chosen text, or `[Knowlify drawing]`: Ctrl+V takes our things only while that is
