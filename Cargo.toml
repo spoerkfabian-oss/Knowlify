@@ -17,7 +17,7 @@ anyhow = "1"
 thiserror = "2"
 tempfile = "3"
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
 
 [workspace.lints.rust]
 missing_docs = "warn"

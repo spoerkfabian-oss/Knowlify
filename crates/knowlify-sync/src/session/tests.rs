@@ -7,7 +7,7 @@ use knowlify_core::ink::{Notebook, Point, Stroke, Tool};
 use knowlify_core::vault::Vault;
 
 use super::*;
-use crate::channel::{name_of, Keys};
+use crate::channel::{name_of, Keys, MAX_HEAD};
 use crate::pair::{new_code, pair};
 
 /// One end of a connection that needs no network.
@@ -409,5 +409,26 @@ fn a_busy_device_says_so() {
         let mut channel = Channel::open(here, &a.keys, None, true).unwrap();
         let result = greet(&mut channel, "A", false);
         assert!(matches!(result, Err(SyncError::Busy)));
+    });
+}
+
+#[test]
+fn far_too_long_messages_are_refused() {
+    let (a, b) = (device(), device());
+    let [here, there] = line(usize::MAX);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut channel = Channel::open(there, &b.keys, None, false).unwrap();
+            let long = "x".repeat(MAX_HEAD);
+            let sent = channel.send(&long, &[]);
+            assert!(matches!(sent, Err(SyncError::Protocol)));
+            // A message that only says how long it is.
+            let mut sizes = [0; 16];
+            sizes[..8].copy_from_slice(&(MAX_HEAD as u64 + 1).to_be_bytes());
+            channel.send_bytes(&sizes).unwrap();
+        });
+        let mut channel = Channel::open(here, &a.keys, None, true).unwrap();
+        let received = channel.receive::<String>();
+        assert!(matches!(received, Err(SyncError::Protocol)));
     });
 }

@@ -45,6 +45,8 @@ pub struct Document {
     /// `base`, decoded.
     base_text: String,
     dirty: bool,
+    /// Another number after every change of the text.
+    state: u64,
     undo: Vec<Splice>,
     redo: Vec<Splice>,
     undo_size: usize,
@@ -84,6 +86,7 @@ impl Document {
             text,
             base: bytes,
             dirty: false,
+            state: 0,
             undo: Vec::new(),
             redo: Vec::new(),
             undo_size: 0,
@@ -94,6 +97,11 @@ impl Document {
     /// The text; lines end with `\n`.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Another number after every change of the text.
+    pub fn state(&self) -> u64 {
+        self.state
     }
 
     /// Whether the text differs from the file.
@@ -154,6 +162,7 @@ impl Document {
             change.at..change.at + change.removed.len(),
             &change.inserted,
         );
+        self.state += 1;
         self.redo.clear();
         let quick = self.group.is_some_and(|t| now - t < GROUP_PAUSE);
         self.group = Some(now);
@@ -205,6 +214,7 @@ impl Document {
 
     fn replace(&mut self, at: usize, len: usize, with: &str) -> usize {
         self.text.replace_range(at..at + len, with);
+        self.state += 1;
         self.group = None;
         self.update_dirty();
         self.text[..at + with.len()].chars().count()

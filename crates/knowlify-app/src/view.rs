@@ -13,8 +13,8 @@ use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem, TidyS
 use crate::claude::Claude;
 use crate::pen_case::Held;
 use crate::{
-    devices_page, folders, icons, lasso, look, monitor, page_menu, pen_card, pen_view, tidying,
-    tiles, typing,
+    devices_page, folders, icons, large, lasso, look, monitor, page_menu, pen_card, pen_view,
+    tidying, tiles, typing,
 };
 
 const SEARCH_ID: &str = "search";
@@ -555,6 +555,11 @@ fn editor(
     ui.add_space(8.0);
     // One id per note: cursor and scroll position belong to the note.
     let id = editor_id(path);
+    if note.doc.text().len() > large::MAX_EDITED {
+        let (text, state) = (note.doc.text(), note.doc.state());
+        large::show(ui, id, text, state, &mut note.rows.borrow_mut(), actions);
+        return;
+    }
     egui::ScrollArea::vertical()
         .id_salt(id)
         .auto_shrink(false)
@@ -610,7 +615,12 @@ fn problem_banner(ui: &mut egui::Ui, problem: &Problem, actions: &mut Vec<Action
     banner(ui, text, buttons, actions);
 }
 
-fn banner(ui: &mut egui::Ui, text: &str, buttons: &[(&str, Action)], actions: &mut Vec<Action>) {
+pub fn banner(
+    ui: &mut egui::Ui,
+    text: &str,
+    buttons: &[(&str, Action)],
+    actions: &mut Vec<Action>,
+) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(ui.visuals().warn_fg_color, text);

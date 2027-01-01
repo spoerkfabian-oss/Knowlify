@@ -22,6 +22,7 @@ use trace_client::{frame_mark, zone};
 use crate::claude::{self, Claude};
 use crate::devices;
 use crate::folders;
+use crate::large::Rows;
 use crate::lasso::{Choice, LassoStep};
 use crate::monitor;
 use crate::own_folder;
@@ -165,6 +166,8 @@ pub struct OpenNote {
     pub saving: bool,
     /// What the user has to decide.
     pub problem: Option<Problem>,
+    /// The rows of a very large text.
+    pub rows: RefCell<Rows>,
     last_edit: f64,
 }
 
@@ -174,6 +177,7 @@ impl OpenNote {
             doc,
             saving: false,
             problem: None,
+            rows: RefCell::default(),
             last_edit: 0.0,
         }
     }

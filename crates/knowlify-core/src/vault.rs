@@ -14,10 +14,10 @@ use crate::path::{NoteKind, NotePath};
 pub use pen::{PenError, SavedPen};
 pub use tidy::{Deleted, MoveError, BIN_TIME};
 
-/// Notes larger than this many megabytes are listed, but not opened or searched.
+/// Notes larger than this many megabytes are listed, but not opened or searched, and never written.
 const fn max_megabytes(kind: NoteKind) -> u64 {
     match kind {
-        NoteKind::Text => 5,
+        NoteKind::Text => 64,
         NoteKind::Pen => crate::ink::MAX_FILE_MEGABYTES,
     }
 }
@@ -101,6 +101,9 @@ pub enum SaveError {
     /// A symbolic link, or inside one.
     #[error("The note is a link to another place and cannot be saved here.")]
     Link,
+    /// It would be larger than this many megabytes and could not be opened again.
+    #[error("The note would be larger than {0} MB and could not be opened again. Please make it shorter.")]
+    TooLarge(u64),
     /// Anything else, e.g. a full disk.
     #[error("The note could not be saved: {0}")]
     Io(io::Error),
@@ -214,6 +217,7 @@ impl Vault {
     /// Replaces the note's file by `bytes`, but only if it still contains `base`.
     /// The file is never half-written: it has either the old or the new content.
     pub fn save(&self, note: &NotePath, bytes: &[u8], base: &[u8]) -> Result<FileStamp, SaveError> {
+        check_size(note, bytes)?;
         let meta = match self.look(note).map_err(SaveError::Io)? {
             Place::Free => return Err(SaveError::Missing),
             Place::NoVault => return Err(SaveError::NoVault),
@@ -235,6 +239,7 @@ impl Vault {
 
     /// Writes a new note, with its folders. Never replaces an existing file.
     pub fn create(&self, note: &NotePath, bytes: &[u8]) -> Result<FileStamp, SaveError> {
+        check_size(note, bytes)?;
         match self.look(note).map_err(SaveError::Io)? {
             Place::Free => {}
             Place::NoVault => return Err(SaveError::NoVault),
@@ -292,6 +297,15 @@ impl Vault {
             current: None,
         }
     }
+}
+
+/// Whatever is written must open again.
+fn check_size(note: &NotePath, bytes: &[u8]) -> Result<(), SaveError> {
+    let megabytes = max_megabytes(note.kind());
+    if bytes.len() as u64 > megabytes * 1024 * 1024 {
+        return Err(SaveError::TooLarge(megabytes));
+    }
+    Ok(())
 }
 
 /// Writes `bytes` to a new temporary file beside `target` and makes sure they are on the disk.
@@ -605,13 +619,33 @@ mod tests {
     }
 
     #[test]
+    fn whatever_is_saved_opens_again() {
+        let (dir, vault) = vault(&[("a.md", "old")]);
+        let limit = 64 * 1024 * 1024;
+        let mut text = vec![b'x'; limit + 1];
+        let saved = vault.save(&note("a.md"), &text, b"old");
+        assert!(matches!(saved, Err(SaveError::TooLarge(64))));
+        let created = vault.create(&note("b.md"), &text);
+        assert!(matches!(created, Err(SaveError::TooLarge(64))));
+        assert_eq!(fs::read(dir.path().join("a.md")).unwrap(), b"old");
+        assert!(vault.is_gone(&note("b.md")));
+
+        text.pop();
+        vault.save(&note("a.md"), &text, b"old").unwrap();
+        vault.create(&note("b.md"), &text).unwrap();
+        for path in ["a.md", "b.md"] {
+            assert_eq!(vault.read(&note(path)).unwrap().0.len(), limit);
+        }
+    }
+
+    #[test]
     fn very_large_notes_are_not_read() {
         let (dir, vault) = vault(&[("a.md", "")]);
         let file = fs::File::create(dir.path().join("a.md")).unwrap();
-        file.set_len(5 * 1024 * 1024 + 1).unwrap();
+        file.set_len(64 * 1024 * 1024 + 1).unwrap();
         assert!(matches!(
             vault.read(&note("a.md")),
-            Err(ReadError::TooLarge(5))
+            Err(ReadError::TooLarge(64))
         ));
     }
 

@@ -19,8 +19,8 @@ const PROLOGUE: &[u8] = b"knowlify-sync 1";
 const MAX_PART: usize = 65_535;
 const TAG: usize = 16;
 
-/// Largest list of notes and largest note in bytes; what claims to be larger is refused.
-const MAX_HEAD: usize = 256 * 1024 * 1024;
+/// Largest list of notes (enough for 100 000) and largest note in bytes; what claims to be larger is refused.
+pub(crate) const MAX_HEAD: usize = 32 * 1024 * 1024;
 const MAX_BODY: usize = knowlify_core::ink::MAX_FILE_MEGABYTES as usize * 1024 * 1024;
 
 /// A connection to another device.
@@ -132,7 +132,7 @@ impl<S: Stream> Channel<S> {
         &mut self.stream
     }
 
-    fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), SyncError> {
+    pub(crate) fn send_bytes(&mut self, bytes: &[u8]) -> Result<(), SyncError> {
         let mut buffer = vec![0; MAX_PART];
         for part in bytes.chunks(MAX_PART - TAG) {
             let len = self.noise.write_message(part, &mut buffer)?;
@@ -158,6 +158,9 @@ impl<S: Stream> Channel<S> {
     /// Sends a message and the content of a note (or nothing).
     pub fn send(&mut self, head: &impl Serialize, body: &[u8]) -> Result<(), SyncError> {
         let head = serde_json::to_vec(head).map_err(|_| SyncError::Protocol)?;
+        if head.len() > MAX_HEAD || body.len() > MAX_BODY {
+            return Err(SyncError::Protocol);
+        }
         let mut sizes = [0; 16];
         sizes[..8].copy_from_slice(&(head.len() as u64).to_be_bytes());
         sizes[8..].copy_from_slice(&(body.len() as u64).to_be_bytes());
