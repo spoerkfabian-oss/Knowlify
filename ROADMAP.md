@@ -134,8 +134,7 @@ Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed 
 - Own window buttons like Musiton's (`crates/musiton-ui/src/window_bar.rs` there)
 - A well-made page to learn from, like a small book, with everything important
 - More, finer and more varied settings
-- From 2027-01-01, by way of the Creative Hub session: README in the suite's common layout (also in German); marked text
-  becomes a new, linked note; text boxes that are easier to move and close, with size and colour; smoother pen lines and an eraser
-  size on the PC; Timesaver build-24 and steps recorded for it
-- Also by way of it: separators in the toolbar between pens, colours and actions; title and top right buttons easier to read;
-  description and topics for the GitHub page (to be entered only after the owner's yes here)
+- From 2027-01-01, by way of the Creative Hub session: marked text
+  becomes a new, linked note; text boxes that are easier to move and close, with size and colour; smoother pen lines
+  on the PC (the eraser size is there); Timesaver build-24 and steps recorded for it
+- Also by way of it: description and topics for the GitHub page (to be entered only after the owner's yes here)

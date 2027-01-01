@@ -405,6 +405,7 @@ fn pen_note(
     header(ui, path, state, changes, actions, |ui, actions| {
         if let Some(page) = page {
             page_menu::show(ui, page, &open.note, actions);
+            ui.separator();
         }
     });
     look::card(ui.style()).show(ui, |ui| {
@@ -458,20 +459,28 @@ fn header(
     ui.horizontal(|ui| {
         back(ui, actions);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            more(ui, actions);
-            for (icon, name, hint, is_possible, action) in [
-                (icons::REDO, "Redo", "Ctrl+Y", changes.1, Action::Redo),
-                (icons::UNDO, "Undo", "Ctrl+Z", changes.0, Action::Undo),
-            ] {
-                let button = ui.add_enabled(is_possible, icon.button(name));
-                if button.on_hover_text(format!("{name} ({hint})")).clicked() {
-                    actions.push(action);
-                }
-            }
+            // On a plate of their own, so that they stand out from the background.
+            look::card(ui.style())
+                .inner_margin(egui::Margin::symmetric(6, 2))
+                .show(ui, |ui| {
+                    let strong = ui.visuals().strong_text_color();
+                    ui.visuals_mut().widgets.inactive.fg_stroke.color = strong;
+                    more(ui, actions);
+                    for (icon, name, hint, is_possible, action) in [
+                        (icons::REDO, "Redo", "Ctrl+Y", changes.1, Action::Redo),
+                        (icons::UNDO, "Undo", "Ctrl+Z", changes.0, Action::Undo),
+                    ] {
+                        let button = ui.add_enabled(is_possible, icon.button(name));
+                        if button.on_hover_text(format!("{name} ({hint})")).clicked() {
+                            actions.push(action);
+                        }
+                    }
+                });
+            ui.add_space(4.0);
             ui.label(state);
             // What is left is for the title.
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let title = RichText::new(path.title()).heading().size(17.0);
+                let title = RichText::new(path.title()).heading().size(21.0).strong();
                 ui.add(egui::Label::new(title).truncate());
             });
         });

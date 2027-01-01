@@ -143,6 +143,8 @@
 
 ## History
 
+- 2027-01-01: README in the suite's layout, also in German (`README.de.md`, change both together); the manual is now
+  `docs/GUIDE.md`. Title and buttons above an open note are easier to read, with separators.
 - 2027-01-01: notes and folders can be renamed, moved and deleted on the PC (⋮ on a tile, right click, ⋮ at the top right);
   the bin is in the side. Not while a touched note has unsaved changes. Lesson: an egui menu belongs to an id, so tiles are
   named after their note; ids by position let an open menu go over to another note when the list changed.
