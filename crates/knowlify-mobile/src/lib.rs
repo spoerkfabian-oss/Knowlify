@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use knowlify_core::ink::{
-    clean_shape, Background, Body, Changed, Clip, Id, InkError, Item, Media, NewPage, Nib,
-    Notebook, Page, Picture, Point, Rubber, Stroke, TextBox, Tool, Transform,
+    clean_shape, Background, Body, Changed, Clip, Id, InkError, Item, Media, Nib, Notebook, Page,
+    Picture, Point, Rubber, Stroke, TextBox, Tool, Transform,
 };
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
 use knowlify_core::samsung;
@@ -858,19 +858,10 @@ impl PenNote {
         now: i64,
     ) -> Result<PageChange, Problem> {
         let after = id_of(after)?;
-        let name = self.add_media(data)?;
-        let page = |(number, size): (u32, PageSize)| {
-            let mut picture = Picture::new([0, 0], [size.width, size.height], name.clone());
-            picture.page = Some(number);
-            NewPage {
-                width: size.width,
-                height: Some(size.height),
-                background: Background::blank(),
-                items: vec![Body::Picture(picture)],
-            }
-        };
-        let pages = (0..).zip(sizes).map(page).collect();
-        self.edit_pages(|note| note.insert_pages(Some(&after), pages, true, now).map(Some))
+        // Before the lock: the user may be writing.
+        let pdf = Media::new(data).map_err(failed)?;
+        let sizes: Vec<[u32; 2]> = sizes.iter().map(|s| [s.width, s.height]).collect();
+        self.edit_pages(|note| note.insert_pdf(&after, pdf, &sizes, true, now).map(Some))
     }
 
     /// Moves a page one place up or down.

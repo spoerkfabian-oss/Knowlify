@@ -136,6 +136,11 @@ impl Media {
         let data = data.into();
         Ok(Media { name, data })
     }
+
+    /// The file.
+    pub fn data(&self) -> &Arc<[u8]> {
+        &self.data
+    }
 }
 
 fn page_name(id: &Id) -> String {

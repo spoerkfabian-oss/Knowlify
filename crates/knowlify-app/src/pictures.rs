@@ -26,7 +26,7 @@ const KEPT: usize = 12;
 /// Only so many wait for the thread, so that scrolling past many pages does not delay the last one.
 const MAX_WAITING: usize = 2;
 /// Nested PDFs need more than the usual 2 MiB.
-const STACK: usize = 16 * 1024 * 1024;
+pub const STACK: usize = 16 * 1024 * 1024;
 
 /// File in the note, and the page if it is a PDF.
 type Key = (String, Option<u32>);
@@ -184,14 +184,19 @@ pub fn read(data: &Arc<[u8]>, page: Option<u32>, side: u32) -> Option<Ready> {
     }
 }
 
-fn picture(data: &[u8], side: u32) -> Option<Ready> {
-    zone!("Picture");
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(data));
+/// What a picture may need while it is opened.
+pub fn limits() -> image::Limits {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SOURCE_SIDE);
     limits.max_image_height = Some(MAX_SOURCE_SIDE);
     limits.max_alloc = Some(MAX_MEMORY);
-    reader.limits(limits);
+    limits
+}
+
+fn picture(data: &[u8], side: u32) -> Option<Ready> {
+    zone!("Picture");
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data));
+    reader.limits(limits());
     let mut image = reader.with_guessed_format().ok()?.decode().ok()?;
     let size = [image.width(), image.height()];
     if size[0].max(size[1]) > side {
@@ -238,4 +243,4 @@ fn pdf_page(pdf: &Pdf, page: u32, side: u32) -> Option<Ready> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

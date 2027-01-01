@@ -1566,3 +1566,86 @@ fn a_copy_at_the_lower_edge_stays_on_the_page() {
     let heights: Vec<i32> = starts(&w).iter().map(|s| s.0[1]).collect();
     assert_eq!(heights, [29_500, 28_800]);
 }
+
+/// Inserts these files as if they had been dropped on the window.
+fn insert(w: &mut Window, files: Vec<std::path::PathBuf>) {
+    let page = w.state().shown_pen().unwrap().note.pages()[0].id.clone();
+    let source = crate::insert::Source::Files(files);
+    w.state_mut()
+        .execute(Action::Insert(source, page, [10_500, 9_000]), 0.0);
+    take_inserted(w);
+}
+
+fn take_inserted(w: &mut Window) {
+    let inserting = &mut w.state_mut().inserting[0];
+    let found = inserting.found.recv_timeout(Duration::from_secs(20));
+    let (tx, rx) = mpsc::channel();
+    tx.send(found.expect("an answer")).unwrap();
+    inserting.found = rx;
+    w.run_steps(3);
+}
+
+#[test]
+fn pictures_and_pdfs_are_inserted() {
+    use knowlify_core::ink::Body;
+    let (dir, mut w) = drawn();
+    let others = tempfile::tempdir().unwrap();
+    let picture = others.path().join("a.png");
+    image::RgbImage::new(40, 20).save(&picture).unwrap();
+    let pdf = others.path().join("b.pdf");
+    fs::write(&pdf, crate::pictures::tests::red_pdf()).unwrap();
+
+    insert(&mut w, vec![picture.clone(), pdf.clone()]);
+    let pages = |w: &Window| -> Vec<Vec<Body>> {
+        let note = &w.state().shown_pen().unwrap().note;
+        let bodies = |p: &&knowlify_core::ink::Page| p.items().map(|i| i.body.clone()).collect();
+        note.pages().iter().map(bodies).collect()
+    };
+    let now = pages(&w);
+    let ([_, Body::Picture(a)], [Body::Picture(b)]) = (&now[0][..], &now[1][..]) else {
+        panic!("{now:?}");
+    };
+    // Six tenths of the page wide, its middle in the middle of the window.
+    assert_eq!([a.x, a.y], [4_200, 9_000 - 3_150]);
+    assert_eq!([a.width, a.height], [12_600, 6_300]);
+    assert_eq!((b.page, b.width), (Some(0), 7_056));
+    assert_eq!(chosen(&w), 1, "the picture can be moved at once");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    w.run_steps(2);
+    saved(&mut w);
+    let file = fs::read(dir.path().join("Plan.knowlify")).unwrap();
+    assert_eq!(Notebook::from_bytes(&file).unwrap().pages().len(), 2);
+
+    // Each one is an undo step.
+    click(&mut w, "Undo");
+    assert_eq!(pages(&w).len(), 1);
+    click(&mut w, "Undo");
+    assert_eq!(pages(&w)[0].len(), 1);
+
+    fs::write(&picture, "no picture").unwrap();
+    insert(&mut w, vec![picture]);
+    let notice = w.state().notice.clone().unwrap();
+    assert!(notice.starts_with("Not inserted: a.png: "), "{notice}");
+
+    // An empty note becomes the PDF.
+    click(&mut w, "Undo");
+    insert(&mut w, vec![pdf]);
+    assert_eq!(pages(&w).len(), 1);
+}
+
+#[test]
+fn a_copied_picture_is_pasted() {
+    let (_dir, mut w) = drawn();
+    let image = egui::ColorImage::filled([8, 8], egui::Color32::RED);
+    w.event(egui::Event::PasteImage(Arc::new(image)));
+    w.run_steps(1);
+    take_inserted(&mut w);
+    assert_eq!(chosen(&w), 1);
+    // Nothing is lost or put elsewhere if the note is left meanwhile.
+    let page = w.state().shown_pen().unwrap().note.pages()[0].id.clone();
+    let source = crate::insert::Source::Files(Vec::new());
+    w.state_mut()
+        .execute(Action::Insert(source, page, [0, 0]), 0.0);
+    click(&mut w, "Back");
+    assert!(w.state().notice.is_none());
+}

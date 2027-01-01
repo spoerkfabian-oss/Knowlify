@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::file::{Content, Head, InkError, Media, PageEntry};
-use super::model::{Background, Body, Extra, Id, Item, Page, Stroke};
+use super::model::{Background, Body, Extra, Id, Item, Page, Picture, Stroke};
 use super::select::erased;
 
 /// Undo steps kept.
@@ -329,6 +329,31 @@ impl Notebook {
             step.extend(pos.or(old).map(|pos| (empty, pos, true)));
         }
         Ok(self.act(Step::Pages(step)))
+    }
+
+    /// Puts all pages of a PDF behind the page `after`, or in the place of an empty note if `replace_empty` is
+    /// set. `sizes` has the width and height of each page.
+    pub fn insert_pdf(
+        &mut self,
+        after: &Id,
+        pdf: Media,
+        sizes: &[[u32; 2]],
+        replace_empty: bool,
+        now: i64,
+    ) -> Result<Changed, InkError> {
+        let name = self.add_media(pdf)?;
+        let page = |(number, [width, height]): (u32, &[u32; 2])| {
+            let mut picture = Picture::new([0, 0], [*width, *height], name.clone());
+            picture.page = Some(number);
+            NewPage {
+                width: *width,
+                height: Some(*height),
+                background: Background::blank(),
+                items: vec![Body::Picture(picture)],
+            }
+        };
+        let pages = (0..).zip(sizes).map(page).collect();
+        self.insert_pages(Some(after), pages, replace_empty, now)
     }
 
     /// Moves a page behind the page `after` (`None` = to the beginning).

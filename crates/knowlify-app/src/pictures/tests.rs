@@ -1,7 +1,7 @@
 use super::*;
 
 /// A PDF with one page of 200 by 100 points: the left half is red.
-fn red_pdf() -> Vec<u8> {
+pub(crate) fn red_pdf() -> Vec<u8> {
     let draw = "1 0 0 rg 0 0 100 100 re f";
     let objects = [
         "<</Type/Catalog/Pages 2 0 R>>".to_owned(),

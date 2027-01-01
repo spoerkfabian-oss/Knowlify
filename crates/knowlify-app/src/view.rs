@@ -11,6 +11,7 @@ use knowlify_core::path::{NoteKind, NotePath};
 
 use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem, TidyStep};
 use crate::claude::Claude;
+use crate::insert::Source;
 use crate::pen_case::Held;
 use crate::{
     devices_page, folders, icons, lasso, look, monitor, page_menu, pen_card, pen_view, tidying,
@@ -411,6 +412,10 @@ fn pen_note(
     header(ui, path, state, changes, actions, |ui, actions| {
         if let Some(page) = page {
             page_menu::show(ui, page, &open.note, actions);
+            let button = ui.add(icons::PICTURE.button("Insert"));
+            if button.on_hover_text("Insert pictures or PDFs").clicked() {
+                insert(ui, Source::Ask, actions);
+            }
             ui.separator();
         }
     });
@@ -439,6 +444,7 @@ fn pen_note(
         banner(ui, problem, &again, actions);
     }
     ui.add_space(4.0);
+    take_files(ui, is_menu_open, actions);
     let hand = pen_view::Hand {
         case: &app.pen_case,
         drawing: app.drawing.as_ref(),
@@ -449,6 +455,34 @@ fn pen_note(
     };
     let pictures = &mut app.pictures.borrow_mut();
     pen_view::show(ui, path, &open.note, pictures, &hand, actions);
+}
+
+/// Puts something into the shown pen note, at the middle of the window.
+fn insert(ui: &egui::Ui, source: Source, actions: &mut Vec<Action>) {
+    let middle = lasso::middle(ui);
+    actions.extend(middle.map(|(page, middle)| Action::Insert(source, page, middle)));
+}
+
+/// Inserts files dropped on the window and a picture that is pasted.
+fn take_files(ui: &egui::Ui, is_menu_open: bool, actions: &mut Vec<Action>) {
+    if is_menu_open || ui.ctx().memory(|m| m.top_modal_layer().is_some()) {
+        return;
+    }
+    let dropped = ui.input(|i| i.raw.dropped_files.clone());
+    let files: Vec<_> = dropped.into_iter().map(|f| f.path().to_owned()).collect();
+    if !files.is_empty() {
+        insert(ui, Source::Files(files), actions);
+    }
+    let pasted = ui.input(|i| {
+        let mut images = i.events.iter().filter_map(|event| match event {
+            egui::Event::PasteImage(image) => Some(image.clone()),
+            _ => None,
+        });
+        images.next()
+    });
+    if let Some(image) = pasted {
+        insert(ui, Source::Image(image), actions);
+    }
 }
 
 /// How saving stands, and its colour.

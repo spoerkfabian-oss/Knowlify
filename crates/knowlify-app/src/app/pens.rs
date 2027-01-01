@@ -57,13 +57,13 @@ impl OpenPen {
         self.saving || self.is_dirty()
     }
 
-    fn edited(&mut self, now: f64) {
+    pub(super) fn edited(&mut self, now: f64) {
         self.edits += 1;
         self.last_edit = now;
     }
 
     /// Puts the typed text into the note and ends typing. If that fails, both stay as they are.
-    fn end_typing(&mut self) {
+    pub(super) fn end_typing(&mut self) {
         match self.put_typed() {
             Ok(()) => self.typing = None,
             Err(e) => self.problem = Some(e),

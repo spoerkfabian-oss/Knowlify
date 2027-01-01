@@ -67,6 +67,8 @@ icons! {
     PASTE = "paste";
     /// The tip of a pen.
     PEN = "pen";
+    /// A framed landscape.
+    PICTURE = "picture";
     /// A cross of two upright lines.
     PLUS = "plus";
     /// An arrow that turns right.

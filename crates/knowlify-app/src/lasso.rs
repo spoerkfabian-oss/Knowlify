@@ -236,14 +236,18 @@ fn middle_id() -> egui::Id {
     egui::Id::unique("middle of the window on its page")
 }
 
-/// Remembers the place in the middle of the window: what is pasted goes there.
+/// Remembers the place in the middle of the window: what is pasted or inserted goes there.
 pub fn remember_middle(ui: &Ui, page: Id, place: [i32; 2]) {
     ui.data_mut(|d| d.insert_temp(middle_id(), (page, place)));
 }
 
+/// The page and the place in the middle of the window.
+pub fn middle(ui: &Ui) -> Option<(Id, [i32; 2])> {
+    ui.data(|d| d.get_temp(middle_id()))
+}
+
 fn paste(ui: &Ui) -> Option<LassoStep> {
-    let middle: Option<(Id, [i32; 2])> = ui.data(|d| d.get_temp(middle_id()));
-    middle.map(|(page, place)| LassoStep::Paste(page, place))
+    middle(ui).map(|(page, place)| LassoStep::Paste(page, place))
 }
 
 /// The lasso's tools and keys. `chosen` is the page with the choice, `copied` the text that went to other

@@ -1,6 +1,7 @@
 //! The window's state: open notes, search results, and everything an [`Action`] does.
 
 mod extract;
+mod inserts;
 mod pens;
 mod tidy;
 
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use knowlify_core::document::Document;
-use knowlify_core::ink::{Id, Notebook};
+use knowlify_core::ink::{Id, InkError, Media, Notebook, A4_WIDTH};
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::samsung::Losses;
 use knowlify_core::vault::{ReadError, SaveError};
@@ -22,6 +23,7 @@ use trace_client::{frame_mark, zone};
 use crate::claude::{self, Claude};
 use crate::devices;
 use crate::folders;
+use crate::insert::Source;
 use crate::lasso::{Choice, LassoStep};
 use crate::monitor;
 use crate::own_folder;
@@ -46,7 +48,7 @@ const WORKER_LOST: &str =
 pub type ScreenshotDone = Box<dyn FnOnce(Arc<egui::ColorImage>) + Send>;
 
 /// Everything the user can ask for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// Choose a vault folder in the system's dialog.
     PickFolder,
@@ -78,6 +80,8 @@ pub enum Action {
     Draw(PenMove),
     /// Type text on the shown pen note.
     Type(TextStep),
+    /// Put pictures or PDFs into the shown pen note: on or behind this page, with the middle there.
+    Insert(Source, Id, [i32; 2]),
     /// Do something with what the lasso chose.
     Lasso(LassoStep),
     /// Change this page of the shown pen note, or its paper.
@@ -309,6 +313,8 @@ pub struct App {
     import_picker: Option<mpsc::Receiver<Vec<PathBuf>>>,
     /// A Samsung Notes file is being saved; what to tell the user then.
     samsung_file: Option<mpsc::Receiver<Option<String>>>,
+    /// Pictures and PDFs that are being read.
+    inserting: Vec<inserts::Inserting>,
     /// How saving it went.
     pub(crate) samsung_report: Option<String>,
     picker: Option<mpsc::Receiver<Option<Result<PathBuf, &'static str>>>>,
@@ -363,6 +369,7 @@ impl App {
             import: None,
             import_picker: None,
             samsung_file: None,
+            inserting: Vec::new(),
             samsung_report: None,
             picker: None,
             settings,
@@ -543,6 +550,7 @@ impl App {
             Action::PickPen(case) => self.pick_pen(case, now),
             Action::Draw(what) => self.draw(what, now),
             Action::Lasso(step) => self.lasso(step, now),
+            Action::Insert(source, page, middle) => self.insert(source, page, middle),
             Action::Type(step) => self.type_text(step, now),
             Action::Page(page, step) => self.change_page(&page, step, now),
             Action::Undo if self.pen.is_some() => self.step_pen(now, false),
@@ -1343,6 +1351,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.leaving = Some(Leaving::Quit);
         }
+        self.take_inserts(now);
         let actions = view::draw(ui, self);
         self.cursor = None;
         if !actions.is_empty() {
