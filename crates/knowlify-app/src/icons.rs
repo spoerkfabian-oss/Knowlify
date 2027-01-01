@@ -35,6 +35,8 @@ icons! {
     EDIT = "edit";
     /// An eraser.
     ERASER = "eraser";
+    /// A note that comes out of a text.
+    EXTRACT = "extract";
     /// A folder.
     FOLDER = "folder";
     /// A house.

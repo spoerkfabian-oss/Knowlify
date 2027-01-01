@@ -28,6 +28,12 @@ words are found by the search. The "T" at the top right of the list makes a
 plain `.md` file instead, for Obsidian and Claude Code.
 The sheet at the top right adds, moves and deletes pages and changes their paper and its colour.
 
+## A note out of a text
+
+In a text note, mark some words and click the first sign at the top right (or press Ctrl+Shift+N). The marked text becomes a note of
+its own in the same folder, named after its beginning, and a link like `[[Dragon]]` takes its place. Ctrl+Z brings the text
+back; the new note stays until you delete it.
+
 ## Bring in notes from Samsung Notes
 
 1. In Samsung Notes, choose the notes, then share or save them as "Samsung Notes file" (`.sdocx`), and copy

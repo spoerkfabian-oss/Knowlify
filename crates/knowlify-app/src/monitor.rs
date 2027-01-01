@@ -1,7 +1,7 @@
 //! Lets Timesaver, the owner's profiler, watch how long Knowlify's work takes.
 //!
-//! While it is on, a thread looks once a second for Timesaver on this computer (`127.0.0.1`). Nothing
-//! is recorded until it is open. The names of the measured stretches are fixed: no titles, texts or
+//! While it is on, a thread looks once a second for Timesaver on this computer (`127.0.0.1`). Apart
+//! from the last seconds, kept on this computer for the case of a crash, nothing is recorded until it is open. The names of the measured stretches are fixed: no titles, texts or
 //! paths of notes are ever sent.
 
 use std::cell::Cell;
@@ -44,6 +44,12 @@ pub fn set(on: bool) {
         if session.is_some() == on {
             return;
         }
+        // The last seconds before a crash stay on this computer, in Timesaver's folder.
+        if on {
+            trace_client::enable_crash_memory();
+        } else {
+            trace_client::disable_crash_memory();
+        }
         // Without it Knowlify works all the same.
         let new = on.then(|| Session::live().ok()).flatten();
         let old = std::mem::replace(&mut *session, new);
@@ -54,6 +60,15 @@ pub fn set(on: bool) {
         // Can wait a second for Timesaver.
         std::thread::spawn(move || drop(old));
     }
+}
+
+/// Ends the measuring when the program ends, which otherwise looks like a crash. Can wait a second.
+pub fn finish() {
+    let old = SESSION
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    drop(old);
 }
 
 /// Whether Timesaver can watch.

@@ -67,8 +67,9 @@ For developers: [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [N
 
 Knowlify for Windows and Linux can be measured by [Timesaver](https://github.com/spoerkfabian-oss/Timesaver),
 to find out why something is slow. This is on by default: Knowlify looks once a second for Timesaver on the
-same computer (`127.0.0.1:47800`) and records nothing until it is open. Only names of tasks such as "Search"
-and how long they take are passed on, never titles, texts or folders. To turn it off, click "Settings…" at the
+same computer (`127.0.0.1:47800`) and sends nothing until it is open. In case of a crash, the last 30 to 60 seconds stay in Timesaver's folder on your
+computer; they are deleted when Knowlify ends normally. Only names of tasks such as "Search"
+and how long they take are recorded, never titles, texts or folders. To turn it off, click "Settings…" at the
 bottom left. The tablet app does not have it.
 
 ## The suite

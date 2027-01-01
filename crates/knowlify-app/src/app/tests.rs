@@ -19,7 +19,9 @@ fn note(path: &str) -> NotePath {
 fn window(files: &[(&str, &str)]) -> (tempfile::TempDir, Window) {
     let dir = tempfile::tempdir().unwrap();
     for (path, text) in files {
-        fs::write(dir.path().join(path), text).unwrap();
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
     }
     let ctx = egui::Context::default();
     let mut app = App::new(ctx, None);
@@ -1366,4 +1368,55 @@ fn an_open_menu_stays_with_its_note() {
         wait(&mut w, |app| app.all == 1);
     }
     assert!(dir.path().join("S/b.md").exists());
+}
+
+#[test]
+fn marked_text_becomes_a_linked_note() {
+    let before = "Vorher\n\nDer Drache\nist grün.\n\nNachher";
+    let (dir, mut w) = window(&[("a.md", before), ("Der Drache.md", "schon da")]);
+    open(&mut w, "a");
+    let start = "Vorher\n\n".chars().count();
+    let end = start + "Der Drache\nist grün.\n".chars().count();
+    w.state_mut().execute(Action::Extract(start..end), 1.0);
+    wait(&mut w, |app| app.extract.is_none());
+    // No file is replaced, so it has a number.
+    assert_eq!(text(&w), "Vorher\n\n[[Der Drache 2]]\n\nNachher");
+    assert_eq!(read(&dir, "Der Drache 2.md"), "Der Drache\nist grün.\n");
+    assert_eq!(read(&dir, "Der Drache.md"), "schon da");
+    click(&mut w, "Undo");
+    assert_eq!(text(&w), before);
+    assert!(dir.path().join("Der Drache 2.md").exists());
+}
+
+#[test]
+fn text_changed_meanwhile_is_not_replaced_by_a_link() {
+    let (dir, mut w) = window(&[("a.md", "eins zwei")]);
+    open(&mut w, "a");
+    w.state_mut().execute(Action::Extract(0..4), 1.0);
+    w.state_mut().execute(Action::Edit("zwei".to_owned()), 1.0);
+    wait(&mut w, |app| app.extract.is_none());
+    assert_eq!(text(&w), "zwei");
+    assert_eq!(read(&dir, "eins.md"), "eins\n");
+}
+
+#[test]
+fn the_button_takes_what_is_marked_in_the_window() {
+    let (dir, mut w) = window(&[("C# a/a.md", "eins zwei"), ("C# a/zwei.md", "schon da")]);
+    click(&mut w, "All notes");
+    open(&mut w, "a");
+    let field = w
+        .get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .rect();
+    w.drag_at(field.left_top() + egui::vec2(2.0, 8.0));
+    w.run();
+    w.hover_at(field.left_top() + egui::vec2(300.0, 8.0));
+    w.run();
+    w.drop_at(field.left_top() + egui::vec2(300.0, 8.0));
+    w.run();
+    click(&mut w, "New note from the marked text");
+    wait(&mut w, |app| app.extract.is_none());
+    w.run();
+    // A `#` in the folder's name would end the link.
+    assert_eq!(text(&w), "[[eins zwei]]");
+    assert_eq!(read(&dir, "C# a/eins zwei.md"), "eins zwei\n");
 }

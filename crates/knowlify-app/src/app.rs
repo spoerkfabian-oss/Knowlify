@@ -1,5 +1,6 @@
 //! The window's state: open notes, search results, and everything an [`Action`] does.
 
+mod extract;
 mod pens;
 mod tidy;
 
@@ -78,6 +79,8 @@ pub enum Action {
     Type(TextStep),
     /// Change this page of the shown pen note, or its paper.
     Page(Id, PageStep),
+    /// Make a note of these characters of the shown one and put a link in their place.
+    Extract(std::ops::Range<usize>),
     /// Rename, move or delete something, or show the bin.
     Tidy(TidyStep),
     /// Ask for the name of a new note of this kind.
@@ -274,6 +277,8 @@ pub struct App {
     pub(crate) scanned: Option<usize>,
     pub(crate) notice: Option<String>,
     pub(crate) new_note: Option<NewNote>,
+    /// A note on its way out of another one.
+    extract: Option<extract::Extract>,
     /// A question about renaming, moving or deleting.
     pub(crate) asked: Option<Asked>,
     /// The bin is shown instead of the tiles.
@@ -334,6 +339,7 @@ impl App {
             scanned: None,
             notice: None,
             new_note: None,
+            extract: None,
             asked: None,
             bin: None,
             confirm_close: None,
@@ -392,6 +398,7 @@ impl App {
         self.listed.clear();
         self.folder = Some(String::new());
         self.open_folders.clear();
+        self.extract = None;
         self.asked = None;
         self.bin = None;
         self.folders.clear();
@@ -464,6 +471,7 @@ impl App {
             while let Ok(reply) = worker.rx.try_recv() {
                 self.take(reply);
             }
+            self.extract = None;
             if self.vault.is_none() {
                 return;
             }
@@ -538,6 +546,7 @@ impl App {
                     self.retry_pen(&path);
                 }
             }
+            Action::Extract(chars) => self.extract(chars),
             Action::Tidy(step) => self.tidy(step),
             Action::NewNote(kind) if self.vault.is_some() => {
                 let name = String::new();
@@ -712,6 +721,7 @@ impl App {
             return;
         }
         if let Some(path) = self.current.take() {
+            view::unmark(&self.ctx, &path);
             self.save(&path);
         }
         self.show_pen(None);
@@ -836,6 +846,8 @@ impl App {
             if let Err(e) = note.doc.take_disk_version(bytes.clone()) {
                 note.problem = Some(Problem::Changed(bytes));
                 self.notice = Some(e.to_string());
+            } else if let Some(path) = &self.current {
+                view::unmark(&self.ctx, path);
             }
         }
     }
@@ -1064,6 +1076,7 @@ impl App {
                 self.import_next();
             }
             Reply::Saved(path, result) => self.take_saved(&path, result),
+            Reply::Created(path, result) if self.is_extract(&path) => self.take_extracted(result),
             Reply::Created(path, result) => {
                 // `saving`: the note was written again. Otherwise it is a new one.
                 if self.notes.get(&path).is_some_and(|n| n.saving) {
@@ -1112,6 +1125,7 @@ impl App {
                 self.notice = Some(format!("{path}: {e}"));
             } else {
                 note.problem = None;
+                view::unmark(&self.ctx, &path);
             }
             return;
         }

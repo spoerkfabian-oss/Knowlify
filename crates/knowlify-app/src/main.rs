@@ -107,7 +107,7 @@ fn run() -> anyhow::Result<()> {
             .with_inner_size([1100.0, 720.0]),
         ..Default::default()
     };
-    eframe::run_native(
+    let window = eframe::run_native(
         "Knowlify",
         options,
         Box::new(move |cc| {
@@ -131,8 +131,9 @@ fn run() -> anyhow::Result<()> {
             }
             Ok(Box::new(app))
         }),
-    )
-    .map_err(|e| anyhow::anyhow!("the window could not be opened: {e}"))?;
+    );
+    monitor::finish();
+    window.map_err(|e| anyhow::anyhow!("the window could not be opened: {e}"))?;
     if let Some(path) = args.screenshot {
         shot_rx
             .try_recv()

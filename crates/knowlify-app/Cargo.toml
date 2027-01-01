@@ -24,7 +24,7 @@ png = "0.18"
 rfd = "0.18"
 tempfile.workspace = true
 # Timesaver's recorder. Only here: the tablet app does not have it.
-trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", rev = "32942f2ebcee03b3792306993b147fe18a5088d1" }
+trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", rev = "d1b73a37c9b630ff4682344056068acdb0f8a053" }
 egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 jiff = "1.1.1"
 

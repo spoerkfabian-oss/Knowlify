@@ -68,7 +68,8 @@ Für Entwickler (Englisch): [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROA
 
 [Timesaver](https://github.com/spoerkfabian-oss/Timesaver) kann Knowlify auf Windows und Linux messen, um herauszufinden,
 warum etwas langsam ist. Das ist von Anfang an eingeschaltet: Knowlify sucht einmal pro Sekunde auf demselben Computer nach
-Timesaver (`127.0.0.1:47800`) und zeichnet nichts auf, bis es offen ist. Weitergegeben werden nur Namen von Aufgaben wie
+Timesaver (`127.0.0.1:47800`) und sendet nichts, bis es offen ist. Für den Fall eines Absturzes liegen die
+letzten 30 bis 60 Sekunden in Timesavers Ordner auf deinem Computer; endet Knowlify normal, werden sie gelöscht. Aufgezeichnet werden nur Namen von Aufgaben wie
 „Search“ und wie lange sie dauern, nie Titel, Texte oder Ordner. Ausschalten kannst du es unten links unter „Settings…“.
 Die Tablet-App hat es nicht.
 

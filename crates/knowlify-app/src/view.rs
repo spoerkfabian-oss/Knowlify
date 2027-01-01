@@ -117,7 +117,13 @@ fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
     if ctx.memory(|m| m.top_modal_layer().is_some()) {
         return; // First the question must be answered.
     }
+    let marked = app.current.as_ref().and_then(|path| marked(ctx, path));
+    let extract = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::N);
     ctx.input_mut(|i| {
+        // Before Ctrl+N, which would take it, too.
+        if app.current.is_some() && i.consume_shortcut(&extract) {
+            actions.extend(marked.map(Action::Extract));
+        }
         if !in_other_field && (app.current.is_some() || app.pen.is_some()) {
             if i.consume_shortcut(&redo) || i.consume_shortcut(&ctrl(Key::Y)) {
                 actions.push(Action::Redo);
@@ -487,6 +493,29 @@ fn header(
     });
 }
 
+fn editor_id(path: &NotePath) -> egui::Id {
+    egui::Id::unique(("editor", path.as_str()))
+}
+
+/// Nothing in the note is marked any more, because its text may be another one now.
+pub fn unmark(ctx: &egui::Context, path: &NotePath) {
+    let id = editor_id(path);
+    if let Some(mut state) = TextEdit::load_state(ctx, id) {
+        let range = state.cursor.char_range();
+        let range = range.map(|range| CCursorRange::one(range.primary));
+        state.cursor.set_char_range(range);
+        state.store(ctx, id);
+    }
+}
+
+/// Which characters of the note are marked.
+fn marked(ctx: &egui::Context, path: &NotePath) -> Option<std::ops::Range<usize>> {
+    let state = TextEdit::load_state(ctx, editor_id(path))?;
+    let range = state.cursor.char_range()?.as_sorted_char_range();
+    let range = range.start.0..range.end.0;
+    (!range.is_empty()).then_some(range)
+}
+
 fn editor(
     ui: &mut egui::Ui,
     app: &App,
@@ -496,13 +525,25 @@ fn editor(
 ) {
     let state = state(ui, note.problem.is_some(), note.saving, note.doc.is_dirty());
     let changes = (note.doc.can_undo(), note.doc.can_redo());
-    header(ui, path, state, changes, actions, |_, _| {});
+    let marked = marked(ui.ctx(), path);
+    header(ui, path, state, changes, actions, |ui, actions| {
+        let button = icons::EXTRACT.button("New note from the marked text");
+        let button = ui.add_enabled(marked.is_some(), button);
+        let hint = "New note from the marked text, with a link to it here (Ctrl+Shift+N)";
+        let button = button.on_hover_text(hint);
+        let button =
+            button.on_disabled_hover_text("Mark some text first: it becomes a new, linked note");
+        if let Some(marked) = marked.filter(|_| button.clicked()) {
+            actions.push(Action::Extract(marked));
+        }
+        ui.separator();
+    });
     if let Some(problem) = &note.problem {
         problem_banner(ui, problem, actions);
     }
     ui.add_space(8.0);
     // One id per note: cursor and scroll position belong to the note.
-    let id = egui::Id::unique(("editor", path.as_str()));
+    let id = editor_id(path);
     egui::ScrollArea::vertical()
         .id_salt(id)
         .auto_shrink(false)
