@@ -24,7 +24,7 @@ use crate::claude::{self, Claude};
 use crate::devices;
 use crate::folders;
 use crate::insert::Source;
-use crate::large::Rows;
+use crate::large::{self, Rows};
 use crate::lasso::{Choice, LassoStep};
 use crate::monitor;
 use crate::own_folder;
@@ -1357,6 +1357,9 @@ impl App {
             self.leaving = Some(Leaving::Quit);
         }
         self.take_inserts(now);
+        if large::refuse_paste(&ctx) {
+            self.notice = Some(large::TOO_MUCH.to_owned());
+        }
         let actions = view::draw(ui, self);
         self.cursor = None;
         if !actions.is_empty() {

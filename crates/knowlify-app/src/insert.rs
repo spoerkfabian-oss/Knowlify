@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn not_too_much_is_taken_at_once() {
-        let insert = || Insert::Picture(Media::new(vec![7; 10]).unwrap(), [1, 1]);
+        let insert = || Insert::Picture(Media::new(b"GIF89a....".to_vec()).unwrap(), [1, 1]);
         let mut found = Found::default();
         assert!(found.add(insert(), 20).is_ok());
         assert!(found.add(insert(), 20).is_ok());
