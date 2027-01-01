@@ -3,14 +3,14 @@
 | Phase | Content | Status |
 |---|---|---|
 | 0 | Project setup | done |
-| 1 | Vault, search index, editing notes | in progress |
+| 1 | Vault, search index, editing notes | done |
 | 1b | Shared knowledge of the coders | open |
 | 2 | Live preview, links, backlinks, tags | open |
 | 3 | Infinite canvas | open |
 | 4 | Suite links and comfort | open |
 | 4b | Command line and Claude Code (MCP) | in progress, by the owner's wish ahead of its turn |
-| 5 | Installers and automatic updates | open |
-| T1–T4 | Tablet, handwriting, Samsung Notes import, sync | next, before 1b–5; first try-out: writing with the pen on the tablet |
+| 5 | Installers and automatic updates | in progress: installers and releases are there |
+| T1–T4 | Tablet, handwriting, Samsung Notes import, sync | in progress, before 1b–5: built, waits for the trial on real devices |
 
 A phase starts only when every box of the phase before it is ticked.
 

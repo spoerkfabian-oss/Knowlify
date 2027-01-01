@@ -37,6 +37,12 @@
 - 2027-01-01: PC: pictures and PDFs are inserted with a button, by dropping files on the window or with Ctrl+V (`insert.rs`,
   `app/inserts.rs`). Limits as on the tablet: 100 MB, 3000 pixels. Photos and pictures with EXIF data are written anew, upright and
   without the place where they were taken; other pictures stay as they are. The PDF pages come behind the page in view.
+- 2027-01-02: GitHub checks the tablet app too (`android.yml`): build, lint and unit tests, and the device tests in a simulated tablet.
+  The permissions were looked at after the audit, and all are needed. Access to all files: the owner wants the notes visible in
+  `Documents/Knowlify`, also those another program or an earlier installation put there, and a safe save (write beside, then rename) needs
+  real paths, which Android's folder picker does not give. The other three are for the sync in the Wi-Fi.
+- 2027-01-02: inserting takes at most 200 MB at once (what a note holds) and PDFs with up to 2000 pages.
+- Releases will come from `main` as soon as it is the default branch on GitHub; the workflows are ready for both names.
 - 2027-01-02: fixes after the code audit. Text notes over 5 MB could be saved, but not opened again. Now texts up to 64 MB are read, and
   nothing larger is ever written. Measured: egui's text field needs about 250 times the text's size in memory (40 MB of text: 9.7 GB),
   so texts over 5 MB are only shown, row by row (`large.rs`; 0.4 GB), and cannot be pasted.
@@ -49,8 +55,7 @@
 - 2027-01-01: PC: the lasso (`lasso.rs`). Draw around things or click one; inside the frame they are moved, the full dot scales, the
   ring turns (not text). Colours, duplicate, copy, paste (also into another note), delete; Ctrl+A/C/X/V/D, Del, Esc. Every change is
   one undo step. Copying also gives other programs the chosen text, or `[Knowlify drawing]`: Ctrl+V takes our things only while that is
-  still the last thing copied. Known issue on the tablet: a copy made at the lower edge of a page with a fixed
-  height lands below it (`Lasso.kt`, `duplicate`); the PC puts it above. Unlike on the tablet a click also takes a stroke, because a mouse hits it easily.
+  still the last thing copied. A copy at the lower edge of a page with a fixed height goes above the original (on the tablet since version 10). Unlike on the tablet a click also takes a stroke, because a mouse hits it easily.
 - 2027-01-01: PC: smoother pen lines. A mouse moved quickly leaves places far apart, which were joined by straight lines. Now
   they are joined by bends (`curve.rs`), only while drawing on the screen: the file keeps the places as they were. A line is evened
   out while it is drawn, so it does not jump any more when the pen is lifted.

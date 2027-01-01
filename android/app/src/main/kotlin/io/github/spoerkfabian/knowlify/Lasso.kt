@@ -23,6 +23,15 @@ private const val LOOP_STEP = 2f
 /** Duplicates are put this far down and to the right. */
 private const val COPY_SHIFT = 30f
 
+/**
+ * How far to the right and down a copy lies from what was copied, so that it stays on the page. [right] and
+ * [bottom] are the edges of the original, [pageHeight] is null for a page that grows.
+ */
+fun copyShift(right: Float, bottom: Float, pageHeight: Float?): Pair<Float, Float> {
+    val isLow = pageHeight != null && bottom + COPY_SHIFT > pageHeight
+    return minOf(COPY_SHIFT, maxOf(0f, PAGE_WIDTH - right)) to if (isLow) -COPY_SHIFT else COPY_SHIFT
+}
+
 /** The frame never gets smaller than this by scaling. */
 private const val LEAST_FRAME = 24f
 
@@ -227,8 +236,9 @@ class Lasso(private val sheet: Sheet, private val onSelected: (Boolean) -> Unit)
     /** Puts a copy next to the chosen things and chooses that. */
     fun duplicate() {
         val chosen = selection ?: return
-        val shiftX = minOf(COPY_SHIFT, maxOf(0f, PAGE_WIDTH - chosen.frame.right))
-        val shift = Matrix().apply { setTranslate(shiftX, COPY_SHIFT) }.toFile(chosen.page.fileUnits)
+        val height = chosen.page.height.takeUnless { chosen.page.isEndless }
+        val (right, down) = copyShift(chosen.frame.right, chosen.frame.bottom, height)
+        val shift = Matrix().apply { setTranslate(right, down) }.toFile(chosen.page.fileUnits)
         val copied = sheet.copy(chosen.page, chosen.ids.toList())
         change { paste(it.page.id, copied, shift, System.currentTimeMillis()) }
     }

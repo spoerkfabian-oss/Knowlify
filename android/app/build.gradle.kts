@@ -14,8 +14,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // One more for every version that is given to someone.
-        versionCode = 9
-        versionName = "0.1.9"
+        versionCode = 10
+        versionName = "0.1.10"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Tablets are ARM; the emulator on a PC needs x86_64.
         ndk { abiFilters += providers.gradleProperty("emulatorAbi").getOrElse("arm64-v8a") }
