@@ -1420,3 +1420,34 @@ fn the_button_takes_what_is_marked_in_the_window() {
     assert_eq!(text(&w), "[[eins zwei]]");
     assert_eq!(read(&dir, "C# a/eins zwei.md"), "eins zwei\n");
 }
+
+#[test]
+fn a_text_on_a_page_is_moved_by_its_handle() {
+    let (_dir, mut w) = drawn();
+    let text_of = |w: &Window| {
+        let typing = w.state().shown_pen().unwrap().typing.as_ref();
+        typing.map(|t| (t.text.x, t.text.y, t.text.text.clone()))
+    };
+    click(&mut w, "Text");
+    press(&mut w, 200.0, 400.0);
+    key_in(&mut w, "Hallo");
+    let before = text_of(&w).unwrap();
+    let handle = w.get_by_label("Move text").rect().center();
+    w.drag_at(handle);
+    w.run_steps(2);
+    w.hover_at(handle + egui::vec2(60.0, 40.0));
+    w.run_steps(2);
+    w.drop_at(handle + egui::vec2(60.0, 40.0));
+    w.run_steps(2);
+    let after = text_of(&w).unwrap();
+    assert!(after.0 > before.0 && after.1 > before.1, "{after:?}");
+    // Typing goes on in it, also after only a click on the handle, and a click beside it ends that.
+    press(&mut w, handle.x + 60.0, handle.y + 40.0);
+    w.run_steps(2);
+    key_in(&mut w, "!");
+    assert!(text_of(&w).unwrap().2.contains('!'));
+    press(&mut w, 200.0, 400.0);
+    assert_eq!(text_of(&w), None);
+    let note = &w.state().shown_pen().unwrap().note;
+    assert_eq!((texts(note)[0].x, texts(note)[0].y), (after.0, after.1));
+}

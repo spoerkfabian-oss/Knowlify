@@ -135,6 +135,6 @@ Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed 
 - A well-made page to learn from, like a small book, with everything important
 - More, finer and more varied settings
 - From 2027-01-01, by way of the Creative Hub session: marked text becomes a
-  new, linked note (done for text notes, not yet for typed text on pen pages); text boxes that are easier to move and close, with size and colour; smoother pen lines
+  new, linked note (done for text notes, not yet for typed text on pen pages); smoother pen lines
   on the PC (the eraser size is there)
 - Also by way of it: description and topics for the GitHub page (to be entered only after the owner's yes here)

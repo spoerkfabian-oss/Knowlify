@@ -191,13 +191,17 @@ pub fn show(
                 let sheet = sheets.iter().find(|s| s.page.id == typing.page)?;
                 Some((typing, sheet, sheet.text_place(ui, &typing.text).0))
             });
-            let taken = field.as_ref().map(|f| f.2);
+            let mut taken = Vec::new();
             if let Some((typing, sheet, place)) = field {
                 let dark = is_dark(sheet.page, ui.visuals().dark_mode);
                 let is_menu_open = hand.is_menu_open;
-                typing::field(ui, typing, place, sheet.scale, dark, is_menu_open, actions);
+                // A press this close to the handle still takes hold of it.
+                let near = ui.style().interaction.interact_radius;
+                let handle =
+                    typing::field(ui, typing, place, sheet.scale, dark, is_menu_open, actions);
+                taken = vec![place.expand(4.0), handle.expand(near)];
             }
-            if let Some(touched) = follow(ui, &canvas, &sheets, hand, taken, actions) {
+            if let Some(touched) = follow(ui, &canvas, &sheets, hand, &taken, actions) {
                 chosen = Some((touched, visible.min.y, 0));
             }
             let shown = chosen.as_ref().map(|c| c.0.clone()).or(in_view);
@@ -216,8 +220,8 @@ fn follow(
     canvas: &egui::Response,
     sheets: &[Sheet],
     hand: &Hand,
-    // Where the text field is.
-    taken: Option<Rect>,
+    // Where the text field and its handle are.
+    taken: &[Rect],
     actions: &mut Vec<Action>,
 ) -> Option<Id> {
     let under = |at: Pos2| sheets.iter().find(|s| s.place.contains(at));
@@ -279,7 +283,7 @@ fn follow(
                         continue;
                     }
                     if hand.case.held == Held::Text {
-                        if !taken.is_some_and(|field| field.expand(4.0).contains(*pos)) {
+                        if !taken.iter().any(|place| place.contains(*pos)) {
                             clicked = Some((sheet, *pos));
                         }
                         continue;

@@ -80,6 +80,33 @@ impl Typing {
         self.is_new = true;
     }
 
+    /// The text was moved by this much on `page`. It stays on the page, and a text that reaches to the
+    /// margin still does.
+    pub fn shift(&mut self, page: &Page, [x, y]: [i32; 2]) {
+        /// Narrowest text.
+        const NARROW: i32 = 2_000;
+        let all = i32::try_from(page.width).unwrap_or(i32::MAX);
+        let margin = all / 25;
+        let width = i32::try_from(self.text.width).unwrap_or(i32::MAX);
+        // One from the tablet may reach further.
+        let old_edge = self.text.x.saturating_add(width);
+        let edge = old_edge.max(all - margin);
+        let reaches_margin = old_edge >= all - margin - 1;
+        if x != 0 {
+            let last = edge - if reaches_margin { NARROW } else { width };
+            let last = last.max(self.text.x).max(0);
+            self.text.x = self.text.x.saturating_add(x).clamp(0, last);
+            if reaches_margin {
+                self.text.width = (edge - self.text.x).max(1) as u32;
+            }
+        }
+        let letters = i32::try_from(self.text.size).unwrap_or(i32::MAX);
+        let bottom = page.height.and_then(|h| i32::try_from(h).ok());
+        let bottom = bottom.unwrap_or(i32::MAX).saturating_sub(letters);
+        self.text.y = self.text.y.saturating_add(y).clamp(0, bottom.max(0));
+        self.is_new = true;
+    }
+
     /// Another colour or size was picked, on paper whose lines are `spacing` apart (0 = no lines). What stays
     /// as in `old` is left alone. Returns whether something changed.
     pub fn restyle(&mut self, old: Option<Look>, new: Look, spacing: u32) -> bool {
@@ -254,7 +281,43 @@ pub fn tools(ui: &mut Ui, typing: Option<&Typing>, actions: &mut Vec<Action>) {
     }
 }
 
-/// The field to type in, at `place` on the screen, `scale` points per 1/100 mm.
+/// Draws the handle to move the text by, above `place` or below it if there is no room. Returns where it is.
+fn handle(ui: &Ui, typing: &Typing, place: Rect, scale: f32, actions: &mut Vec<Action>) -> Rect {
+    let size = egui::vec2(44.0, 20.0);
+    let above = place.left_top() + egui::vec2(-4.0, -8.0 - size.y);
+    let at = if above.y >= ui.clip_rect().top() {
+        above
+    } else {
+        place.left_bottom() + egui::vec2(-4.0, 8.0)
+    };
+    let handle = Rect::from_min_size(at, size);
+    let response = ui.interact(handle, typing.field().with("move"), egui::Sense::drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Move text"));
+    let visuals = ui.visuals();
+    ui.painter()
+        .rect_filled(handle, 10.0, visuals.hyperlink_color);
+    for i in -1..=1 {
+        let dot = handle.center() + egui::vec2(i as f32 * 8.0, 0.0);
+        ui.painter().circle_filled(dot, 2.0, visuals.window_fill);
+    }
+    if response.dragged() {
+        let by = response.drag_delta() / scale;
+        if by != egui::Vec2::ZERO {
+            actions.push(Action::Type(TextStep::Move([by.x as i32, by.y as i32])));
+        }
+    }
+    if response.drag_stopped() {
+        // Letting go takes the keyboard from the field.
+        typing.wants_keys.set(true);
+        ui.ctx().request_repaint();
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::Grab)
+        .on_hover_text("Drag to move the text");
+    handle
+}
+
+/// The field to type in, at `place` on the screen, `scale` points per 1/100 mm. Returns where its handle is.
 pub fn field(
     ui: &mut Ui,
     typing: &Typing,
@@ -263,7 +326,7 @@ pub fn field(
     dark: bool,
     is_menu_open: bool,
     actions: &mut Vec<Action>,
-) {
+) -> Rect {
     let mut text = typing.text.text.clone();
     let mut look = typing.text.clone();
     let mut layout = |ui: &Ui, text: &dyn egui::TextBuffer, _: f32| {
@@ -298,6 +361,7 @@ pub fn field(
     } else if !is_menu_open && typing.wants_keys.take() {
         response.request_focus();
     }
+    handle(ui, typing, place, scale, actions)
 }
 
 #[cfg(test)]
@@ -317,6 +381,32 @@ mod tests {
         assert_eq!(enter("a", 1), None);
         assert_eq!(continue_list("☐ a", "☐ a\nb\n", 6), None, "pasted");
         assert_eq!(continue_list("☐ ab", "☐ a", 3), None);
+    }
+
+    #[test]
+    fn a_moved_text_stays_on_the_page() {
+        let note = Notebook::new().unwrap();
+        let page = note.pages()[0];
+        let look = crate::pen_case::PenCase::default().text;
+        let mut typing = Typing::new(page, [3_000, 3_000], look);
+        let right = |t: &Typing| t.text.x + t.text.width as i32;
+        let (edge, top) = (right(&typing), typing.text.y);
+        typing.shift(page, [1_000, 500]);
+        assert_eq!([typing.text.x, typing.text.y], [4_000, top + 500]);
+        assert_eq!(right(&typing), edge);
+        typing.shift(page, [i32::MAX, i32::MAX]);
+        assert_eq!(right(&typing), edge);
+        typing.shift(page, [i32::MIN, i32::MIN]);
+        assert_eq!([typing.text.x, typing.text.y], [0, 0]);
+        // Straight down changes nothing else, also for one that reaches further.
+        (typing.text.x, typing.text.width) = (19_500, 1_500);
+        typing.shift(page, [0, 100]);
+        assert_eq!((typing.text.x, typing.text.width), (19_500, 1_500));
+        typing.text.x = 0;
+        // One that does not reach to the margin keeps its width.
+        typing.text.width = 5_000;
+        typing.shift(page, [i32::MAX, 0]);
+        assert_eq!((typing.text.width, right(&typing)), (5_000, edge));
     }
 
     #[test]

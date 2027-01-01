@@ -23,7 +23,7 @@ The round button with the pencil makes a page to write on with a pen or the mous
 written on too. Pick pen, marker or eraser and a colour at the top. Click the tool in your hand again for its card: kind of pen (fountain pen,
 ballpoint, calligraphy, pencil), width, all colours, straight lines. Click the chosen colour again to put another in its place. Ctrl+Z takes a stroke back. Hold still at the end of a line, circle, ellipse, triangle or
 rectangle, and it becomes a clean one (on the tablet, too). Saved by itself.
-The "T" among the tools types on the page where you click; click a text again to change it, "Check box" makes a list to tick off. Typed
+The "T" among the tools types on the page where you click; click a text again to change it, drag the blue handle above it to move it, press Esc or click beside it when you are done, "Check box" makes a list to tick off. Typed
 words are found by the search. The "T" at the top right of the list makes a
 plain `.md` file instead, for Obsidian and Claude Code.
 The sheet at the top right adds, moves and deletes pages and changes their paper and its colour.

@@ -143,6 +143,7 @@
 
 ## History
 
+- 2027-01-01: typed text on a page has a handle to move it (size, colour, Esc and a click beside it were there already).
 - 2027-01-01: marked text becomes a linked note; the text is taken out only after the new file is written. Timesaver's client
   build-24 with crash memory (on with the same switch); `monitor::finish` ends it, or a normal end would look like a crash.
 - 2027-01-01: README in the suite's layout, also in German (`README.de.md`, change both together); the manual is now

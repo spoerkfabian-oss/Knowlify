@@ -110,6 +110,8 @@ pub enum TextStep {
     Begin(Id, Option<Id>, [i32; 2]),
     /// The text is now this.
     Typed(String),
+    /// The text is moved by this much, in 1/100 mm.
+    Move([i32; 2]),
     /// Done.
     End,
     /// Give a text of a page these letters, without typing.
@@ -244,6 +246,17 @@ impl App {
             TextStep::Typed(text) => {
                 if let Some(typing) = &mut open.typing {
                     typing.set(text);
+                    typing.wants_keys.set(true);
+                    open.edited(now);
+                }
+            }
+            TextStep::Move(by) => {
+                let pages = open.note.pages();
+                let Some(typing) = &mut open.typing else {
+                    return;
+                };
+                if let Some(page) = pages.iter().find(|p| p.id == typing.page) {
+                    typing.shift(page, by);
                     typing.wants_keys.set(true);
                     open.edited(now);
                 }
