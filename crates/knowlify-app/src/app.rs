@@ -1316,6 +1316,13 @@ impl App {
             self.leaving = None;
             return;
         }
+        if self.leaving.is_some() && self.holds_inserts() {
+            self.leaving = None;
+            let notice =
+                "Something is still being inserted. Wait for it, or close again to go without it.";
+            self.notice = Some(notice.to_owned());
+            return;
+        }
         let has_unsaved = self.notes.values().any(OpenNote::has_unsaved)
             || self.pens.values().any(OpenPen::has_unsaved);
         if self.leaving.is_some() && !has_unsaved {

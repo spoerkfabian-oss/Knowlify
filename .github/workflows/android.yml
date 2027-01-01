@@ -10,6 +10,7 @@ on:
       - "Cargo.*"
       - "rust-toolchain.toml"
       - ".github/workflows/android.yml"
+      - "scripts/test-tablet.sh"
   workflow_dispatch:
 
 concurrency:

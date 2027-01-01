@@ -473,6 +473,9 @@ fn take_files(ui: &egui::Ui, is_menu_open: bool, actions: &mut Vec<Action>) {
     if !files.is_empty() {
         insert(ui, Source::Files(files), actions);
     }
+    if ui.ctx().text_edit_focused() {
+        return; // Pasting means that field, which takes only text.
+    }
     let pasted = ui.input(|i| {
         let mut images = i.events.iter().filter_map(|event| match event {
             egui::Event::PasteImage(image) => Some(image.clone()),

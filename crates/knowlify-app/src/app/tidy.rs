@@ -227,6 +227,7 @@ impl App {
                 }
             }
         }
+        self.inserts_follow(&new_path);
         let (notes, pens) = (&self.notes, &self.pens);
         if let Some(to) = self.current.as_ref().and_then(&new_path) {
             if notes.contains_key(&to) {

@@ -1713,3 +1713,41 @@ fn a_very_large_copied_text_is_not_pasted() {
     w.run_steps(2);
     assert!(text(&w).contains(" and"));
 }
+
+#[test]
+fn what_is_being_inserted_follows_its_note_and_holds_the_window() {
+    let (_dir, mut w) = drawn();
+    let page = w.state().shown_pen().unwrap().note.pages()[0].id.clone();
+    let picture = Arc::new(egui::ColorImage::filled([8, 8], egui::Color32::RED));
+    let source = crate::insert::Source::Image(picture);
+    let app = w.state_mut();
+    app.execute(Action::Insert(source, page, [9_000, 9_000]), 0.0);
+
+    app.leaving = Some(Leaving::Quit);
+    app.try_leave();
+    assert!(app.leaving.is_none() && !app.may_quit);
+    assert!(app.notice.take().unwrap().contains("still being inserted"));
+    assert!(!app.holds_inserts(), "only once");
+
+    let to = note("Other.knowlify");
+    let from = app.pen.clone().unwrap();
+    let open = app.pens.remove(&from).unwrap();
+    app.pens.insert(to.clone(), open);
+    app.pen = Some(to.clone());
+    app.inserts_follow(|path| (*path == from).then(|| to.clone()));
+    take_inserted(&mut w);
+    assert!(w.state().notice.is_none());
+    assert_eq!(chosen(&w), 1);
+}
+
+#[test]
+fn a_picture_is_not_pasted_while_typing() {
+    let (_dir, mut w) = drawn();
+    click(&mut w, "Text");
+    press(&mut w, 200.0, 400.0);
+    key_in(&mut w, "Hallo");
+    let image = egui::ColorImage::filled([8, 8], egui::Color32::RED);
+    w.event(egui::Event::PasteImage(Arc::new(image)));
+    w.run_steps(2);
+    assert!(w.state().inserting.is_empty());
+}

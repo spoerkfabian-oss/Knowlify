@@ -17,6 +17,8 @@ const STEP: i32 = 700;
 pub(super) struct Inserting {
     target: Target,
     pub(super) found: mpsc::Receiver<Found>,
+    /// The user knows that it would be missing if the window closes now.
+    is_told: bool,
 }
 
 /// Where it goes.
@@ -36,7 +38,30 @@ impl App {
         };
         let target = Target { note, page, middle };
         let found = insert::start(source, self.ctx.clone());
-        self.inserting.push(Inserting { target, found });
+        self.inserting.push(Inserting {
+            target,
+            found,
+            is_told: false,
+        });
+    }
+
+    /// What is being read goes to the note's new place.
+    pub(super) fn inserts_follow(&mut self, new_path: impl Fn(&NotePath) -> Option<NotePath>) {
+        for inserting in &mut self.inserting {
+            if let Some(to) = new_path(&inserting.target.note) {
+                inserting.target.note = to;
+            }
+        }
+    }
+
+    /// Whether leaving has to wait, because something is still being read and the user was not told yet.
+    /// Asked again, it does not wait: reading may hang.
+    pub(super) fn holds_inserts(&mut self) -> bool {
+        let is_new = self.inserting.iter().any(|inserting| !inserting.is_told);
+        for inserting in &mut self.inserting {
+            inserting.is_told = true;
+        }
+        is_new
     }
 
     /// Puts in what was read since the last frame.
