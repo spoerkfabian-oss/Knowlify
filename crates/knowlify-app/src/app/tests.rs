@@ -1592,3 +1592,21 @@ fn a_very_large_text_is_shown_but_not_edited() {
     click(&mut w, "Undo");
     assert!(w.query_by_label_contains("very large").is_none());
 }
+
+#[test]
+fn a_very_large_copied_text_is_not_pasted() {
+    let (_dir, mut w) = window(&[("Small.md", "small")]);
+    open(&mut w, "Small");
+    wait(&mut w, |app| app.current.is_some());
+    w.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .focus();
+    w.run_steps(2);
+    w.event(egui::Event::Paste("x".repeat(6 * 1024 * 1024)));
+    w.run_steps(2);
+    let text = |w: &Window| w.state().notes[&note("Small.md")].doc.text().to_owned();
+    assert_eq!(text(&w), "small");
+    assert!(w.query_by_label_contains("too large to paste").is_some());
+    w.event(egui::Event::Paste(" and".to_owned()));
+    w.run_steps(2);
+    assert!(text(&w).contains(" and"));
+}

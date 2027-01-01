@@ -36,7 +36,8 @@
   session's unsaved work on the tablet pages is given up; they are built anew here.
 - 2027-01-02: fixes after the code audit. Text notes over 5 MB could be saved, but not opened again. Now texts up to 64 MB are read, and
   nothing larger is ever written. Measured: egui's text field needs about 250 times the text's size in memory (40 MB of text: 9.7 GB),
-  so texts over 5 MB are only shown, row by row (`large.rs`; 0.4 GB). Also: the list of notes in the sync is at most 32 MB, a message
+  so texts over 5 MB are only shown, row by row (`large.rs`; 0.4 GB), and cannot be pasted.
+  Devices with an older version get such notes, but cannot open them: update all. Also: the list of notes in the sync is at most 32 MB, a message
   to the MCP server at most 128 MB, GitHub Actions are pinned to commits, and a release needs the tests of both systems.
   Left as it is: the moment between looking at a file and replacing it. Only a program that changes the notes folder in that very
   moment could use it, and such a program can change the notes anyway.

@@ -11,6 +11,23 @@ pub const MAX_EDITED: usize = 5 * 1024 * 1024;
 /// A longer line goes on in the next row, at the latest after this many bytes.
 const ROW: usize = 110;
 
+/// Why a paste did nothing.
+pub const TOO_MUCH: &str =
+    "The copied text is too large to paste (more than 5 MB). Save it as a .md file in your \
+     notes folder instead; then you can read it here.";
+
+/// Keeps very large copied texts away from the text fields, which would lay them out before anyone could look
+/// at them. Returns whether there was one.
+pub fn refuse_paste(ctx: &egui::Context) -> bool {
+    let is_too_large =
+        |event: &egui::Event| matches!(event, egui::Event::Paste(text) if text.len() > MAX_EDITED);
+    ctx.input_mut(|input| {
+        let before = input.events.len();
+        input.events.retain(|event| !is_too_large(event));
+        input.events.len() < before
+    })
+}
+
 /// Where the rows of a text begin, for one state of the text.
 #[derive(Debug, Default)]
 pub struct Rows {
@@ -38,14 +55,16 @@ fn starts(text: &str) -> Vec<usize> {
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let end = at + line.len();
-        while end - at > ROW {
+        let last = end - usize::from(line.ends_with('\n'));
+        while last - at > ROW {
             starts.push(at);
             let mut cut = at + ROW;
             while !text.is_char_boundary(cut) {
                 cut -= 1;
             }
             // Between two words if there are any.
-            at = text[at..cut].rfind(' ').map_or(cut, |space| at + space + 1);
+            let space = text[at..cut].rfind(' ').map(|space| at + space + 1);
+            at = space.unwrap_or(cut);
         }
         if at < end {
             starts.push(at);
@@ -102,6 +121,9 @@ mod tests {
         assert!(all.iter().all(|row| row.len() <= ROW));
         assert!(all[2].ends_with(' '), "cut between words");
         assert_eq!(all.concat(), text.replace('\n', ""));
+
+        let full = format!("{}\nb", "a".repeat(ROW));
+        assert_eq!(starts(&full), [0, ROW + 1], "no empty row between them");
 
         rows.update("other", 1);
         assert!(rows.starts.len() > 1, "looked at once for each state");

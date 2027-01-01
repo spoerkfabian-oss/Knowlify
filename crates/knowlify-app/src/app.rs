@@ -22,7 +22,7 @@ use trace_client::{frame_mark, zone};
 use crate::claude::{self, Claude};
 use crate::devices;
 use crate::folders;
-use crate::large::Rows;
+use crate::large::{self, Rows};
 use crate::lasso::{Choice, LassoStep};
 use crate::monitor;
 use crate::own_folder;
@@ -1346,6 +1346,9 @@ impl App {
         if close && !self.may_quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.leaving = Some(Leaving::Quit);
+        }
+        if large::refuse_paste(&ctx) {
+            self.notice = Some(large::TOO_MUCH.to_owned());
         }
         let actions = view::draw(ui, self);
         self.cursor = None;
