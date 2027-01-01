@@ -444,13 +444,8 @@ impl NotesFolder {
     /// Puts a note into another folder; empty = the notes folder itself. Returns its new path.
     pub fn move_note(&self, path: String, folder: String) -> Result<String, Problem> {
         let from = NotePath::existing(&path).map_err(failed)?;
-        let name = path.rsplit('/').next().unwrap_or(&path);
-        let to = if folder.is_empty() {
-            NotePath::existing(name)
-        } else {
-            NotePath::existing(&format!("{folder}/{name}"))
-        };
-        self.put_note(&from, &to.map_err(failed)?)
+        let to = from.in_folder(&folder).map_err(failed)?;
+        self.put_note(&from, &to)
     }
 
     /// Moves a note into the bin.

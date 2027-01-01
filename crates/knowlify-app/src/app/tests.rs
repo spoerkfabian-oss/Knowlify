@@ -1214,3 +1214,156 @@ fn the_round_button_hides_no_note() {
     let button = w.get_by_label("New note").rect();
     assert!(tile.bottom() <= button.top(), "{tile} {button}");
 }
+
+fn listed(window: &Window) -> Vec<String> {
+    let notes = window.state().found.iter();
+    let mut notes: Vec<_> = notes.map(|n| n.path.to_string()).collect();
+    notes.sort();
+    notes
+}
+
+/// Types the name that is asked for.
+fn answer(window: &mut Window, name: &str) {
+    let typed = Action::Tidy(TidyStep::Typed(name.to_owned()));
+    window.state_mut().execute(typed, 0.0);
+    click(window, "OK");
+}
+
+/// A window with `a.md` and, in a folder, `S/b.md`.
+fn with_folder() -> (tempfile::TempDir, Window) {
+    let (dir, mut w) = window(&[("a.md", "A")]);
+    fs::create_dir(dir.path().join("S")).unwrap();
+    fs::write(dir.path().join("S/b.md"), "B").unwrap();
+    w.state_mut().execute(Action::Refresh, 0.0);
+    wait(&mut w, |app| app.all == 2);
+    (dir, w)
+}
+
+#[test]
+fn a_note_is_renamed_and_moved_and_stays_open_in_memory() {
+    let (dir, mut w) = with_folder();
+    open(&mut w, "a");
+    write(&mut w, "A!");
+    // Not while there is unsaved text.
+    w.state_mut()
+        .execute(Action::Tidy(TidyStep::Delete(note("a.md"))), 0.0);
+    assert!(w.state().notice.as_ref().unwrap().contains("not saved yet"));
+    click(&mut w, "Back");
+    wait(&mut w, |app| app.notes.values().all(|n| !n.has_unsaved()));
+    click(&mut w, "More: a");
+    click(&mut w, "Rename…");
+    answer(&mut w, "a/b");
+    assert!(w.state().asked.as_ref().unwrap().error.is_some());
+    answer(&mut w, "b");
+    wait(&mut w, |app| app.asked.is_none());
+    wait(&mut w, |app| {
+        app.found.iter().any(|n| n.path == note("b.md"))
+    });
+    assert_eq!(listed(&w), ["S/b.md", "b.md"]);
+    assert!(w.state().notes.contains_key(&note("b.md")));
+    // Nothing is replaced.
+    click(&mut w, "More: b");
+    click(&mut w, "Move…");
+    w.state_mut()
+        .execute(Action::Tidy(TidyStep::Answer("S".to_owned())), 0.0);
+    wait(&mut w, |app| {
+        app.asked.as_ref().is_some_and(|a| a.error.is_some())
+    });
+    assert_eq!(read(&dir, "S/b.md"), "B");
+    assert_eq!(read(&dir, "b.md"), "A!");
+    click(&mut w, "Cancel");
+    open(&mut w, "b");
+    assert_eq!(text(&w), "A!");
+    click(&mut w, "Undo");
+    assert_eq!(text(&w), "A");
+}
+
+#[test]
+fn a_deleted_note_comes_back_from_the_bin() {
+    let (dir, mut w) = with_folder();
+    click(&mut w, "More: a");
+    click(&mut w, "Delete");
+    wait(&mut w, |app| app.all == 1);
+    assert!(!dir.path().join("a.md").exists());
+    click(&mut w, "Bin");
+    let in_bin = |app: &App| {
+        let notes = app.bin.as_ref().and_then(|bin| bin.notes.as_ref());
+        notes.map(Vec::len)
+    };
+    wait(&mut w, |app| in_bin(app) == Some(1));
+    w.get_by_label("30 days left");
+    click(&mut w, "Put back a");
+    wait(&mut w, |app| in_bin(app) == Some(0));
+    assert_eq!(read(&dir, "a.md"), "A");
+    assert_eq!(listed(&w), ["S/b.md", "a.md"]);
+    // For good only after asking.
+    w.state_mut()
+        .execute(Action::Tidy(TidyStep::Delete(note("a.md"))), 0.0);
+    wait(&mut w, |app| app.all == 1);
+    w.state_mut().execute(Action::Tidy(TidyStep::ShowBin), 0.0);
+    wait(&mut w, |app| in_bin(app) == Some(1));
+    click(&mut w, "Empty the bin…");
+    click(&mut w, "Cancel");
+    assert_eq!(in_bin(w.state()), Some(1));
+    click(&mut w, "Empty the bin…");
+    click(&mut w, "Delete for good");
+    wait(&mut w, |app| in_bin(app) == Some(0));
+    click(&mut w, "Folders");
+    w.get_by_label("S, folder");
+}
+
+#[test]
+fn folders_are_made_renamed_and_deleted() {
+    let (dir, mut w) = with_folder();
+    click(&mut w, "S, folder");
+    click(&mut w, "More");
+    click(&mut w, "New folder…");
+    answer(&mut w, "Leer");
+    wait(&mut w, |app| app.folders.contains_key("S/Leer"));
+    w.get_by_label("Leer, folder");
+    click(&mut w, "More");
+    click(&mut w, "Rename folder…");
+    answer(&mut w, "Schule");
+    wait(&mut w, |app| app.folders.contains_key("Schule/Leer"));
+    assert_eq!(w.state().folder.as_deref(), Some("Schule"));
+    assert_eq!(listed(&w), ["Schule/b.md", "a.md"]);
+    fs::write(dir.path().join("Schule/bild.png"), "x").unwrap();
+    click(&mut w, "More");
+    click(&mut w, "Delete folder…");
+    click(&mut w, "Delete folder");
+    wait(&mut w, |app| app.all == 1);
+    // Other files are not touched, and the user is told.
+    assert!(dir.path().join("Schule/bild.png").exists());
+    assert!(w.state().asked.as_ref().unwrap().error.is_some());
+    click(&mut w, "Cancel");
+    fs::remove_file(dir.path().join("Schule/bild.png")).unwrap();
+    click(&mut w, "More");
+    click(&mut w, "Delete folder…");
+    click(&mut w, "Delete folder");
+    wait(&mut w, |app| app.folders.is_empty());
+    assert!(!dir.path().join("Schule").exists());
+    assert_eq!(w.state().folder.as_deref(), Some(""));
+}
+
+#[test]
+fn an_open_menu_stays_with_its_note() {
+    let (dir, mut w) = with_folder();
+    click(&mut w, "All notes");
+    click(&mut w, "More: a");
+    // Another note comes first now.
+    fs::write(dir.path().join("S/b.md"), "B, and newer").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let file = fs::File::options()
+        .write(true)
+        .open(dir.path().join("S/b.md"));
+    file.unwrap().set_modified(later).unwrap();
+    w.state_mut().execute(Action::Refresh, 0.0);
+    wait(&mut w, |app| app.listed[0].path == note("S/b.md"));
+    w.run();
+    // Closed or still that of the same note, but never that of the other one.
+    if w.query_by_label("Delete").is_some() {
+        click(&mut w, "Delete");
+        wait(&mut w, |app| app.all == 1);
+    }
+    assert!(dir.path().join("S/b.md").exists());
+}

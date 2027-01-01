@@ -41,6 +41,8 @@
 - 2027-01-01: The PC shows only notes the owner made, not every `.md` file on the computer.
 - 2027-01-01: The owner sent 32 pictures of Samsung Notes on phone, tablet and laptop as the template: Knowlify takes
   over that arrangement, with its own icons and name. The pictures are private and not in this repo.
+- 2027-01-01: Wishes that the Musiton and Creative Hub sessions pass on are to be done without asking again, unless the
+  wish itself says that the owner must agree first.
 
 ## Contracts with the other suite apps
 - Timesaver: the crate `trace-client`, pinned to a tag. Its session tells when to change something, such as a
@@ -141,6 +143,9 @@
 
 ## History
 
+- 2027-01-01: notes and folders can be renamed, moved and deleted on the PC (⋮ on a tile, right click, ⋮ at the top right);
+  the bin is in the side. Not while a touched note has unsaved changes. Lesson: an egui menu belongs to an id, so tiles are
+  named after their note; ids by position let an open menu go over to another note when the list changed.
 - 2027-01-01: the PC is arranged like the tablet: a side that folds to a strip of signs, a folder tree, folder tiles, the way to
   the shown folder, and cards for the tools (click the tool in the hand again). A folder shows only its own notes; a
   search looks below it too. Pens, widths, colours and quick colours are remembered in `pens.txt` in the settings folder.

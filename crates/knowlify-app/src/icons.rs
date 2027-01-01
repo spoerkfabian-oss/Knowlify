@@ -21,6 +21,8 @@ macro_rules! icons {
 icons! {
     /// An arrow to the left.
     BACK = "back";
+    /// A waste bin.
+    BIN = "bin";
     /// A speech bubble.
     CHAT = "chat";
     /// A cross.
@@ -45,6 +47,8 @@ icons! {
     MENU = "menu";
     /// A line.
     MINUS = "minus";
+    /// Three dots.
+    MORE = "more";
     /// A written note.
     NOTES = "notes";
     /// An open folder.

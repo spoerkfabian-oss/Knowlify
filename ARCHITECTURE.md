@@ -33,6 +33,7 @@ crates/
    ├─ app.rs        # App (tests in app/tests.rs): open documents, takes in answers, execute(Action)
    ├─ view.rs       # drawing; returns Actions
    ├─ tiles.rs      # the notes as tiles
+   ├─ tidying.rs    # menus and questions for renaming, moving, deleting; the bin (app/tidy.rs acts on them)
    ├─ folders.rs    # the folders: tree at the side, tiles, the way to the shown one
    ├─ previews.rs   # reads the beginning of each note for its tile, on a thread of its own
    ├─ pen_view.rs   # shows a pen note and follows the pointer on it

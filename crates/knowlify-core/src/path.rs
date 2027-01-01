@@ -159,6 +159,15 @@ impl NotePath {
         &self.0
     }
 
+    /// The same name in `folder` (empty = the vault itself), which is there already.
+    pub fn in_folder(&self, folder: &str) -> Result<Self, PathError> {
+        let name = self.0.rsplit('/').next().unwrap_or(&self.0);
+        if folder.is_empty() {
+            return NotePath::existing(name);
+        }
+        NotePath::existing(&format!("{folder}/{name}"))
+    }
+
     /// Text or handwriting.
     pub fn kind(&self) -> NoteKind {
         NoteKind::of(&self.0).unwrap_or(NoteKind::Text)

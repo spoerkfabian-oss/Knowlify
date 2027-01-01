@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{
-    pos2, vec2, Align2, Button, Color32, CornerRadius, Rect, Response, Role, Sense, TextStyle, Ui,
-    Vec2, WidgetInfo,
+    pos2, vec2, Align2, Button, Color32, CornerRadius, Id, Rect, Response, Role, Sense, TextStyle,
+    Ui, Vec2, WidgetInfo,
 };
 
 use crate::app::{Action, App};
 use crate::icons::{self, Icon};
-use crate::look;
+use crate::{look, tidying};
 
 /// Sides of a folder's tile.
 const TILE: f32 = 112.0;
@@ -20,7 +20,7 @@ const BACK: Color32 = Color32::from_rgb(142, 142, 147);
 const FRONT: Color32 = Color32::from_rgb(78, 78, 81);
 
 /// The folder around `folder`; empty = it is one of the outermost.
-fn outer(folder: &str) -> &str {
+pub fn outer(folder: &str) -> &str {
     folder.rsplit_once('/').map_or("", |(above, _)| above)
 }
 
@@ -86,14 +86,15 @@ pub struct Row<'a> {
 impl Row<'_> {
     /// Draws it; only the sign if there is no room for more.
     pub fn show(&self, ui: &mut Ui) -> Response {
-        self.draw(ui, 0.0)
+        self.draw(ui, 0.0, Id::unique(("row", self.name)))
     }
 
-    fn draw(&self, ui: &mut Ui, indent: f32) -> Response {
+    fn draw(&self, ui: &mut Ui, indent: f32, id: Id) -> Response {
         /// Less room than this is only enough for the sign.
         const NARROW: f32 = 80.0;
         let size = vec2(ui.available_width(), 38.0);
-        let (place, response) = ui.allocate_exact_size(size, Sense::click());
+        let (place, _) = ui.allocate_exact_size(size, Sense::hover());
+        let response = ui.interact(place, id, Sense::click());
         let (name, is_chosen) = (self.name, self.is_chosen);
         response.widget_info(|| WidgetInfo::selected(Role::Button, true, is_chosen, name));
         let visuals = ui.visuals();
@@ -162,10 +163,10 @@ fn branch(ui: &mut Ui, app: &App, around: &str, depth: usize, actions: &mut Vec<
             icon: icons::FOLDER,
             name: name_of(path),
             count: Some(count),
-            is_chosen: app.folder.as_deref() == Some(path),
+            is_chosen: app.bin.is_none() && app.folder.as_deref() == Some(path),
         };
         let indent = depth.min(MAX_DEPTH) as f32 * 14.0;
-        let response = row.draw(ui, indent + ARROW);
+        let response = row.draw(ui, indent + ARROW, Id::unique(("folder row", path)));
         let is_open = app.open_folders.contains(path);
         if inside(&app.folders, path).next().is_some() {
             let place = response.rect;
@@ -192,6 +193,7 @@ fn branch(ui: &mut Ui, app: &App, around: &str, depth: usize, actions: &mut Vec<
         if response.clicked() {
             actions.push(Action::ShowFolder(Some(path.to_owned())));
         }
+        response.context_menu(|ui| tidying::folder_menu(ui, path, actions));
         if is_open {
             branch(ui, app, path, depth + 1, actions);
         }
@@ -239,9 +241,11 @@ pub fn tiles(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(GAP);
         for (path, count) in inside(&app.folders, folder) {
-            if tile(ui, path, count).clicked() {
+            let tile = tile(ui, path, count);
+            if tile.clicked() {
                 actions.push(Action::ShowFolder(Some(path.to_owned())));
             }
+            tile.context_menu(|ui| tidying::folder_menu(ui, path, actions));
         }
     });
 }
@@ -254,7 +258,9 @@ pub fn has_tiles(app: &App) -> bool {
 
 fn tile(ui: &mut Ui, path: &str, count: usize) -> Response {
     const RADIUS: u8 = look::TILE_RADIUS as u8;
-    let (place, response) = ui.allocate_exact_size(Vec2::splat(TILE), Sense::click());
+    let (place, _) = ui.allocate_exact_size(Vec2::splat(TILE), Sense::hover());
+    // Named after the folder, so an open menu never goes over to another one that takes this place.
+    let response = ui.interact(place, Id::unique(("folder", path)), Sense::click());
     let name = name_of(path);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}, folder")));
     if !ui.is_rect_visible(place) {
@@ -265,8 +271,10 @@ fn tile(ui: &mut Ui, path: &str, count: usize) -> Response {
         Rect::from_min_size(place.min + vec2(x, y), vec2(width, height))
     };
     painter.rect_filled(place, RADIUS, BACK);
-    // A sheet looks out of it.
-    painter.rect_filled(part(27.0, 11.0, 60.0, 40.0), 3.0, Color32::WHITE);
+    if count > 0 {
+        // A sheet looks out of it.
+        painter.rect_filled(part(27.0, 11.0, 60.0, 40.0), 3.0, Color32::WHITE);
+    }
     let tab = CornerRadius {
         ne: 11,
         ..CornerRadius::ZERO

@@ -17,6 +17,7 @@ mod pen_view;
 pub mod pictures;
 pub mod previews;
 mod samsung_file;
+mod tidying;
 pub mod tiles;
 pub mod typing;
 mod view;

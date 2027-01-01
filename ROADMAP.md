@@ -125,7 +125,8 @@ Tablet, phone and PC have the arrangement of the owner's pictures (2027-01-01): 
 way at the top, cards for the tools.
 
 On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact, marker only, all of a page), widths from 1 to 100, straight lines, any colour, quick colours, undo, new notes, pages and paper,
-typing on the page with check lists, search in typed text. Still only on the tablet: lasso, favourite pens, all pages small, full screen, folder colours, German, inserting pictures and PDFs, renaming, moving, bin, pin.
+typing on the page with check lists, search in typed text. Still only on the tablet: lasso, favourite pens, all pages small, full screen, folder colours, German, inserting pictures and PDFs, pin.
+Renaming, moving and the 30-day bin work on the PC since 2027-01-01, for notes and folders.
 
 ## Wishes, not planned yet
 Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed with the owner before work starts.
@@ -136,3 +137,5 @@ Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed 
 - From 2027-01-01, by way of the Creative Hub session: README in the suite's common layout (also in German); marked text
   becomes a new, linked note; text boxes that are easier to move and close, with size and colour; smoother pen lines and an eraser
   size on the PC; Timesaver build-24 and steps recorded for it
+- Also by way of it: separators in the toolbar between pens, colours and actions; title and top right buttons easier to read;
+  description and topics for the GitHub page (to be entered only after the owner's yes here)

@@ -1,6 +1,7 @@
 //! The window's state: open notes, search results, and everything an [`Action`] does.
 
 mod pens;
+mod tidy;
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
@@ -30,6 +31,7 @@ use crate::view;
 use crate::worker::{Command, Listed, Reply, Worker};
 
 pub use pens::{OpenPen, PageStep, PenMove, TextStep};
+pub use tidy::{Asked, Bin, Question, TidyStep};
 
 /// Seconds after the last edit until a note is saved by itself.
 const AUTOSAVE_AFTER: f64 = 2.0;
@@ -76,6 +78,8 @@ pub enum Action {
     Type(TextStep),
     /// Change this page of the shown pen note, or its paper.
     Page(Id, PageStep),
+    /// Rename, move or delete something, or show the bin.
+    Tidy(TidyStep),
     /// Ask for the name of a new note of this kind.
     NewNote(NoteKind),
     /// The typed name of the new note.
@@ -270,6 +274,10 @@ pub struct App {
     pub(crate) scanned: Option<usize>,
     pub(crate) notice: Option<String>,
     pub(crate) new_note: Option<NewNote>,
+    /// A question about renaming, moving or deleting.
+    pub(crate) asked: Option<Asked>,
+    /// The bin is shown instead of the tiles.
+    pub(crate) bin: Option<Bin>,
     /// The user has to confirm that this note's unsaved text is given up.
     pub(crate) confirm_close: Option<NotePath>,
     leaving: Option<Leaving>,
@@ -326,6 +334,8 @@ impl App {
             scanned: None,
             notice: None,
             new_note: None,
+            asked: None,
+            bin: None,
             confirm_close: None,
             leaving: None,
             may_quit: false,
@@ -382,6 +392,8 @@ impl App {
         self.listed.clear();
         self.folder = Some(String::new());
         self.open_folders.clear();
+        self.asked = None;
+        self.bin = None;
         self.folders.clear();
         self.all = 0;
         self.notice = None;
@@ -401,6 +413,7 @@ impl App {
             self.devices = None;
             self.worker = Some(Worker::start(root.clone(), move || ctx.request_repaint()));
             self.send(Command::Search(self.search.clone()));
+            self.send(Command::CleanBin(pens::milliseconds()));
             if let Some(settings) = self.settings.clone() {
                 // Only into the user's own folder, not into another one chosen in between.
                 if self.vault == own_folder::own_folder() {
@@ -493,6 +506,7 @@ impl App {
                     folder.as_deref().unwrap_or_default(),
                 );
                 self.folder = folder;
+                self.bin = None;
                 self.list();
             }
             Action::ToggleFolder(folder) => {
@@ -524,6 +538,7 @@ impl App {
                     self.retry_pen(&path);
                 }
             }
+            Action::Tidy(step) => self.tidy(step),
             Action::NewNote(kind) if self.vault.is_some() => {
                 let name = String::new();
                 let error = None;
@@ -700,6 +715,7 @@ impl App {
             self.save(&path);
         }
         self.show_pen(None);
+        self.bin = None;
         self.loading = None;
         self.cursor = None;
     }
@@ -981,6 +997,8 @@ impl App {
                 }
                 self.list();
             }
+            Reply::Tidied(tidy, result) => self.take_tidied(tidy, result),
+            Reply::Bin(notes) => self.take_bin(notes),
             Reply::Devices(state) => self.take_devices(state),
             Reply::Remembered(Ok(())) => {}
             Reply::Remembered(Err(e)) => {

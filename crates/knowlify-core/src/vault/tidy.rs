@@ -40,6 +40,9 @@ pub enum MoveError {
     /// There is no such folder.
     #[error("The folder no longer exists.")]
     NoFolder,
+    /// The notes of a deleted folder are in the bin, but it is not empty.
+    #[error("The notes are in the bin. The folder stays, because there are other files in it.")]
+    OtherFiles,
     /// A folder cannot be put into itself.
     #[error("A folder cannot be moved into itself.")]
     IntoItself,

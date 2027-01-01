@@ -11,7 +11,7 @@ use knowlify_core::path::NoteKind;
 use crate::app::{Action, App};
 use crate::previews::{Preview, HEIGHT};
 use crate::worker::Listed;
-use crate::{folders, look, pen_view};
+use crate::{folders, icons, look, pen_view, tidying};
 
 /// Narrowest tile.
 const MIN_WIDTH: f32 = 150.0;
@@ -55,7 +55,6 @@ pub fn show(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
             let seen = ui.clip_rect().y_range();
             let first = ((seen.min - top) / step).floor().max(0.0) as usize;
             let end = ((seen.max - top) / step).ceil().max(0.0) as usize;
-            ui.skip_ahead_auto_ids(first); // A row keeps its id when others scroll away.
             for row in first..end.min(rows) {
                 let corner = pos2(left, top + row as f32 * step);
                 let place = Rect::from_min_size(corner, vec2(whole.x, size.y));
@@ -63,13 +62,42 @@ pub fn show(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
                 let mut ui = ui.new_child(place.layout(egui::Layout::left_to_right(Align::Min)));
                 for note in app.listed.iter().skip(row * count).take(count) {
                     let preview = previews.get(ui.ctx(), note);
-                    if tile(&mut ui, app, note, preview, size, &now).clicked() {
+                    let tile = tile(&mut ui, app, note, preview, size, &now);
+                    if tile.clicked() {
                         actions.push(Action::Open(note.path.clone()));
                     }
+                    tile.context_menu(|ui| tidying::note_menu(ui, &note.path, actions));
+                    more(&mut ui, note, &tile, actions);
                 }
             }
             ui.allocate_space(whole);
         });
+}
+
+/// The dots at the top right of a tile.
+fn more(ui: &mut Ui, note: &Listed, tile: &Response, actions: &mut Vec<Action>) {
+    if !ui.is_rect_visible(tile.rect) {
+        return;
+    }
+    let corner = tile.rect.right_top();
+    let place = Rect::from_center_size(corner + vec2(-20.0, 20.0), Vec2::splat(28.0));
+    let button = ui.interact(place, tile.id.with("more"), Sense::click());
+    let title = note.path.title();
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("More: {title}")));
+    let visuals = ui.visuals();
+    let (fill, sign) = if button.hovered() || button.has_focus() {
+        let hovered = &visuals.widgets.hovered;
+        (hovered.bg_fill, hovered.fg_stroke.color)
+    } else {
+        // The dots can be seen on every picture.
+        (
+            visuals.window_fill.gamma_multiply(0.75),
+            visuals.text_color(),
+        )
+    };
+    ui.painter().circle_filled(place.center(), 14.0, fill);
+    icons::MORE.paint(ui, place.shrink(5.0), sign);
+    egui::Popup::menu(&button).show(|ui| tidying::note_menu(ui, &note.path, actions));
 }
 
 fn tile(
@@ -80,7 +108,9 @@ fn tile(
     size: Vec2,
     now: &ZonedDateTime,
 ) -> Response {
-    let (place, response) = ui.allocate_exact_size(size, Sense::click());
+    let (place, _) = ui.allocate_exact_size(size, Sense::hover());
+    // Named after the note, so an open menu never goes over to another one that takes this place.
+    let response = ui.interact(place, Id::unique(("note", &note.path)), Sense::click());
     response.widget_info(|| {
         let title = note.path.title();
         let label = match note.path.kind() {

@@ -9,11 +9,12 @@ use egui::{
 };
 use knowlify_core::path::{NoteKind, NotePath};
 
-use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem};
+use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem, TidyStep};
 use crate::claude::Claude;
 use crate::pen_case::Held;
 use crate::{
-    devices_page, folders, icons, look, monitor, page_menu, pen_card, pen_view, tiles, typing,
+    devices_page, folders, icons, look, monitor, page_menu, pen_card, pen_view, tidying, tiles,
+    typing,
 };
 
 const SEARCH_ID: &str = "search";
@@ -61,10 +62,16 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
                     pen_note(ui, app, path, note, &mut actions);
                 }
             }
-            (Some(_), None) => home(ui, app, &mut actions),
+            (Some(_), None) => match &app.bin {
+                Some(bin) => tidying::bin(ui, bin, &mut actions),
+                None => home(ui, app, &mut actions),
+            },
         });
     if let Some(new) = &app.new_note {
         new_note(ui.ctx(), new, &mut actions);
+    }
+    if let Some(asked) = &app.asked {
+        tidying::dialog(ui.ctx(), app, asked, &mut actions);
     }
     if let Some(path) = &app.confirm_close {
         close_dialog(ui.ctx(), path, &mut actions);
@@ -103,9 +110,13 @@ fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
             id == egui::Id::unique(SEARCH_ID)
                 || id == egui::Id::unique(NEW_NOTE_ID)
                 || devices_page::is_field(id)
+                || tidying::is_field(id)
                 || typing == Some(id)
         })
     });
+    if ctx.memory(|m| m.top_modal_layer().is_some()) {
+        return; // First the question must be answered.
+    }
     ctx.input_mut(|i| {
         if !in_other_field && (app.current.is_some() || app.pen.is_some()) {
             if i.consume_shortcut(&redo) || i.consume_shortcut(&ctrl(Key::Y)) {
@@ -175,23 +186,33 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
         }
     });
     ui.add_space(8.0);
-    let folder = app.folder.as_deref();
+    let is_bin = app.bin.is_some();
+    let folder = app.folder.as_deref().filter(|_| !is_bin);
     // Without the tree, this row stands for all folders.
     let is_inside = !app.is_side_open && folder.is_some();
-    for (icon, name, count, is_chosen, target) in [
+    let all = Action::ShowFolder(None);
+    let outermost = Action::ShowFolder(Some(String::new()));
+    for (icon, name, count, is_chosen, action) in [
         (
             icons::NOTES,
             "All notes",
             Some(app.all),
-            folder.is_none(),
+            !is_bin && folder.is_none(),
+            all,
+        ),
+        (
+            icons::BIN,
+            "Bin",
             None,
+            is_bin,
+            Action::Tidy(TidyStep::ShowBin),
         ),
         (
             icons::FOLDER,
             "Folders",
             None,
             folder == Some("") || is_inside,
-            Some(String::new()),
+            outermost,
         ),
     ] {
         let row = folders::Row {
@@ -201,7 +222,7 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
             is_chosen,
         };
         if row.show(ui).clicked() {
-            actions.push(Action::ShowFolder(target));
+            actions.push(action);
         }
     }
     // Without a state nothing can be remembered, as in the demo.
@@ -280,6 +301,7 @@ fn home(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
             if plain.on_hover_text(what).clicked() {
                 actions.push(Action::NewNote(NoteKind::Text));
             }
+            tidying::more(ui, app, actions);
             search(ui, app, actions);
         });
     });

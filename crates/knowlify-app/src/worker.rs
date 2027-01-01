@@ -14,10 +14,11 @@ use std::time::Duration;
 use knowlify_core::document::decode;
 use knowlify_core::index::{Index, Query};
 use knowlify_core::ink::{typed_text, Notebook};
-use knowlify_core::path::{NoteKind, NotePath};
+use knowlify_core::path::{FolderPath, NoteKind, NotePath};
 use knowlify_core::samsung::{self, Losses};
 use knowlify_core::vault::{
-    FileStamp, ReadError, SaveError, SavedPen, Scan, ScanItem, Vault, VaultError,
+    Deleted, FileStamp, MoveError, ReadError, SaveError, SavedPen, Scan, ScanItem, Vault,
+    VaultError,
 };
 
 use knowlify_core::settings;
@@ -91,12 +92,37 @@ pub enum Command {
     /// Remember in this folder for settings what is in the pen case. Answered like
     /// [`Command::RememberMonitor`].
     RememberPens(PathBuf, String),
+    /// Tidy up at this time (milliseconds since 1970).
+    Tidy(Tidy, i64),
+    /// Delete for good what has been in the bin for too long at this time.
+    CleanBin(i64),
+    /// Read which notes are in the bin.
+    ReadBin,
     /// Show the notes matching this search from now on.
     Search(String),
     /// Exchange notes with other devices, if the user wants that; keys and so on are in this settings folder.
     StartDevices(PathBuf),
     /// Something about the other devices.
     Devices(devices::Ask),
+}
+
+/// Something that tidies up. Never replaces a note.
+#[derive(Debug)]
+pub enum Tidy {
+    /// Give a note this other path.
+    Note(NotePath, NotePath),
+    /// Move a note into the bin.
+    Delete(NotePath),
+    /// Make a folder.
+    NewFolder(FolderPath),
+    /// Give a folder this other path.
+    Folder(FolderPath, FolderPath),
+    /// Move the notes in a folder into the bin and remove it.
+    DeleteFolder(FolderPath),
+    /// Put a note from the bin back.
+    Restore(Deleted),
+    /// Delete everything in the bin for good.
+    EmptyBin,
 }
 
 /// What the background thread reports.
@@ -110,12 +136,15 @@ pub enum Reply {
         search: String,
         /// The matches, best first.
         notes: Vec<Listed>,
-        /// The folders of all notes, also of those that do not match, with every note in or below
-        /// them.
+        /// All folders, also empty ones, with the number of all notes in or below them.
         folders: BTreeMap<String, usize>,
         /// How many notes there are.
         all: usize,
     },
+    /// Result of [`Command::Tidy`]; or what to tell the user.
+    Tidied(Tidy, Result<(), String>),
+    /// The notes in the bin, last deleted first. Sent again when it changed.
+    Bin(Result<Vec<Deleted>, String>),
     /// Result of [`Command::RememberMonitor`]; or the reason why it failed.
     Remembered(Result<(), String>),
     /// [`Command::Remember`] failed; the reason.
@@ -173,6 +202,7 @@ impl Worker {
                 vault,
                 index: Index::default(),
                 search: String::new(),
+                folders: Vec::new(),
                 scan: None,
                 scan_again: false,
                 devices: None,
@@ -184,9 +214,12 @@ impl Worker {
     }
 }
 
-/// Every folder with the number of notes in or below it.
-fn folders<'a>(notes: impl Iterator<Item = &'a NotePath>) -> BTreeMap<String, usize> {
-    let mut folders = BTreeMap::new();
+/// Every folder with the number of notes in or below it. `known` are those on disk, also empty ones.
+fn folders<'a>(
+    known: &[String],
+    notes: impl Iterator<Item = &'a NotePath>,
+) -> BTreeMap<String, usize> {
+    let mut folders: BTreeMap<String, usize> = known.iter().map(|f| (f.clone(), 0)).collect();
     for note in notes {
         let mut folder = note.folder();
         while !folder.is_empty() {
@@ -216,6 +249,8 @@ struct State {
     vault: Vault,
     index: Index,
     search: String,
+    /// The folders on disk, also empty ones.
+    folders: Vec<String>,
     scan: Option<Running>,
     /// A rescan was asked for while one was running.
     scan_again: bool,
@@ -353,6 +388,23 @@ impl State {
                 self.search = search;
                 self.send_found();
             }
+            Command::Tidy(tidy, now) => {
+                zone!("Tidy up");
+                let result = self.tidy(&tidy, now).map_err(|e| e.to_string());
+                self.tidied();
+                let is_bin = matches!(tidy, Tidy::Restore(_) | Tidy::EmptyBin);
+                (self.reply)(Reply::Tidied(tidy, result));
+                // Only now: the window must know a folder's new name when the old one is gone.
+                self.send_found();
+                if is_bin {
+                    self.send_bin();
+                }
+            }
+            Command::CleanBin(now) => {
+                // What cannot be deleted now stays for the next time.
+                let _ = self.vault.clean_bin(now);
+            }
+            Command::ReadBin => self.send_bin(),
             Command::StartDevices(settings) => {
                 let reply = self.reply.clone();
                 let report = move |state| reply(Reply::Devices(state));
@@ -363,6 +415,89 @@ impl State {
                     devices.handle(ask);
                 }
             }
+        }
+    }
+
+    fn send_bin(&self) {
+        let notes = self.vault.deleted_notes().map_err(|e| e.to_string());
+        (self.reply)(Reply::Bin(notes));
+    }
+
+    /// Changes files and index.
+    fn tidy(&mut self, tidy: &Tidy, now: i64) -> Result<(), MoveError> {
+        let below = |note: &NotePath, folder: &FolderPath| {
+            let rest = note.as_str().strip_prefix(folder.as_str());
+            let rest = rest.and_then(|rest| rest.strip_prefix('/'));
+            rest.map(str::to_owned)
+        };
+        match tidy {
+            Tidy::Note(from, to) => {
+                self.vault.rename_note(from, to)?;
+                self.index.retain(|note| note != from);
+                self.look_at(to);
+            }
+            Tidy::Delete(note) => {
+                self.vault.delete_note(note, now)?;
+                self.index.retain(|known| known != note);
+            }
+            Tidy::NewFolder(folder) => self.vault.create_folder(folder)?,
+            Tidy::Folder(from, to) => {
+                self.vault.rename_folder(from, to)?;
+                let inside = self.index.paths().filter_map(|note| below(note, from));
+                let new = inside.map(|rest| NotePath::existing(&format!("{to}/{rest}")));
+                let new: Vec<NotePath> = new.filter_map(Result::ok).collect();
+                self.index.retain(|note| below(note, from).is_none());
+                for note in new {
+                    self.look_at(&note);
+                }
+            }
+            Tidy::DeleteFolder(folder) => {
+                let gone = self.delete_folder(folder, now);
+                let vault = &self.vault;
+                self.index
+                    .retain(|note| below(note, folder).is_none() || !vault.is_gone(note));
+                gone?;
+            }
+            Tidy::Restore(note) => {
+                let back = self.vault.restore_note(note)?;
+                self.look_at(&back);
+            }
+            Tidy::EmptyBin => self.vault.empty_bin()?,
+        }
+        Ok(())
+    }
+
+    fn delete_folder(&self, folder: &FolderPath, now: i64) -> Result<(), MoveError> {
+        for kind in [NoteKind::Pen, NoteKind::Text] {
+            if self.vault.delete_folder(folder, kind, now)? {
+                return Ok(());
+            }
+        }
+        Err(MoveError::OtherFiles)
+    }
+
+    /// Reads a note that has just come to this place.
+    fn look_at(&mut self, note: &NotePath) {
+        let Ok((bytes, stamp)) = self.vault.read(note) else {
+            self.scan_again = true; // That lists it all the same.
+            return;
+        };
+        self.put(note, stamp, &bytes);
+        if let Some(scan) = &mut self.scan {
+            scan.seen.insert(note.clone());
+        }
+    }
+
+    /// Something has another place now.
+    fn tidied(&mut self) {
+        self.folders = self.vault.folders();
+        // A scan under way may still find things where they were.
+        self.scan_again |= self.scan.is_some();
+        if self.scan_again && self.scan.is_none() {
+            self.start_scan();
+        }
+        if let Some(devices) = &self.devices {
+            devices.note_changed();
         }
     }
 
@@ -432,7 +567,7 @@ impl State {
         (self.reply)(Reply::Found {
             search: self.search.clone(),
             notes: found.into_iter().map(listed).collect(),
-            folders: folders(self.index.paths()),
+            folders: folders(&self.folders, self.index.paths()),
             all: self.index.len(),
         });
     }
@@ -507,6 +642,7 @@ impl State {
                             .is_some_and(|rest| rest.starts_with('/'))
                 })
         });
+        self.folders = self.vault.folders();
         self.send_found();
         (self.reply)(Reply::Scanned(scan.unreadable));
         if self.scan_again {
@@ -567,7 +703,7 @@ mod tests {
     #[test]
     fn a_folder_counts_the_notes_below_it() {
         let notes = ["a.md", "S/b.md", "S/K/c.md"].map(note);
-        let counted = folders(notes.iter());
+        let counted = folders(&[], notes.iter());
         assert_eq!(counted, [("S".into(), 2), ("S/K".into(), 1)].into());
     }
 
