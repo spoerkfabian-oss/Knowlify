@@ -22,6 +22,7 @@ use trace_client::{frame_mark, zone};
 use crate::claude::{self, Claude};
 use crate::devices;
 use crate::folders;
+use crate::lasso::{Choice, LassoStep};
 use crate::monitor;
 use crate::own_folder;
 use crate::pen_case::{Drawing, PenCase};
@@ -77,6 +78,8 @@ pub enum Action {
     Draw(PenMove),
     /// Type text on the shown pen note.
     Type(TextStep),
+    /// Do something with what the lasso chose.
+    Lasso(LassoStep),
     /// Change this page of the shown pen note, or its paper.
     Page(Id, PageStep),
     /// Make a note of these characters of the shown one and put a link in their place.
@@ -251,6 +254,10 @@ pub struct App {
     are_pens_new: bool,
     /// What the pointer is doing on it.
     pub(crate) drawing: Option<Drawing>,
+    /// What the lasso chose on the shown pen note.
+    pub(crate) choice: Option<Choice>,
+    /// What was copied with the lasso, also from another note.
+    pub(crate) clip: Option<pens::Copied>,
     /// A page of it that the view should scroll to once.
     pub(crate) wanted_page: Cell<Option<Id>>,
     /// Its pictures. The view asks for those it draws.
@@ -324,6 +331,8 @@ impl App {
             pen_case: PenCase::default(),
             are_pens_new: false,
             drawing: None,
+            choice: None,
+            clip: None,
             wanted_page: Cell::default(),
             pictures: RefCell::default(),
             loading: None,
@@ -533,6 +542,7 @@ impl App {
             }
             Action::PickPen(case) => self.pick_pen(case, now),
             Action::Draw(what) => self.draw(what, now),
+            Action::Lasso(step) => self.lasso(step, now),
             Action::Type(step) => self.type_text(step, now),
             Action::Page(page, step) => self.change_page(&page, step, now),
             Action::Undo if self.pen.is_some() => self.step_pen(now, false),

@@ -1451,3 +1451,118 @@ fn a_text_on_a_page_is_moved_by_its_handle() {
     let note = &w.state().shown_pen().unwrap().note;
     assert_eq!((texts(note)[0].x, texts(note)[0].y), (after.0, after.1));
 }
+
+/// The first place of every stroke on the first page, and its colour.
+fn starts(w: &Window) -> Vec<([i32; 2], [u8; 4])> {
+    let note = &w.state().shown_pen().unwrap().note;
+    let start = |i: &knowlify_core::ink::Item| match &i.body {
+        knowlify_core::ink::Body::Stroke(s) => Some(([s.points[0].x, s.points[0].y], s.color)),
+        _ => None,
+    };
+    note.pages()[0].items().filter_map(start).collect()
+}
+
+fn chosen(w: &Window) -> usize {
+    w.state().choice.as_ref().map_or(0, |c| c.ids.len())
+}
+
+#[test]
+fn the_lasso_chooses_moves_and_changes_things() {
+    let (_dir, mut w) = drawn();
+    let first = starts(&w)[0];
+    click(&mut w, "Lasso");
+    let around = [
+        (180.0, 270.0),
+        (430.0, 270.0),
+        (430.0, 380.0),
+        (180.0, 380.0),
+    ];
+    drag(&mut w, &around);
+    assert_eq!(chosen(&w), 1);
+    // Inside of the frame it is moved, in one undo step. Evened out, the line reaches down to 312 only.
+    drag(&mut w, &[(300.0, 306.0), (320.0, 360.0), (350.0, 420.0)]);
+    let moved = starts(&w)[0];
+    assert!(
+        moved.0[0] > first.0[0] && moved.0[1] > first.0[1],
+        "{first:?} to {moved:?}"
+    );
+    click(&mut w, "Undo");
+    assert_eq!(starts(&w), [first]);
+    assert_eq!(chosen(&w), 1, "still chosen");
+    click(&mut w, "Quick colour 3");
+    assert_eq!(starts(&w)[0].1, [0xD3, 0x2F, 0x2F, 255]);
+    w.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    w.run_steps(2);
+    assert_eq!((starts(&w).len(), chosen(&w)), (2, 1), "the copy is chosen");
+    w.key_press(Key::Delete);
+    w.run_steps(2);
+    assert_eq!((starts(&w).len(), chosen(&w)), (1, 0));
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    w.run_steps(2);
+    assert_eq!(chosen(&w), 1);
+    w.key_press(Key::Escape);
+    w.run_steps(2);
+    assert_eq!(chosen(&w), 0);
+    // A click on the line is enough; beside everything it chooses nothing.
+    press(&mut w, 300.0, 312.0);
+    assert_eq!(chosen(&w), 1);
+    press(&mut w, 500.0, 560.0);
+    assert_eq!(chosen(&w), 0);
+    assert_eq!(starts(&w).len(), 1, "clicks leave no dots");
+}
+
+#[test]
+fn things_are_copied_into_another_note() {
+    let (_dir, mut w) = drawn();
+    click(&mut w, "Lasso");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    w.run_steps(2);
+    w.event(egui::Event::Copy);
+    w.run_steps(2);
+    click(&mut w, "Back");
+    click(&mut w, "New note");
+    w.state_mut()
+        .execute(Action::NewNoteName("Zwei".to_owned()), 0.0);
+    click(&mut w, "Create");
+    wait(&mut w, |app| app.pen == Some(note("Zwei.knowlify")));
+    assert_eq!((starts(&w).len(), chosen(&w)), (0, 0));
+    // What another program copied since is not ours.
+    w.event(egui::Event::Paste("something else".to_owned()));
+    w.run_steps(2);
+    assert_eq!(starts(&w).len(), 0);
+    w.event(egui::Event::Paste("[Knowlify drawing]".to_owned()));
+    w.run_steps(2);
+    assert_eq!((starts(&w).len(), chosen(&w)), (1, 1));
+    click(&mut w, "Paste");
+    assert_eq!(starts(&w).len(), 2);
+    w.event(egui::Event::Cut);
+    w.run_steps(2);
+    assert_eq!(starts(&w).len(), 1);
+}
+
+#[test]
+fn a_copy_at_the_lower_edge_stays_on_the_page() {
+    use knowlify_core::ink::{Background, Body, NewPage, Point, Stroke, Tool};
+    let (_dir, mut w) = drawn();
+    let places = [1_000, 9_000].map(|x| Point {
+        x,
+        y: 29_500,
+        ..Point::default()
+    });
+    let stroke = Stroke::new(Tool::Pen, [0, 0, 0, 255], 63, places.to_vec());
+    let page = NewPage {
+        width: 21_000,
+        height: Some(29_700),
+        background: Background::blank(),
+        items: vec![Body::Stroke(Arc::new(stroke))],
+    };
+    let note = Notebook::from_pages(vec![page], Default::default(), 0).unwrap();
+    let path = w.state().pen.clone().unwrap();
+    *w.state_mut().pens.get_mut(&path).unwrap().note = note;
+    click(&mut w, "Lasso");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    w.run_steps(2);
+    click(&mut w, "Duplicate");
+    let heights: Vec<i32> = starts(&w).iter().map(|s| s.0[1]).collect();
+    assert_eq!(heights, [29_500, 28_800]);
+}

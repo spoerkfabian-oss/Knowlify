@@ -13,8 +13,8 @@ use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem, TidyS
 use crate::claude::Claude;
 use crate::pen_case::Held;
 use crate::{
-    devices_page, folders, icons, look, monitor, page_menu, pen_card, pen_view, tidying, tiles,
-    typing,
+    devices_page, folders, icons, lasso, look, monitor, page_menu, pen_card, pen_view, tidying,
+    tiles, typing,
 };
 
 const SEARCH_ID: &str = "search";
@@ -422,6 +422,16 @@ fn pen_note(
                 ui.separator();
                 typing::tools(ui, open.typing.as_ref(), actions);
             }
+            if app.pen_case.held == Held::Lasso {
+                ui.separator();
+                let chosen = app.choice.as_ref().and_then(|choice| {
+                    let pages = open.note.pages();
+                    let page = pages.into_iter().find(|p| p.id == choice.page)?;
+                    Some((page, choice))
+                });
+                let copied = app.clip.as_ref().map(|clip| clip.text.as_str());
+                lasso::tools(ui, &app.pen_case, chosen, copied, page, dark, actions);
+            }
         });
     });
     if let Some(problem) = &open.problem {
@@ -433,6 +443,7 @@ fn pen_note(
         case: &app.pen_case,
         drawing: app.drawing.as_ref(),
         typing: open.typing.as_ref(),
+        choice: app.choice.as_ref(),
         wanted: app.wanted_page.take(),
         is_menu_open,
     };

@@ -34,6 +34,11 @@
 - 2026-12-26: Until 28 December only "Knowlify mit Samsung-Notes-Import" builds Knowlify, on
   `claude/keen-lamport-wwnzl5` (it holds everything from `claude/bold-franklin-ac2ko0` up to build-5). The other
   session's unsaved work on the tablet pages is given up; they are built anew here.
+- 2027-01-01: PC: the lasso (`lasso.rs`). Draw around things or click one; inside the frame they are moved, the full dot scales, the
+  ring turns (not text). Colours, duplicate, copy, paste (also into another note), delete; Ctrl+A/C/X/V/D, Del, Esc. Every change is
+  one undo step. Copying also gives other programs the chosen text, or `[Knowlify drawing]`: Ctrl+V takes our things only while that is
+  still the last thing copied. Known issue on the tablet: a copy made at the lower edge of a page with a fixed
+  height lands below it (`Lasso.kt`, `duplicate`); the PC puts it above. Unlike on the tablet a click also takes a stroke, because a mouse hits it easily.
 - 2027-01-01: PC: smoother pen lines. A mouse moved quickly leaves places far apart, which were joined by straight lines. Now
   they are joined by bends (`curve.rs`), only while drawing on the screen: the file keeps the places as they were. A line is evened
   out while it is drawn, so it does not jump any more when the pen is lifted.

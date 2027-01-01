@@ -5,12 +5,13 @@ use std::sync::Arc;
 use egui::emath::Rot2;
 use egui::{pos2, vec2, Color32, Galley, Pos2, Rect, Shape, Stroke as Line, Ui, Vec2};
 use knowlify_core::ink::{
-    Body, Id, Notebook, Page, Picture, Point, Stroke, TextBox, Tool, A4_WIDTH,
+    Body, Id, Notebook, Page, Picture, Point, Rubber, Stroke, TextBox, Tool, A4_WIDTH,
 };
 use knowlify_core::path::NotePath;
 
 use crate::app::{Action, PenMove, TextStep};
 use crate::curve::bent;
+use crate::lasso::{self, Choice, Grip, Pull};
 use crate::pen_case::{evened, Drawing, Held, PenCase};
 use crate::pictures::{self, Pictures};
 use crate::typing::{self, Typing};
@@ -24,6 +25,8 @@ const MAX_GAP: f32 = 0.3;
 /// Widths that differ less look the same, in points.
 const SAME_WIDTH: f32 = 0.1;
 const SAME_OPACITY: f32 = 0.02;
+/// How close to a stroke a click with the lasso chooses it, in points.
+const CLICK_RADIUS: f32 = 5.0;
 /// Gap between two pages.
 const GAP: f32 = 12.0;
 /// Space below the last line of an endless page, in 1/100 mm.
@@ -46,6 +49,8 @@ pub struct Hand<'a> {
     pub drawing: Option<&'a Drawing>,
     /// The text that is being typed.
     pub typing: Option<&'a Typing>,
+    /// What is chosen with the lasso.
+    pub choice: Option<&'a Choice>,
     /// A page to scroll to.
     pub wanted: Option<Id>,
     /// A menu was open when this frame began: a press beside it only closes it.
@@ -98,6 +103,59 @@ impl Sheet<'_> {
                 TextStep::Begin(page, None, [point.x, point.y])
             }
         }
+    }
+
+    /// What a click with the lasso chooses: a text, a stroke or a picture, whichever lies on top of that.
+    fn item_at(&self, ui: &Ui, at: Pos2) -> Option<Id> {
+        let point = self.point(at, 0);
+        let way = [point.x as f32, point.y as f32];
+        let rubber = Rubber {
+            from: way,
+            to: way,
+            radius: CLICK_RADIUS / self.scale,
+        };
+        let rank = |body: &Body| match body {
+            Body::Text(text) => {
+                let (place, letters) = self.text_place(ui, text);
+                let place = place.with_max_x(place.left() + letters.size().x);
+                place.contains(at).then_some(2)
+            }
+            Body::Stroke(stroke) => rubber.cut(stroke).map(|_| 1),
+            Body::Picture(p) if p.page.is_none() => {
+                let size = vec2(p.width as f32, p.height as f32) * self.scale;
+                let corner = self.place.min + vec2(p.x as f32, p.y as f32) * self.scale;
+                let place = Rect::from_min_size(corner, size);
+                let turn = Rot2::from_angle((p.angle as f32 / 100.0).to_radians());
+                let on_it = place.center() + turn.inverse() * (at - place.center());
+                place.contains(on_it).then_some(0)
+            }
+            _ => None,
+        };
+        let hits = self.page.items().filter_map(|i| Some((rank(&i.body)?, i)));
+        hits.max_by_key(|(rank, _)| *rank)
+            .map(|(_, i)| i.id.clone())
+    }
+
+    /// What a press with the lasso means.
+    fn lasso_at(&self, ui: &Ui, at: Pos2, choice: Option<&Choice>) -> PenMove {
+        let point = self.point(at, 0);
+        let framed = choice.and_then(|c| Some((c, lasso::frame(ui, self.page, c)?)));
+        let grip = framed.and_then(|(choice, frame)| {
+            let grip = lasso::grip_at(at, frame, self.place.min, self.scale)?;
+            Some((choice.clone(), grip, frame.0))
+        });
+        let Some((choice, grip, frame)) = grip else {
+            return PenMove::Loop(self.page.id.clone(), point, self.item_at(ui, at));
+        };
+        let size = self.place.size() / self.scale;
+        PenMove::Grab(Pull {
+            choice,
+            grip,
+            frame,
+            page_size: [size.x as i32, size.y as i32],
+            from: [point.x, point.y],
+            to: [point.x, point.y],
+        })
     }
 
     /// The place on the page, or the closest one on it.
@@ -177,6 +235,9 @@ pub fn show(
                 }
                 if top <= middle {
                     in_view = Some(page.id.clone());
+                    let y = (middle - top).min(size.y) / scale;
+                    let place = [page.width as i32 / 2, y as i32];
+                    lasso::remember_middle(ui, page.id.clone(), place);
                 }
                 if hand.wanted.as_ref() == Some(&page.id) {
                     let start = Rect::from_min_size(corner + vec2(0.0, top), vec2(width, 1.0));
@@ -215,6 +276,25 @@ pub fn show(
         });
 }
 
+/// Shows what a press with the lasso would do.
+fn lasso_cursor(
+    ui: &Ui,
+    sheet: Option<&Sheet>,
+    at: Pos2,
+    choice: Option<&Choice>,
+) -> egui::CursorIcon {
+    let grip = sheet.zip(choice).and_then(|(sheet, choice)| {
+        let frame = lasso::frame(ui, sheet.page, choice)?;
+        lasso::grip_at(at, frame, sheet.place.min, sheet.scale)
+    });
+    match grip {
+        Some(Grip::Move) => egui::CursorIcon::Move,
+        Some(Grip::Scale) => egui::CursorIcon::ResizeNwSe,
+        Some(Grip::Turn) => egui::CursorIcon::Grab,
+        None => egui::CursorIcon::Crosshair,
+    }
+}
+
 /// Tells what the pointer did on the pages since the last frame. Returns the page it pressed on.
 fn follow(
     ui: &Ui,
@@ -229,6 +309,7 @@ fn follow(
     if let Some(at) = canvas.hover_pos().filter(|at| under(*at).is_some()) {
         ui.ctx().set_cursor_icon(match hand.case.held {
             Held::Text => egui::CursorIcon::Text,
+            Held::Lasso => lasso_cursor(ui, under(at), at, hand.choice),
             _ => egui::CursorIcon::Crosshair,
         });
         if let (Held::Eraser, Some(sheet)) = (hand.case.held, sheets.first()) {
@@ -239,10 +320,7 @@ fn follow(
     }
     // A stroke stays on its page, the eraser goes where it is moved.
     let mut is_down = hand.drawing.is_some();
-    let mut bound: Option<Id> = match hand.drawing {
-        Some(Drawing::Ink { page, .. }) => Some(page.clone()),
-        _ => None,
-    };
+    let mut bound: Option<Id> = hand.drawing.and_then(Drawing::page).cloned();
     // The touch right before a pointer event is the one that moved the pointer; others are e.g. the palm.
     let mut touch: Option<(Pos2, Option<f32>, egui::TouchPhase)> = None;
     let pressure = |touch: Option<(Pos2, Option<f32>, egui::TouchPhase)>, at: Pos2| {
@@ -252,7 +330,9 @@ fn follow(
     let mut touched = None;
     let mut closes_menu = false;
     let mut clicked = None;
-    let mut tell = |what| actions.push(Action::Draw(what));
+    // Measuring text needs the window, which `input` holds.
+    let mut lassoed: Option<(usize, &Sheet, Pos2)> = None;
+    let mut moves = Vec::new();
     ui.input(|input| {
         for event in &input.events {
             match event {
@@ -267,7 +347,7 @@ fn follow(
                     if is_down && matches!(touch, Some((.., egui::TouchPhase::Cancel))) =>
                 {
                     is_down = false;
-                    tell(PenMove::Cancel);
+                    moves.push(PenMove::Cancel);
                 }
                 egui::Event::PointerButton {
                     pos,
@@ -291,8 +371,12 @@ fn follow(
                     }
                     is_down = true;
                     bound = (hand.case.held != Held::Eraser).then(|| sheet.page.id.clone());
+                    if hand.case.held == Held::Lasso {
+                        lassoed = Some((moves.len(), sheet, *pos));
+                        continue;
+                    }
                     let point = sheet.point(*pos, pressure(touch, *pos));
-                    tell(PenMove::Down(sheet.page.id.clone(), point));
+                    moves.push(PenMove::Down(sheet.page.id.clone(), point));
                 }
                 egui::Event::PointerMoved(at) if is_down => {
                     let sheet = match &bound {
@@ -301,7 +385,7 @@ fn follow(
                     };
                     if let Some(sheet) = sheet {
                         let point = sheet.point(*at, pressure(touch, *at));
-                        tell(PenMove::On(sheet.page.id.clone(), point));
+                        moves.push(PenMove::On(sheet.page.id.clone(), point));
                     }
                 }
                 egui::Event::PointerButton {
@@ -310,16 +394,20 @@ fn follow(
                     ..
                 } if is_down => {
                     is_down = false;
-                    tell(PenMove::Up);
+                    moves.push(PenMove::Up);
                 }
                 _ => {}
             }
         }
         // The window lost the pointer without a word, e.g. because another one came to the front.
         if is_down && !input.pointer.primary_down() {
-            tell(PenMove::Up);
+            moves.push(PenMove::Up);
         }
     });
+    if let Some((index, sheet, at)) = lassoed {
+        moves.insert(index, sheet.lasso_at(ui, at, hand.choice));
+    }
+    actions.extend(moves.into_iter().map(Action::Draw));
     if let Some((sheet, at)) = clicked {
         actions.push(Action::Type(sheet.type_at(ui, at, hand.typing)));
     }
@@ -390,8 +478,15 @@ fn draw_page(
     hand: &Hand,
     get: impl FnMut(&str, Option<u32>) -> pictures::Picture,
 ) {
-    draw_ground(ui, page, place, scale, get);
     let drawing = hand.drawing;
+    let pull = match drawing {
+        Some(Drawing::Pull(pull)) if pull.choice.page == page.id => pull.movement().zip(Some(pull)),
+        _ => None,
+    };
+    let moved = pull.map(|(by, pull)| page.with_moved(&pull.choice.ids, &by));
+    let unmoved = page;
+    let page = moved.as_ref().unwrap_or(page);
+    draw_ground(ui, page, place, scale, get);
     let dark = is_dark(page, ui.visuals().dark_mode);
     let painter = ui.painter_at(place.intersect(ui.clip_rect()));
     let visible = painter.clip_rect();
@@ -419,6 +514,18 @@ fn draw_page(
     }
     let typed = hand.typing.and_then(|t| t.item.as_ref());
     draw_texts(ui, page, place, scale, typed);
+    let color = ui.visuals().hyperlink_color;
+    if let Some(Drawing::Loop { page: on, way, .. }) = drawing {
+        if *on == page.id {
+            let way = way.iter().map(|[x, y]| place.min + vec2(*x, *y) * scale);
+            lasso::draw_loop(&painter, &way.collect::<Vec<_>>(), color);
+        }
+    }
+    let frame = hand.choice.and_then(|c| lasso::frame(ui, unmoved, c));
+    if let Some(frame) = frame {
+        let by = pull.map(|(by, _)| by);
+        lasso::draw_frame(&painter, frame, by, (place.min, scale), color);
+    }
 }
 
 /// Draws what is below the strokes of `page` into `place`, `scale` points per 1/100 mm. `get` finds the

@@ -25,12 +25,16 @@ icons! {
     BIN = "bin";
     /// A speech bubble.
     CHAT = "chat";
+    /// Two sheets of paper.
+    COPY = "copy";
     /// A cross.
     CLOSE = "close";
     /// A screen and a phone.
     DEVICES = "devices";
     /// A small arrow down.
     DOWN = "down";
+    /// Two sheets and a plus.
+    DUPLICATE = "duplicate";
     /// A pencil.
     EDIT = "edit";
     /// An eraser.
@@ -43,6 +47,8 @@ icons! {
     HOME = "home";
     /// An arrow into a box.
     IMPORT = "import";
+    /// A loop of rope.
+    LASSO = "lasso";
     /// A marker.
     MARKER = "marker";
     /// Three lines.
@@ -57,6 +63,8 @@ icons! {
     OPEN = "open";
     /// A sheet of paper.
     PAGE = "page";
+    /// A clipboard.
+    PASTE = "paste";
     /// The tip of a pen.
     PEN = "pen";
     /// A cross of two upright lines.

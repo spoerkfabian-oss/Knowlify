@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::edit::{is_in_loop, points_in_loop, Place, Transform};
 use super::file::{InkError, Media};
-use super::model::{Body, Extra, Id, Item};
+use super::model::{Body, Extra, Id, Item, Page};
 use super::notebook::{Changed, Notebook};
 
 /// Things copied from a page, with the pictures they need. Independent of the note they came from.
@@ -36,6 +36,18 @@ fn is_taken(item: &Item, way: &[Place]) -> bool {
     }
 }
 
+impl Page {
+    /// The page as it looks while the items `ids` are moved by `by`.
+    pub fn with_moved(&self, ids: &[Id], by: &Transform) -> Page {
+        let ids: HashSet<&Id> = ids.iter().collect();
+        let mut page = self.clone();
+        for item in page.items.iter_mut().filter(|i| ids.contains(&i.id)) {
+            item.body = by.apply(&item.body);
+        }
+        page
+    }
+}
+
 impl Notebook {
     fn chosen<'a>(&'a self, page: &Id, ids: &[Id]) -> impl Iterator<Item = &'a Item> {
         let ids: HashSet<Id> = ids.iter().cloned().collect();
@@ -60,7 +72,12 @@ impl Notebook {
         new: impl Fn(&Body) -> Vec<Body>,
     ) -> Result<Option<Changed>, InkError> {
         let items = self.chosen(page, ids);
-        let replace = items.map(|i| (i.id.clone(), new(&i.body))).collect();
+        let changed = items.filter_map(|i| {
+            let bodies = new(&i.body);
+            // What stays as it is must not count as newer than a change on another device.
+            (bodies != std::slice::from_ref(&i.body)).then(|| (i.id.clone(), bodies))
+        });
+        let replace = changed.collect();
         self.change(page, replace, Vec::new(), 0)
     }
 
@@ -192,9 +209,19 @@ mod tests {
     fn everything_is_changed_together() {
         let (mut n, page, ids) = note();
         let before = bodies(&n);
+        assert_eq!(n.recolor(&page, &ids[3..], [7, 8, 9]).unwrap(), None);
         n.recolor(&page, &ids, [7, 8, 9]).unwrap();
+        let revisions: Vec<_> = n.pages()[0].items().map(|i| i.rev).collect();
+        assert_eq!(revisions, [1, 2, 2, 1], "pictures have no colour");
         let by = Transform([2.0, 0.0, 10.0, 0.0, 2.0, 20.0]);
+        let preview = n.pages()[0].with_moved(&ids[1..], &by);
         n.transform(&page, &ids[1..], &by).unwrap();
+        let shown: Vec<Body> = preview.items().map(|i| i.body.clone()).collect();
+        assert_eq!(
+            shown,
+            bodies(&n),
+            "what is shown while moving is what comes out"
+        );
         let now = bodies(&n);
         let (Body::Stroke(s), Body::Text(t), Body::Picture(p)) = (&now[1], &now[2], &now[3]) else {
             panic!("{now:?}");

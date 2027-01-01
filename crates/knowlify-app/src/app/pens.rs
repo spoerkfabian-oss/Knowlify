@@ -1,11 +1,13 @@
 //! Open pen notes: writing on them and saving them.
 
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use knowlify_core::ink::{Background, Body, Id, Point};
+use knowlify_core::ink::{Background, Body, Changed, Clip, Id, InkError, Point, Transform};
 use knowlify_core::vault::SavedPen;
 
 use super::*;
+use crate::lasso::{self, Frame, Pull};
 use crate::pen_case::Held;
 use crate::typing::Typing;
 
@@ -27,6 +29,9 @@ pub struct OpenPen {
     pub problem: Option<String>,
     last_edit: f64,
 }
+
+/// Duplicates are put this far down and to the right, in 1/100 mm.
+const COPY_SHIFT: f32 = 700.0;
 
 impl OpenPen {
     fn new(note: Box<Notebook>, base: Arc<[u8]>) -> Self {
@@ -95,12 +100,24 @@ impl OpenPen {
 pub enum PenMove {
     /// It touches the page.
     Down(Id, Point),
+    /// The lasso touches the page; a click chooses this.
+    Loop(Id, Point, Option<Id>),
+    /// The lasso takes hold of the chosen things.
+    Grab(Pull),
     /// It is somewhere else on a page.
     On(Id, Point),
     /// It was lifted.
     Up,
     /// It was taken away; what it did does not count.
     Cancel,
+}
+
+/// Things copied with the lasso.
+pub struct Copied {
+    clip: Clip,
+    frame: Frame,
+    /// What other programs got.
+    pub text: String,
 }
 
 /// What can be done with typed text.
@@ -166,6 +183,16 @@ impl App {
                 open.end_typing();
                 self.drawing = self.pen_case.start(page, point, &open.note, now);
             }
+            PenMove::Loop(page, point, hit) => {
+                open.end_typing();
+                self.drawing = Some(Drawing::Loop {
+                    page,
+                    way: vec![[point.x as f32, point.y as f32]],
+                    hit,
+                    before: self.choice.take(),
+                });
+            }
+            PenMove::Grab(pull) => self.drawing = Some(Drawing::Pull(pull)),
             PenMove::On(page, point) => {
                 if let Some(drawing) = &mut self.drawing {
                     drawing.go_on(page, point, &open.note, now);
@@ -173,13 +200,20 @@ impl App {
             }
             PenMove::Up => {
                 let done = self.drawing.take();
+                if let Some(choice) = done.as_ref().and_then(|d| d.chosen(&open.note)) {
+                    self.choice = Some(choice).filter(|c| !c.ids.is_empty());
+                }
                 match done.map(|d| d.finish(&mut open.note, milliseconds())) {
                     Some(Ok(true)) => open.edited(now),
                     Some(Ok(false)) | None => {}
                     Some(Err(e)) => self.notice = Some(format!("This was not written: {e}")),
                 }
             }
-            PenMove::Cancel => self.drawing = None,
+            PenMove::Cancel => {
+                if let Some(Drawing::Loop { before, .. }) = self.drawing.take() {
+                    self.choice = before;
+                }
+            }
         }
     }
 
@@ -201,10 +235,111 @@ impl App {
         None
     }
 
+    /// Does something with what the lasso chose.
+    pub(super) fn lasso(&mut self, step: LassoStep, now: f64) {
+        self.drawing = None;
+        let Some(open) = self.pen.as_ref().and_then(|p| self.pens.get_mut(p)) else {
+            return;
+        };
+        let note = &mut open.note;
+        let choice = self.choice.clone();
+        let changed = match (step, choice) {
+            (LassoStep::Nothing, _) => {
+                self.choice = None;
+                return;
+            }
+            (LassoStep::All(page), _) => {
+                let pages = note.pages();
+                let items = pages.iter().filter(|p| p.id == page);
+                let items = items.flat_map(|p| p.items()).filter(|i| match &i.body {
+                    Body::Stroke(_) | Body::Text(_) => true,
+                    Body::Picture(p) => p.page.is_none(),
+                    Body::Erased(_) | Body::Unknown(_) => false,
+                });
+                let ids: Vec<Id> = items.map(|i| i.id.clone()).collect();
+                self.choice = (!ids.is_empty()).then_some(Choice { page, ids });
+                return;
+            }
+            (LassoStep::Paste(page, [x, y]), _) => {
+                let Some(copied) = &self.clip else { return };
+                let [left, top, right, bottom] = copied.frame.map(|v| v as f32);
+                let by = [
+                    x as f32 - (left + right) / 2.0,
+                    y as f32 - (top + bottom) / 2.0,
+                ];
+                // Something tall still begins on the page.
+                let by = lasso::shift([by[0], by[1].max(-top)]);
+                Self::put(note, &copied.clip, page, &by, &mut self.choice)
+            }
+            (_, None) => return,
+            (LassoStep::Color(color), Some(c)) => note.recolor(&c.page, &c.ids, color),
+            (LassoStep::Delete, Some(c)) => {
+                self.choice = None;
+                note.erase(&c.page, &c.ids)
+            }
+            (LassoStep::Duplicate([_, _, right, bottom]), Some(c)) => {
+                let pages = note.pages();
+                let Some(page) = pages.iter().find(|p| p.id == c.page) else {
+                    return;
+                };
+                let free = (page.width as f32 - right as f32).clamp(0.0, COPY_SHIFT);
+                // At the lower edge the copy goes up: below it, nobody could reach it.
+                let lowest = page.height.map_or(f32::INFINITY, |h| h as f32);
+                let is_low = bottom as f32 + COPY_SHIFT > lowest;
+                let down = if is_low { -COPY_SHIFT } else { COPY_SHIFT };
+                let by = lasso::shift([free, down]);
+                let clip = note.copy(&c.page, &c.ids);
+                Self::put(note, &clip, c.page, &by, &mut self.choice)
+            }
+            (LassoStep::Copy(frame), Some(c)) => {
+                let pages = note.pages();
+                let Some(page) = pages.iter().find(|p| p.id == c.page) else {
+                    return;
+                };
+                let text = lasso::text_to_copy(page, &c.ids);
+                self.ctx.copy_text(text.clone());
+                let clip = note.copy(&c.page, &c.ids);
+                self.clip = Some(Copied { clip, frame, text });
+                return;
+            }
+        };
+        match changed {
+            Ok(Some(_)) => open.edited(now),
+            Ok(None) => {}
+            Err(e) => self.notice = Some(format!("This was not changed: {e}")),
+        }
+    }
+
+    /// Puts copied things on `page` and chooses them.
+    fn put(
+        note: &mut Notebook,
+        clip: &Clip,
+        page: Id,
+        by: &Transform,
+        choice: &mut Option<Choice>,
+    ) -> Result<Option<Changed>, InkError> {
+        let ids = |note: &Notebook| -> Vec<Id> {
+            let pages = note.pages();
+            let page = pages.iter().filter(|p| p.id == page);
+            page.flat_map(|p| p.items().map(|i| i.id.clone())).collect()
+        };
+        let before: HashSet<Id> = ids(note).into_iter().collect();
+        let changed = note.paste(&page, clip, by, milliseconds())?;
+        if changed.is_some() {
+            let new = ids(note).into_iter().filter(|id| !before.contains(id));
+            let ids = new.collect();
+            *choice = Some(Choice { page, ids });
+        }
+        Ok(changed)
+    }
+
     /// Takes something else into the hand. While typing, colour and size are those of the text.
     pub(super) fn pick_pen(&mut self, case: PenCase, now: f64) {
         let old = std::mem::replace(&mut self.pen_case, case);
         self.are_pens_new |= old.to_string() != self.pen_case.to_string();
+        if case.held != Held::Lasso {
+            self.choice = None;
+        }
         let Some(open) = self.shown_pen_mut() else {
             return;
         };
@@ -350,6 +485,7 @@ impl App {
             return;
         }
         self.drawing = None;
+        self.choice = None;
         if let Some(open) = self.shown_pen_mut() {
             open.end_typing();
         }

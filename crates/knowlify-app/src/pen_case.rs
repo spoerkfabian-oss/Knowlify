@@ -9,6 +9,8 @@ use knowlify_core::ink::{
     clean_shape, Body, Id, Nib, Notebook, Place, Point, Rubber, Stroke, Tool,
 };
 
+use crate::lasso::{Choice, Pull};
+
 /// The widths to choose from, as on the tablet.
 pub const WIDTHS: RangeInclusive<u32> = 1..=100;
 /// The usual one.
@@ -29,6 +31,8 @@ const SMOOTHINGS: usize = 2;
 const HOLD: f64 = 0.6;
 /// How far a pen held still may move, in 1/100 mm.
 const TREMBLE: i32 = 80;
+/// A loop that stays this close to its start is only a click, in 1/100 mm.
+const CLICK: f32 = 150.0;
 
 /// What the pointer does on the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +45,8 @@ pub enum Held {
     Eraser,
     /// Types text where it clicks.
     Text,
+    /// Chooses things.
+    Lasso,
 }
 
 /// How large typed letters are.
@@ -214,7 +220,7 @@ impl PenCase {
             Held::Pen => Some(self.pen.color),
             Held::Marker => Some(self.marker.color),
             Held::Text => Some(self.text.color),
-            Held::Eraser => None,
+            Held::Eraser | Held::Lasso => None,
         }
     }
 
@@ -224,7 +230,7 @@ impl PenCase {
             Held::Pen => self.pen.color = color,
             Held::Marker => self.marker.color = color,
             Held::Text => self.text.color = color,
-            Held::Eraser => {}
+            Held::Eraser | Held::Lasso => {}
         }
     }
 
@@ -234,7 +240,7 @@ impl PenCase {
             Held::Pen => Some(&mut self.pen.width),
             Held::Marker => Some(&mut self.marker.width),
             Held::Eraser => Some(&mut self.eraser),
-            Held::Text => None,
+            Held::Text | Held::Lasso => None,
         }
     }
 
@@ -265,7 +271,7 @@ impl PenCase {
             }
         };
         Some(match self.held {
-            Held::Text => return None,
+            Held::Text | Held::Lasso => return None,
             Held::Pen if nib == Nib::Calligraphy => {
                 ink(Tool::Pen, self.pen, CALLIGRAPHY_WIDTH, 255)
             }
@@ -315,6 +321,19 @@ pub enum Drawing {
         /// What is left of the strokes it touched, for each page.
         left: HashMap<Id, HashMap<Id, Vec<Stroke>>>,
     },
+    /// The lasso's loop.
+    Loop {
+        /// Its page.
+        page: Id,
+        /// As far as it is drawn.
+        way: Vec<Place>,
+        /// What a click without a loop chooses.
+        hit: Option<Id>,
+        /// What was chosen before.
+        before: Option<Choice>,
+    },
+    /// Chosen things are moved, scaled or turned.
+    Pull(Pull),
 }
 
 impl Drawing {
@@ -360,6 +379,8 @@ impl Drawing {
                 rub(note, &page, way, (*exact, *only_marker), left);
                 *last = Some((page, to));
             }
+            Drawing::Loop { way, .. } => way.push([point.x as f32, point.y as f32]),
+            Drawing::Pull(pull) => pull.to = [point.x, point.y],
         }
     }
 
@@ -367,7 +388,7 @@ impl Drawing {
     pub fn hold(&self, now: f64) -> Option<f64> {
         match self {
             Drawing::Ink { resting, .. } => resting.map(|(_, since)| since + HOLD - now),
-            Drawing::Rubber { .. } => None,
+            Drawing::Rubber { .. } | Drawing::Loop { .. } | Drawing::Pull(_) => None,
         }
     }
 
@@ -396,10 +417,35 @@ impl Drawing {
         Ok(Some(self))
     }
 
+    /// The page it stays on; `None` = it goes where it is moved.
+    pub fn page(&self) -> Option<&Id> {
+        match self {
+            Drawing::Ink { page, .. } | Drawing::Loop { page, .. } => Some(page),
+            Drawing::Pull(pull) => Some(&pull.choice.page),
+            Drawing::Rubber { .. } => None,
+        }
+    }
+
+    /// What the finished loop takes; `None` = it is no loop.
+    pub fn chosen(&self, note: &Notebook) -> Option<Choice> {
+        let Drawing::Loop { page, way, hit, .. } = self else {
+            return None;
+        };
+        let start = way.first()?;
+        let is_far = |at: &Place| (0..2).any(|i| (at[i] - start[i]).abs() > CLICK);
+        let ids = if way.iter().any(is_far) {
+            note.items_in(page, way)
+        } else {
+            hit.iter().cloned().collect()
+        };
+        let page = page.clone();
+        Some(Choice { page, ids })
+    }
+
     /// What is left of the stroke `item`; `None` = all of it.
     pub fn left_of(&self, page: &Id, item: &Id) -> Option<&[Stroke]> {
         match self {
-            Drawing::Ink { .. } => None,
+            Drawing::Ink { .. } | Drawing::Loop { .. } | Drawing::Pull(_) => None,
             Drawing::Rubber { left, .. } => Some(left.get(page)?.get(item)?),
         }
     }
@@ -423,6 +469,15 @@ impl Drawing {
                     changed |= done.map_err(|e| e.to_string())?.is_some();
                 }
                 Ok(changed)
+            }
+            Drawing::Loop { .. } => Ok(false),
+            Drawing::Pull(pull) => {
+                let Some(by) = pull.movement() else {
+                    return Ok(false);
+                };
+                let Choice { page, ids } = &pull.choice;
+                let done = note.transform(page, ids, &by);
+                Ok(done.map_err(|e| e.to_string())?.is_some())
             }
         }
     }

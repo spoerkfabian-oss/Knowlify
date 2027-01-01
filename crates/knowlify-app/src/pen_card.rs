@@ -12,7 +12,7 @@ use crate::pen_case::{Held, PenCase, Size, WIDTHS};
 use crate::pen_view::ink_on_paper;
 
 /// Width of a card.
-const WIDTH: f32 = 292.0;
+pub const WIDTH: f32 = 292.0;
 
 const STEEL: Color32 = Color32::from_rgb(154, 154, 160);
 const GRIP: Color32 = Color32::from_rgb(110, 110, 116);
@@ -84,6 +84,7 @@ pub fn toolbar(
         ("Marker", icons::MARKER, Held::Marker),
         ("Eraser", icons::ERASER, Held::Eraser),
         ("Text", icons::TEXT, Held::Text),
+        ("Lasso", icons::LASSO, Held::Lasso),
     ] {
         let is_held = case.held == held;
         let button = icon.button(name).selected(is_held);
@@ -92,7 +93,7 @@ pub fn toolbar(
             new.held = held;
             is_picked = true;
         }
-        if is_held {
+        if is_held && held != Held::Lasso {
             button = button.on_hover_text(format!("{name}: click again for more"));
             card(&button, button.clicked()).show(|ui| {
                 ui.set_width(WIDTH);
@@ -101,13 +102,14 @@ pub fn toolbar(
                     Held::Pen | Held::Marker => pen_card(ui, &mut new, dark),
                     Held::Eraser => eraser_card(ui, &mut new, page, actions),
                     Held::Text => text_card(ui, &mut new, dark),
+                    Held::Lasso => {}
                 }
             });
         } else {
             button.on_hover_text(name);
         }
     }
-    if new.held != Held::Eraser {
+    if !matches!(new.held, Held::Eraser | Held::Lasso) {
         ui.separator();
         is_picked |= quick_colors(ui, &mut new, dark);
     }
@@ -118,7 +120,7 @@ pub fn toolbar(
 }
 
 /// A box below `button`. It stays open while things in it are tried out.
-fn card(button: &Response, toggle: bool) -> Popup<'static> {
+pub fn card(button: &Response, toggle: bool) -> Popup<'static> {
     Popup::from_response(button)
         .open_memory(toggle.then_some(SetOpenCommand::Toggle))
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -130,7 +132,8 @@ fn card(button: &Response, toggle: bool) -> Popup<'static> {
         )
 }
 
-fn head(ui: &mut Ui, name: &str) {
+/// The name of a card, and a button that closes it.
+pub fn head(ui: &mut Ui, name: &str) {
     ui.horizontal(|ui| {
         ui.strong(name);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -164,7 +167,7 @@ fn pen_card(ui: &mut Ui, case: &mut PenCase, dark: bool) {
     ui.checkbox(&mut case.is_straight, "Straight lines")
         .on_hover_text("Every line goes straight from its beginning to its end");
     ui.separator();
-    if let Some(color) = palette(ui, [r, g, b], dark) {
+    if let Some(color) = palette(ui, Some([r, g, b]), dark) {
         case.set_color(color);
     }
 }
@@ -198,7 +201,7 @@ fn text_card(ui: &mut Ui, case: &mut PenCase, dark: bool) {
         }
     });
     ui.separator();
-    if let Some(color) = palette(ui, case.text.color, dark) {
+    if let Some(color) = palette(ui, Some(case.text.color), dark) {
         case.text.color = color;
     }
 }
@@ -225,7 +228,7 @@ fn width_row(ui: &mut Ui, case: &mut PenCase) {
 }
 
 /// All colours, and any other; returns the one that was clicked.
-fn palette(ui: &mut Ui, chosen: [u8; 3], dark: bool) -> Option<[u8; 3]> {
+pub fn palette(ui: &mut Ui, chosen: Option<[u8; 3]>, dark: bool) -> Option<[u8; 3]> {
     let mut new = None;
     for row in COLORS {
         ui.horizontal(|ui| {
@@ -233,14 +236,16 @@ fn palette(ui: &mut Ui, chosen: [u8; 3], dark: bool) -> Option<[u8; 3]> {
             let free = WIDTH - row.len() as f32 * ui.spacing().interact_size.y;
             ui.spacing_mut().item_spacing.x = (free / gaps).max(0.0);
             for (name, color) in row {
-                if swatch(ui, name, color, chosen == color, dark).clicked() {
+                if swatch(ui, name, color, chosen == Some(color), dark).clicked() {
                     new = Some(color);
                 }
             }
         });
     }
+    let Some([r, g, b]) = chosen else {
+        return new; // Trying out colours would change the chosen things many times.
+    };
     ui.collapsing("Another colour", |ui| {
-        let [r, g, b] = chosen;
         let mut own = Color32::from_rgb(r, g, b);
         let only_opaque = egui::color_picker::Alpha::Opaque;
         if egui::color_picker::color_picker_color32(ui, &mut own, only_opaque) {
@@ -266,7 +271,7 @@ fn quick_colors(ui: &mut Ui, case: &mut PenCase, dark: bool) -> bool {
         card(&button, button.clicked() && is_chosen).show(|ui| {
             ui.set_width(WIDTH);
             head(ui, &name);
-            if let Some(color) = palette(ui, color, dark) {
+            if let Some(color) = palette(ui, Some(color), dark) {
                 case.quick[index] = color;
                 case.set_color(color);
             }

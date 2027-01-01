@@ -39,6 +39,7 @@ crates/
    ├─ previews.rs   # reads the beginning of each note for its tile, on a thread of its own
    ├─ pen_view.rs   # shows a pen note and follows the pointer on it
    ├─ curve.rs      # bends between the places of a stroke, for the screen only
+   ├─ lasso.rs      # choosing things on a page: frame, handles, tools and keys
    ├─ page_menu.rs  # pages and paper of a pen note
    ├─ typing.rs     # typing text on a page, check lists
    ├─ pen_case.rs   # tools for writing, and the line being drawn

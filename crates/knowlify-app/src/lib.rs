@@ -8,6 +8,7 @@ pub mod devices;
 mod devices_page;
 mod folders;
 mod icons;
+pub mod lasso;
 pub mod look;
 pub mod monitor;
 pub mod own_folder;

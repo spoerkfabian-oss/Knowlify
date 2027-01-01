@@ -180,6 +180,12 @@ impl Transform {
         (a * x + b * y + c, d * x + e * y + f)
     }
 
+    /// Where it takes the place `at`.
+    pub fn place(&self, [x, y]: Place) -> Place {
+        let (x, y) = self.point(x.into(), y.into());
+        [x as f32, y as f32]
+    }
+
     /// How much bigger things get.
     fn scale(&self) -> f64 {
         let [a, b, _, d, e, _] = self.0.map(f64::from);
