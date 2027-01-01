@@ -1,27 +1,20 @@
 //! What is in the hand while writing on a pen note, and the line that is being drawn.
 
 use std::collections::HashMap;
+use std::fmt;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use egui::{Color32, Ui};
 use knowlify_core::ink::{
     clean_shape, Body, Id, Nib, Notebook, Place, Point, Rubber, Stroke, Tool,
 };
 
-use crate::app::Action;
-use crate::icons;
-use crate::pen_view::ink_on_paper;
+/// The widths to choose from, as on the tablet.
+pub const WIDTHS: RangeInclusive<u32> = 1..=100;
+/// The usual one.
+const USUAL_WIDTH: u32 = 30;
 
-/// The colours everyone has, as on the tablet.
-const COLORS: [(&str, [u8; 3]); 5] = [
-    ("Black", [0, 0, 0]),
-    ("Blue", [0x1E, 0x5B, 0xD0]),
-    ("Red", [0xD3, 0x2F, 0x2F]),
-    ("Green", [0x2E, 0x7D, 0x32]),
-    ("Yellow", [0xFF, 0xC1, 0x07]),
-];
-
-/// Widths in 1/100 mm and the opacity of the marker, as on the tablet.
+/// The usual widths in 1/100 mm and the opacity of the marker, as on the tablet.
 const PEN_WIDTH: f32 = 63.0;
 const CALLIGRAPHY_WIDTH: f32 = 150.0;
 const MARKER_WIDTH: f32 = 588.0;
@@ -50,26 +43,18 @@ pub enum Held {
     Text,
 }
 
-/// How wide something is.
+/// How large typed letters are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
-    /// Narrow.
+    /// Small.
     Thin,
     /// Usual.
     Medium,
-    /// Broad.
+    /// Large.
     Thick,
 }
 
 impl Size {
-    fn factor(self) -> f32 {
-        match self {
-            Size::Thin => 0.6,
-            Size::Medium => 1.0,
-            Size::Thick => 2.0,
-        }
-    }
-
     /// Size of typed letters in 1/100 mm, as on the tablet.
     pub fn letters(self) -> u32 {
         match self {
@@ -80,13 +65,20 @@ impl Size {
     }
 }
 
-/// Colour and width of a pen.
+/// Colour and size of typed text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Look {
     /// Red, green and blue.
     pub color: [u8; 3],
-    /// Width of the line, or size of the letters.
+    /// Size of the letters.
     pub size: Size,
+}
+
+/// Colour and width of a pen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ink {
+    color: [u8; 3],
+    width: u32,
 }
 
 /// What was picked in the toolbar.
@@ -94,47 +86,161 @@ pub struct Look {
 pub struct PenCase {
     /// The tool in the hand.
     pub held: Held,
-    pen: Look,
-    nib: Nib,
-    marker: Look,
+    pen: Ink,
+    /// The tip of the pen.
+    pub nib: Nib,
+    marker: Ink,
     /// For typed text.
     pub text: Look,
-    eraser: Size,
+    eraser: u32,
     /// The eraser takes only what it touches, not whole strokes.
-    exact: bool,
+    pub is_exact: bool,
+    /// The eraser leaves what pens wrote.
+    pub only_marker: bool,
+    /// Pen and marker draw only straight lines. Not remembered: the next day it would surprise.
+    pub is_straight: bool,
+    /// The colours next to the tools.
+    pub quick: [[u8; 3]; 3],
 }
 
 impl Default for PenCase {
     fn default() -> Self {
-        let look = |color| Look {
+        let ink = |color| Ink {
             color,
-            size: Size::Medium,
+            width: USUAL_WIDTH,
         };
         PenCase {
             held: Held::Pen,
-            pen: look([0, 0, 0]),
+            pen: ink([0, 0, 0]),
             nib: Nib::Fountain,
-            marker: look([0xFF, 0xC1, 0x07]),
-            text: look([0, 0, 0]),
-            eraser: Size::Medium,
-            exact: false,
+            marker: ink([0xFF, 0xC1, 0x07]),
+            text: Look {
+                color: [0, 0, 0],
+                size: Size::Medium,
+            },
+            eraser: USUAL_WIDTH,
+            is_exact: false,
+            only_marker: false,
+            is_straight: false,
+            quick: [[0, 0, 0], [0x1E, 0x5B, 0xD0], [0xD3, 0x2F, 0x2F]],
         }
     }
 }
 
+/// As it is remembered for the next start: one thing per line.
+impl fmt::Display for PenCase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hex = |[r, g, b]: [u8; 3]| format!("#{r:02X}{g:02X}{b:02X}");
+        let size = match self.text.size {
+            Size::Thin => "small",
+            Size::Medium => "medium",
+            Size::Thick => "large",
+        };
+        let Ink { color, width } = self.pen;
+        writeln!(f, "pen {} {width} {}", hex(color), self.nib.name())?;
+        let Ink { color, width } = self.marker;
+        writeln!(f, "marker {} {width}", hex(color))?;
+        writeln!(f, "text {} {size}", hex(self.text.color))?;
+        let part = if self.is_exact { "exact" } else { "strokes" };
+        let what = if self.only_marker { "marker" } else { "all" };
+        writeln!(f, "eraser {} {part} {what}", self.eraser)?;
+        let [a, b, c] = self.quick.map(hex);
+        writeln!(f, "quick {a} {b} {c}")
+    }
+}
+
+/// The colour written as `#1E5BD0`.
+fn color_of(text: &str) -> Option<[u8; 3]> {
+    let digits = text.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn width_of(text: &str) -> Option<u32> {
+    text.parse().ok().filter(|w| WIDTHS.contains(w))
+}
+
 impl PenCase {
-    fn look(&mut self) -> Option<&mut Look> {
+    /// What [`PenCase::to_string`] wrote. Lines that cannot be read leave things as usual.
+    pub fn read(text: &str) -> Self {
+        let mut case = PenCase::default();
+        for line in text.lines() {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            // A line counts only as a whole.
+            let _ = case.read_line(&words);
+        }
+        case
+    }
+
+    fn read_line(&mut self, words: &[&str]) -> Option<()> {
+        let ink = |color, width| {
+            let (color, width) = (color_of(color)?, width_of(width)?);
+            Some(Ink { color, width })
+        };
+        match words {
+            ["pen", color, width, nib] => {
+                let nib = Nib::from_name(nib)?;
+                self.pen = ink(color, width)?;
+                self.nib = nib;
+            }
+            ["marker", color, width] => self.marker = ink(color, width)?,
+            ["text", color, size] => {
+                let size = match *size {
+                    "small" => Size::Thin,
+                    "medium" => Size::Medium,
+                    "large" => Size::Thick,
+                    _ => return None,
+                };
+                let color = color_of(color)?;
+                self.text = Look { color, size };
+            }
+            ["eraser", width, part, what] => {
+                self.eraser = width_of(width)?;
+                self.is_exact = *part == "exact";
+                self.only_marker = *what == "marker";
+            }
+            ["quick", a, b, c] => self.quick = [color_of(a)?, color_of(b)?, color_of(c)?],
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// The colour of the tool in the hand; `None` = it has none.
+    pub fn color(&self) -> Option<[u8; 3]> {
         match self.held {
-            Held::Pen => Some(&mut self.pen),
-            Held::Marker => Some(&mut self.marker),
-            Held::Text => Some(&mut self.text),
+            Held::Pen => Some(self.pen.color),
+            Held::Marker => Some(self.marker.color),
+            Held::Text => Some(self.text.color),
             Held::Eraser => None,
+        }
+    }
+
+    /// Gives the tool in the hand this colour.
+    pub fn set_color(&mut self, color: [u8; 3]) {
+        match self.held {
+            Held::Pen => self.pen.color = color,
+            Held::Marker => self.marker.color = color,
+            Held::Text => self.text.color = color,
+            Held::Eraser => {}
+        }
+    }
+
+    /// The width of the tool in the hand, one of [`WIDTHS`]; `None` = it has none.
+    pub fn width(&mut self) -> Option<&mut u32> {
+        match self.held {
+            Held::Pen => Some(&mut self.pen.width),
+            Held::Marker => Some(&mut self.marker.width),
+            Held::Eraser => Some(&mut self.eraser),
+            Held::Text => None,
         }
     }
 
     /// Half the eraser's width in 1/100 mm.
     pub fn eraser_radius(&self) -> f32 {
-        ERASER_RADIUS * self.eraser.factor()
+        ERASER_RADIUS * self.eraser as f32 / USUAL_WIDTH as f32
     }
 
     /// The pointer went down on `page` at the time `now` (seconds).
@@ -145,15 +251,17 @@ impl PenCase {
         } else {
             Nib::default()
         };
-        let ink = |tool, look: Look, width: f32, opacity| {
+        let ink = |tool, look: Ink, width: f32, opacity| {
             let [r, g, b] = look.color;
-            let width = (width * look.size.factor()).round() as u32;
+            let width = width * look.width as f32 / USUAL_WIDTH as f32;
+            let width = width.round().max(1.0) as u32;
             let stroke = Stroke::new(tool, [r, g, b, opacity], width, vec![point]);
             Drawing::Ink {
                 page: page.clone(),
                 stroke: stroke.with_nib(nib),
                 began: now,
                 resting: None,
+                is_straight: self.is_straight,
             }
         };
         Some(match self.held {
@@ -166,7 +274,8 @@ impl PenCase {
             Held::Eraser => {
                 let mut rubber = Drawing::Rubber {
                     radius: self.eraser_radius(),
-                    exact: self.exact,
+                    exact: self.is_exact,
+                    only_marker: self.only_marker,
                     last: None,
                     left: HashMap::new(),
                 };
@@ -190,6 +299,8 @@ pub enum Drawing {
         began: f64,
         /// Where it rests and since when; `None` = it was held already, or has not moved yet.
         resting: Option<(Point, f64)>,
+        /// Only its two ends count.
+        is_straight: bool,
     },
     /// The eraser.
     Rubber {
@@ -197,6 +308,8 @@ pub enum Drawing {
         radius: f32,
         /// It takes only what it touches.
         exact: bool,
+        /// It leaves what pens wrote.
+        only_marker: bool,
         /// Where it was last.
         last: Option<(Id, Place)>,
         /// What is left of the strokes it touched, for each page.
@@ -212,12 +325,15 @@ impl Drawing {
                 stroke,
                 began,
                 resting,
+                is_straight,
                 ..
             } => {
                 let trembles = |(at, _): &(Point, f64)| {
                     (at.x - point.x).abs().max((at.y - point.y).abs()) <= TREMBLE
                 };
-                if !resting.as_ref().is_some_and(trembles) {
+                if *is_straight {
+                    stroke.points.truncate(1);
+                } else if !resting.as_ref().is_some_and(trembles) {
                     *resting = Some((point, now));
                 }
                 point.time = ((now - *began) * 1000.0) as i32;
@@ -229,6 +345,7 @@ impl Drawing {
             Drawing::Rubber {
                 radius,
                 exact,
+                only_marker,
                 last,
                 left,
             } => {
@@ -239,13 +356,8 @@ impl Drawing {
                     to,
                     radius: *radius,
                 };
-                rub(
-                    note,
-                    &page,
-                    way,
-                    *exact,
-                    left.entry(page.clone()).or_default(),
-                );
+                let left = left.entry(page.clone()).or_default();
+                rub(note, &page, way, (*exact, *only_marker), left);
                 *last = Some((page, to));
             }
         }
@@ -316,12 +428,22 @@ impl Drawing {
     }
 }
 
-fn rub(note: &Notebook, page: &Id, way: Rubber, exact: bool, left: &mut HashMap<Id, Vec<Stroke>>) {
+/// Takes away what lies in the `way` on `page`.
+fn rub(
+    note: &Notebook,
+    page: &Id,
+    way: Rubber,
+    (exact, only_marker): (bool, bool),
+    left: &mut HashMap<Id, Vec<Stroke>>,
+) {
     let page = note.pages().into_iter().find(|p| p.id == *page);
     for item in page.into_iter().flat_map(|p| p.items()) {
         let Body::Stroke(stroke) = &item.body else {
             continue;
         };
+        if only_marker && stroke.tool != Tool::Marker {
+            continue;
+        }
         let before = left.get(&item.id).map(Vec::as_slice);
         let before = before.unwrap_or(std::slice::from_ref(stroke.as_ref()));
         let mut is_touched = false;
@@ -364,113 +486,6 @@ fn smooth(points: &mut [Point]) {
         points[i].y = middle(before.y, point.y, after.y);
         before = point;
     }
-}
-
-/// Draws the tools to choose from.
-pub fn toolbar(ui: &mut Ui, case: &PenCase, dark: bool, actions: &mut Vec<Action>) {
-    let mut new = *case;
-    for (name, icon, held) in [
-        ("Pen", icons::PEN, Held::Pen),
-        ("Marker", icons::MARKER, Held::Marker),
-        ("Eraser", icons::ERASER, Held::Eraser),
-        ("Text", icons::TEXT, Held::Text),
-    ] {
-        let is_held = new.held == held;
-        let button = icon.button(name).selected(is_held);
-        let button = button.frame_when_inactive(is_held);
-        if ui.add(button).on_hover_text(name).clicked() {
-            new.held = held;
-        }
-    }
-    ui.separator();
-    if new.held == Held::Pen {
-        const NIBS: [(&str, Nib); 4] = [
-            ("Fountain pen", Nib::Fountain),
-            ("Ballpoint", Nib::Ball),
-            ("Calligraphy", Nib::Calligraphy),
-            ("Pencil", Nib::Pencil),
-        ];
-        let name = NIBS.iter().find(|(_, nib)| *nib == new.nib);
-        let name = name.map_or("", |(name, _)| *name);
-        ui.menu_button(format!("{name} ⏷"), |ui| {
-            for (name, nib) in NIBS {
-                if ui.selectable_label(new.nib == nib, name).clicked() {
-                    new.nib = nib;
-                    ui.close();
-                }
-            }
-        });
-        ui.separator();
-    }
-    if new.held == Held::Eraser {
-        ui.selectable_value(&mut new.exact, false, "Whole strokes")
-            .on_hover_text("Erases every stroke it touches");
-        ui.selectable_value(&mut new.exact, true, "Exact")
-            .on_hover_text("Erases only what it touches");
-        ui.separator();
-    }
-    let (small, large) = match new.held {
-        Held::Text => ("Small", "Large"),
-        _ => ("Thin", "Thick"),
-    };
-    let size = match new.held {
-        Held::Pen => &mut new.pen.size,
-        Held::Marker => &mut new.marker.size,
-        Held::Eraser => &mut new.eraser,
-        Held::Text => &mut new.text.size,
-    };
-    for (name, value, radius) in [
-        (small, Size::Thin, 2.5),
-        ("Medium", Size::Medium, 4.5),
-        (large, Size::Thick, 7.0),
-    ] {
-        let color = ui.visuals().text_color();
-        if dot(ui, name, radius, color, *size == value).clicked() {
-            *size = value;
-        }
-    }
-    if let Some(look) = new.look() {
-        ui.separator();
-        for (name, color) in COLORS {
-            if swatch(ui, name, color, look.color == color, dark).clicked() {
-                look.color = color;
-            }
-        }
-        let [r, g, b] = look.color;
-        let mut own = Color32::from_rgb(r, g, b);
-        let button = ui.color_edit_button_srgba(&mut own);
-        if button.on_hover_text("Another colour").changed() {
-            look.color = [own.r(), own.g(), own.b()];
-        }
-    }
-    if new != *case {
-        actions.push(Action::PickPen(new));
-    }
-}
-
-/// A round button in the colour as it looks on the paper.
-pub fn swatch(
-    ui: &mut Ui,
-    name: &str,
-    [r, g, b]: [u8; 3],
-    chosen: bool,
-    dark: bool,
-) -> egui::Response {
-    dot(ui, name, 9.0, ink_on_paper([r, g, b, 255], dark), chosen)
-}
-
-/// A round button that shows a dot; a ring marks the chosen one.
-fn dot(ui: &mut Ui, name: &str, radius: f32, color: Color32, chosen: bool) -> egui::Response {
-    let size = egui::Vec2::splat(ui.spacing().interact_size.y);
-    let (place, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name));
-    let painter = ui.painter();
-    painter.circle_filled(place.center(), radius, color);
-    if chosen || response.hovered() || response.has_focus() {
-        let line = egui::Stroke::new(2.0, ui.visuals().hyperlink_color);
-        painter.circle_stroke(place.center(), 12.0, line);
-    }
-    response.on_hover_text(name)
 }
 
 #[cfg(test)]
@@ -558,14 +573,69 @@ mod tests {
         draw(&case, &mut note, &[(0, 9_000), (9_000, 9_000)]);
         case.held = Held::Eraser;
         assert!(!draw(&case, &mut note, &[(4_500, 1_000), (4_600, 1_000)]));
-        case.exact = true;
+        case.is_exact = true;
         assert!(draw(&case, &mut note, &[(4_500, 4_000), (4_500, 6_000)]));
         assert_eq!(strokes(&note).len(), 3);
         note.undo();
-        case.exact = false;
+        case.is_exact = false;
         assert!(draw(&case, &mut note, &[(4_500, 1_000), (4_500, 12_000)]));
         assert!(strokes(&note).is_empty());
         note.undo();
         assert_eq!(strokes(&note).len(), 2);
+    }
+
+    #[test]
+    fn straight_lines_keep_only_their_ends() {
+        let mut note = Notebook::new().unwrap();
+        let case = PenCase {
+            is_straight: true,
+            ..PenCase::default()
+        };
+        draw(&case, &mut note, &[(0, 0), (900, 4_000), (5_000, 1_000)]);
+        let points = &strokes(&note)[0].points;
+        let ends: Vec<_> = points.iter().map(|p| (p.x, p.y)).collect();
+        assert_eq!(ends, [(0, 0), (5_000, 1_000)]);
+    }
+
+    #[test]
+    fn the_eraser_can_leave_what_pens_wrote() {
+        let mut note = Notebook::new().unwrap();
+        let mut case = PenCase::default();
+        draw(&case, &mut note, &[(0, 5_000), (9_000, 5_000)]);
+        case.held = Held::Marker;
+        draw(&case, &mut note, &[(0, 5_000), (9_000, 5_000)]);
+        case.held = Held::Eraser;
+        case.only_marker = true;
+        assert!(draw(&case, &mut note, &[(4_500, 1_000), (4_500, 9_000)]));
+        let left = strokes(&note);
+        assert_eq!((left.len(), left[0].tool), (1, Tool::Pen));
+    }
+
+    #[test]
+    fn the_pens_are_remembered() {
+        let case = PenCase {
+            pen: Ink {
+                color: [1, 2, 0xFF],
+                width: 100,
+            },
+            nib: Nib::Pencil,
+            text: Look {
+                color: [9, 9, 9],
+                size: Size::Thick,
+            },
+            eraser: 1,
+            is_exact: true,
+            only_marker: true,
+            quick: [[1, 1, 1], [2, 2, 2], [3, 3, 3]],
+            ..PenCase::default()
+        };
+        assert_eq!(PenCase::read(&case.to_string()), case);
+        let odd = "pen #000000 101 ball\nmarker #12345\nmarker #+12345 9\nquick\n\u{0}\neraser 7 exact all";
+        let expected = PenCase {
+            eraser: 7,
+            is_exact: true,
+            ..PenCase::default()
+        };
+        assert_eq!(PenCase::read(odd), expected);
     }
 }

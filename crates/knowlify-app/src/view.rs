@@ -12,7 +12,9 @@ use knowlify_core::path::{NoteKind, NotePath};
 use crate::app::{Action, App, Import, NewNote, OpenNote, OpenPen, Problem};
 use crate::claude::Claude;
 use crate::pen_case::Held;
-use crate::{devices_page, icons, look, monitor, page_menu, pen_case, pen_view, tiles, typing};
+use crate::{
+    devices_page, folders, icons, look, monitor, page_menu, pen_card, pen_view, tiles, typing,
+};
 
 const SEARCH_ID: &str = "search";
 const NEW_NOTE_ID: &str = "new note name";
@@ -36,9 +38,12 @@ pub fn draw(ui: &mut egui::Ui, app: &App) -> Vec<Action> {
     // An open note has the whole window, as on the tablet.
     let is_home = app.current.is_none() && app.pen.is_none();
     if app.vault.is_some() && is_home {
-        egui::Panel::left("folders")
-            .default_size(250.0)
-            .frame(look::card(ui.style()).outer_margin(10))
+        let side = if app.is_side_open {
+            egui::Panel::left("folders").default_size(250.0)
+        } else {
+            egui::Panel::left("rail").exact_size(80.0).resizable(false)
+        };
+        side.frame(look::card(ui.style()).outer_margin(10))
             .show_separator_line(false)
             .show(ui, |ui| sidebar(ui, app, &mut actions));
     }
@@ -156,10 +161,49 @@ fn messages(ui: &mut egui::Ui, app: &App) {
 fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
-        ui.heading("Knowlify");
+        let (name, what) = if app.is_side_open {
+            ("Hide folders", "Only the signs")
+        } else {
+            ("Show folders", "All folders and names")
+        };
+        let button = ui.add(icons::MENU.button(name));
+        if button.on_hover_text(what).clicked() {
+            actions.push(Action::ToggleSide);
+        }
+        if app.is_side_open {
+            ui.heading("Knowlify");
+        }
     });
     ui.add_space(8.0);
+    let folder = app.folder.as_deref();
+    // Without the tree, this row stands for all folders.
+    let is_inside = !app.is_side_open && folder.is_some();
+    for (icon, name, count, is_chosen, target) in [
+        (
+            icons::NOTES,
+            "All notes",
+            Some(app.all),
+            folder.is_none(),
+            None,
+        ),
+        (
+            icons::FOLDER,
+            "Folders",
+            None,
+            folder == Some("") || is_inside,
+            Some(String::new()),
+        ),
+    ] {
+        let row = folders::Row {
+            icon,
+            name,
+            count,
+            is_chosen,
+        };
+        if row.show(ui).clicked() {
+            actions.push(Action::ShowFolder(target));
+        }
+    }
     // Without a state nothing can be remembered, as in the demo.
     let has_devices = app.devices.is_some();
     let root = app.vault.as_ref().map(|root| root.display().to_string());
@@ -194,7 +238,13 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.y = 2.0;
         for (icon, name, hint, action) in rows.into_iter().rev() {
             let Some(action) = action else { continue };
-            let mut row = tiles::side_row(ui, icon, name, None, 0, false);
+            let row = folders::Row {
+                icon,
+                name,
+                count: None,
+                is_chosen: false,
+            };
+            let mut row = row.show(ui);
             if !hint.is_empty() {
                 row = row.on_hover_text(hint);
             }
@@ -203,9 +253,11 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
             }
         }
         ui.separator();
-        ui.with_layout(Layout::top_down(Align::Min), |ui| {
-            tiles::folders(ui, app, actions);
-        });
+        if app.is_side_open {
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                folders::tree(ui, app, actions);
+            });
+        }
     });
 }
 
@@ -214,8 +266,7 @@ fn home(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
     let whole = ui.max_rect();
     ui.add_space(14.0);
     ui.horizontal(|ui| {
-        let folder = app.folder.as_deref().unwrap_or("All notes");
-        ui.heading(folder.rsplit('/').next().unwrap_or(folder));
+        ui.heading(folders::title(app.folder.as_deref()));
         ui.weak(match app.listed.len() {
             1 => "1 note".to_owned(),
             n => format!("{n} notes"),
@@ -232,8 +283,12 @@ fn home(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
             search(ui, app, actions);
         });
     });
+    if let Some(folder) = app.folder.as_deref().filter(|f| !f.is_empty()) {
+        ui.add_space(6.0);
+        folders::way(ui, folder, actions);
+    }
     ui.add_space(12.0);
-    if !app.listed.is_empty() {
+    if !app.listed.is_empty() || folders::has_tiles(app) {
         tiles::show(ui, app, actions);
     } else if app.scanned.is_some() {
         ui.centered_and_justified(|ui| {
@@ -333,7 +388,7 @@ fn pen_note(
     look::card(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            pen_case::toolbar(ui, &app.pen_case, dark, actions);
+            pen_card::toolbar(ui, &app.pen_case, page, dark, actions);
             if app.pen_case.held == Held::Text {
                 ui.separator();
                 typing::tools(ui, open.typing.as_ref(), actions);

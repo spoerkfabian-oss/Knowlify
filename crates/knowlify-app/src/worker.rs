@@ -88,6 +88,9 @@ pub enum Command {
     Remember(PathBuf),
     /// Remember in this settings folder whether Timesaver may watch.
     RememberMonitor(PathBuf, bool),
+    /// Remember in this folder for settings what is in the pen case. Answered like
+    /// [`Command::RememberMonitor`].
+    RememberPens(PathBuf, String),
     /// Show the notes matching this search from now on.
     Search(String),
     /// Exchange notes with other devices, if the user wants that; keys and so on are in this settings folder.
@@ -114,7 +117,7 @@ pub enum Reply {
         all: usize,
     },
     /// Result of [`Command::RememberMonitor`]; or the reason why it failed.
-    MonitorRemembered(Result<(), String>),
+    Remembered(Result<(), String>),
     /// [`Command::Remember`] failed; the reason.
     NotRemembered(String),
     /// A scan is through; so many files or folders could not be read.
@@ -338,9 +341,13 @@ impl State {
                     (self.reply)(Reply::NotRemembered(e.to_string()));
                 }
             }
+            Command::RememberPens(settings, pens) => {
+                let result = settings::remember_pens(&settings, &pens);
+                (self.reply)(Reply::Remembered(result.map_err(|e| e.to_string())));
+            }
             Command::RememberMonitor(settings, on) => {
                 let result = settings::remember_monitor(&settings, on);
-                (self.reply)(Reply::MonitorRemembered(result.map_err(|e| e.to_string())));
+                (self.reply)(Reply::Remembered(result.map_err(|e| e.to_string())));
             }
             Command::Search(search) => {
                 self.search = search;

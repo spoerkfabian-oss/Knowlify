@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use knowlify_core::ink::{Background, Id, Point};
+use knowlify_core::ink::{Background, Body, Id, Point};
 use knowlify_core::vault::SavedPen;
 
 use super::*;
@@ -125,6 +125,8 @@ pub enum PageStep {
     Up,
     /// One place down.
     Down,
+    /// Erase all strokes on it.
+    EraseInk,
     /// Throw it away.
     Delete,
     /// Another paper.
@@ -200,6 +202,7 @@ impl App {
     /// Takes something else into the hand. While typing, colour and size are those of the text.
     pub(super) fn pick_pen(&mut self, case: PenCase, now: f64) {
         let old = std::mem::replace(&mut self.pen_case, case);
+        self.are_pens_new |= old.to_string() != self.pen_case.to_string();
         let Some(open) = self.shown_pen_mut() else {
             return;
         };
@@ -275,6 +278,16 @@ impl App {
             PageStep::Add => note.add_page_like(page, milliseconds()),
             PageStep::Up => Ok(note.shift_page(page, false)),
             PageStep::Down => Ok(note.shift_page(page, true)),
+            PageStep::EraseInk => {
+                let pages = note.pages();
+                let items = pages
+                    .iter()
+                    .filter(|p| p.id == *page)
+                    .flat_map(|p| p.items());
+                let strokes = items.filter(|item| matches!(item.body, Body::Stroke(_)));
+                let strokes = strokes.map(|item| (item.id.clone(), Vec::new())).collect();
+                note.change(page, strokes, Vec::new(), milliseconds())
+            }
             PageStep::Delete => Ok(note.delete_page(page)),
             PageStep::Paper {
                 ref paper,
@@ -296,7 +309,7 @@ impl App {
                 let shown = match step {
                     PageStep::Add => index(note).map(|i| i + 1),
                     PageStep::Up | PageStep::Down => index(note),
-                    PageStep::Delete | PageStep::Paper { .. } => None,
+                    PageStep::EraseInk | PageStep::Delete | PageStep::Paper { .. } => None,
                 };
                 let shown = shown.and_then(|i| note.pages().get(i).map(|p| p.id.clone()));
                 open.edited(now);

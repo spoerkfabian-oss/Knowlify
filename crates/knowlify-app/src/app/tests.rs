@@ -141,15 +141,35 @@ fn a_folder_shows_its_notes_and_takes_new_ones() {
         });
     }
     click(&mut w, "Back");
+    let listed = |w: &Window| -> Vec<String> {
+        let notes = w.state().listed.iter();
+        let mut notes: Vec<_> = notes.map(|n| n.path.to_string()).collect();
+        notes.sort();
+        notes
+    };
+    assert_eq!(listed(&w), ["a.md"]);
+    click(&mut w, "S, folder");
+    assert_eq!(listed(&w), ["S/b.md"]);
+    // A search looks below it too.
+    w.state_mut().execute(Action::Search("c".to_owned()), 0.0);
+    wait(&mut w, |app| app.found.len() == 1);
+    assert_eq!(listed(&w), ["S/K/c.md"]);
+    assert!(w.query_by_label("K, folder").is_none());
+    w.state_mut().execute(Action::Search(String::new()), 0.0);
+    wait(&mut w, |app| app.found.len() == 4);
+    click(&mut w, "K, folder");
+    assert_eq!(listed(&w), ["S/K/c.md"]);
+    click(&mut w, "Go to S");
+    assert_eq!(listed(&w), ["S/b.md"]);
+    // The tree shows what is inside of an open folder.
+    w.get_by_label("K");
+    click(&mut w, "Close S");
+    assert!(w.query_by_label("K").is_none());
+    click(&mut w, "Hide folders");
+    click(&mut w, "All notes");
+    assert_eq!(listed(&w).len(), 4);
+    click(&mut w, "Show folders");
     click(&mut w, "S");
-    let mut listed: Vec<_> = w
-        .state()
-        .listed
-        .iter()
-        .map(|n| n.path.to_string())
-        .collect();
-    listed.sort();
-    assert_eq!(listed, ["S/K/c.md", "S/b.md"]);
     click(&mut w, "New text file");
     w.state_mut()
         .execute(Action::NewNoteName("neu".to_owned()), 0.0);
@@ -610,6 +630,38 @@ fn a_new_pen_note_is_written_on_and_saved() {
 }
 
 #[test]
+fn the_card_of_a_tool_changes_it() {
+    let (_dir, mut w) = drawn();
+    let settings = tempfile::tempdir().unwrap();
+    w.state_mut().settings = Some(settings.path().to_owned());
+    click(&mut w, "Pen");
+    click(&mut w, "Pencil");
+    click(&mut w, "Thicker");
+    click(&mut w, "Dark red");
+    wait(&mut w, |_| {
+        let pens = fs::read_to_string(settings.path().join("pens.txt"));
+        pens.is_ok_and(|pens| pens.starts_with("pen #7F0000 31 pencil\n"))
+    });
+    // A press beside the card closes it and leaves no dot.
+    drag(&mut w, &[(200.0, 550.0), (300.0, 550.0)]);
+    assert!(w.query_by_label("Pencil").is_none());
+    // The colour in the hand gets another one in its place.
+    click(&mut w, "Quick colour 2");
+    click(&mut w, "Quick colour 2");
+    click(&mut w, "Lime");
+    assert_eq!(w.state().pen_case.quick[1], [0xCD, 0xDC, 0x39]);
+    drag(&mut w, &[(200.0, 550.0), (300.0, 550.0)]);
+    let count = |w: &Window| strokes(&w.state().shown_pen().unwrap().note.to_bytes().unwrap());
+    assert_eq!(count(&w), 1);
+    click(&mut w, "Eraser");
+    click(&mut w, "Eraser");
+    click(&mut w, "Erase the page");
+    assert_eq!(count(&w), 0);
+    click(&mut w, "Undo");
+    assert_eq!(count(&w), 1);
+}
+
+#[test]
 fn undo_takes_back_a_stroke() {
     let (_dir, mut w) = drawn();
     let count = |w: &Window| strokes(&w.state().shown_pen().unwrap().note.to_bytes().unwrap());
@@ -756,7 +808,9 @@ fn text_is_typed_on_the_page_changed_and_saved() {
     wait(&mut w, |app| app.listed.len() == 1);
     assert_eq!(w.state().listed[0].path, note("Plan.knowlify"));
     key_in(&mut w, " Welt");
+    click(&mut w, "Text");
     click(&mut w, "Large");
+    click(&mut w, "Close");
     key_in(&mut w, "!");
     // Ctrl+Z takes back letters, not the whole text or a stroke.
     let strokes_before = w.state().shown_pen().unwrap().note.pages()[0]

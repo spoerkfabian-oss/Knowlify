@@ -18,6 +18,9 @@ const MONITOR: &str = "timesaver.txt";
 /// Its content if so.
 const ON: &str = "on";
 
+/// Name of the file that holds what was picked in the pen case.
+const PENS: &str = "pens.txt";
+
 /// The user's folder for Knowlify's settings.
 pub fn default_folder() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -87,6 +90,17 @@ pub fn monitor(folder: &Path) -> bool {
 pub fn remember_monitor(folder: &Path, on: bool) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     fs::write(folder.join(MONITOR), if on { ON } else { "off" })
+}
+
+/// What was last picked in the pen case, in the app's own words.
+pub fn pens(folder: &Path) -> Option<String> {
+    fs::read_to_string(folder.join(PENS)).ok()
+}
+
+/// Remembers it.
+pub fn remember_pens(folder: &Path, pens: &str) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    fs::write(folder.join(PENS), pens)
 }
 
 #[cfg(test)]

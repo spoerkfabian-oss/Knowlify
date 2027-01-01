@@ -32,12 +32,14 @@ crates/
    ├─ worker.rs     # one thread that owns Vault and Index; commands in, answers out
    ├─ app.rs        # App (tests in app/tests.rs): open documents, takes in answers, execute(Action)
    ├─ view.rs       # drawing; returns Actions
-   ├─ tiles.rs      # the notes as tiles, the folders beside them
+   ├─ tiles.rs      # the notes as tiles
+   ├─ folders.rs    # the folders: tree at the side, tiles, the way to the shown one
    ├─ previews.rs   # reads the beginning of each note for its tile, on a thread of its own
    ├─ pen_view.rs   # shows a pen note and follows the pointer on it
    ├─ page_menu.rs  # pages and paper of a pen note
    ├─ typing.rs     # typing text on a page, check lists
    ├─ pen_case.rs   # tools for writing, and the line being drawn
+   ├─ pen_card.rs   # the tools above a pen note and their cards
    ├─ app/pens.rs   # open pen notes: writing, undo, saving
    ├─ pictures.rs   # makes pictures and PDF pages ready on a thread of its own
    ├─ monitor.rs    # lets Timesaver measure the window and the threads; on/off in the settings

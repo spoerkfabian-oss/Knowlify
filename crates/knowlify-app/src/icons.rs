@@ -23,18 +23,28 @@ icons! {
     BACK = "back";
     /// A speech bubble.
     CHAT = "chat";
+    /// A cross.
+    CLOSE = "close";
     /// A screen and a phone.
     DEVICES = "devices";
+    /// A small arrow down.
+    DOWN = "down";
     /// A pencil.
     EDIT = "edit";
     /// An eraser.
     ERASER = "eraser";
     /// A folder.
     FOLDER = "folder";
+    /// A house.
+    HOME = "home";
     /// An arrow into a box.
     IMPORT = "import";
     /// A marker.
     MARKER = "marker";
+    /// Three lines.
+    MENU = "menu";
+    /// A line.
+    MINUS = "minus";
     /// A written note.
     NOTES = "notes";
     /// An open folder.
@@ -43,8 +53,12 @@ icons! {
     PAGE = "page";
     /// The tip of a pen.
     PEN = "pen";
+    /// A cross of two upright lines.
+    PLUS = "plus";
     /// An arrow that turns right.
     REDO = "redo";
+    /// A small arrow to the right.
+    RIGHT = "right";
     /// A magnifier.
     SEARCH = "search";
     /// Two sliders.

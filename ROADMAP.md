@@ -121,11 +121,11 @@ Claude Code can already read and write text notes); working on one note at the s
 server, and the owner chose sync without account or cloud.
 
 The owner wants both to be one (2026-12-31): the PC gets what is missing first.
-Tablet and phone have the arrangement of the owner's pictures (2027-01-01); the PC gets the same next: strip and folder
-tree, folder tiles, the way at the top, cards for the tools.
+Tablet, phone and PC have the arrangement of the owner's pictures (2027-01-01): strip and folder tree, folder tiles, the
+way at the top, cards for the tools.
 
-On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact), 3 widths, any colour, undo, new notes, pages and paper,
-typing on the page with check lists, search in typed text. Still only on the tablet: lasso, inserting pictures and PDFs, renaming, moving, bin, pin.
+On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact, marker only, all of a page), widths from 1 to 100, straight lines, any colour, quick colours, undo, new notes, pages and paper,
+typing on the page with check lists, search in typed text. Still only on the tablet: lasso, favourite pens, all pages small, full screen, folder colours, German, inserting pictures and PDFs, renaming, moving, bin, pin.
 
 ## Wishes, not planned yet
 Reported by other sessions as the owner's choice of 2026-12-26; to be confirmed with the owner before work starts.

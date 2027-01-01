@@ -1,18 +1,17 @@
-//! The notes as tiles, and the folders beside them.
+//! The notes as tiles.
 
 use egui::{
-    pos2, vec2, Align, Align2, Color32, FontId, Id, Rect, Response, Role, Sense, Stroke,
-    StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
+    pos2, vec2, Align, Color32, FontId, Id, Rect, Response, Role, Sense, Stroke, StrokeKind,
+    TextStyle, Ui, Vec2, WidgetInfo,
 };
 
 use jiff::ZonedDateTime;
 use knowlify_core::path::NoteKind;
 
 use crate::app::{Action, App};
-use crate::icons::{self, Icon};
 use crate::previews::{Preview, HEIGHT};
 use crate::worker::Listed;
-use crate::{look, pen_view};
+use crate::{folders, look, pen_view};
 
 /// Narrowest tile.
 const MIN_WIDTH: f32 = 150.0;
@@ -30,7 +29,7 @@ fn columns(room: f32) -> (usize, f32) {
     (count as usize, ((room + GAP) / count - GAP).max(1.0))
 }
 
-/// Draws the tiles of `app.listed`; only the rows that are on the screen.
+/// Draws the folders and then the tiles of `app.listed`; only the rows that are on the screen.
 pub fn show(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     let mut previews = app.previews.borrow_mut();
     previews.begin(ui.ctx());
@@ -48,17 +47,28 @@ pub fn show(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
             bottom: BELOW,
             ..Default::default()
         })
-        .show_rows(ui, size.y, rows, |ui, rows| {
-            for row in rows {
-                ui.horizontal(|ui| {
-                    for note in app.listed.iter().skip(row * count).take(count) {
-                        let preview = previews.get(ui.ctx(), note);
-                        if tile(ui, app, note, preview, size, &now).clicked() {
-                            actions.push(Action::Open(note.path.clone()));
-                        }
+        .show(ui, |ui| {
+            folders::tiles(ui, app, actions);
+            let (top, left) = (ui.cursor().top(), ui.cursor().left());
+            let step = size.y + GAP;
+            let whole = vec2(ui.available_width(), (rows as f32 * step - GAP).max(0.0));
+            let seen = ui.clip_rect().y_range();
+            let first = ((seen.min - top) / step).floor().max(0.0) as usize;
+            let end = ((seen.max - top) / step).ceil().max(0.0) as usize;
+            ui.skip_ahead_auto_ids(first); // A row keeps its id when others scroll away.
+            for row in first..end.min(rows) {
+                let corner = pos2(left, top + row as f32 * step);
+                let place = Rect::from_min_size(corner, vec2(whole.x, size.y));
+                let place = egui::UiBuilder::new().max_rect(place);
+                let mut ui = ui.new_child(place.layout(egui::Layout::left_to_right(Align::Min)));
+                for note in app.listed.iter().skip(row * count).take(count) {
+                    let preview = previews.get(ui.ctx(), note);
+                    if tile(&mut ui, app, note, preview, size, &now).clicked() {
+                        actions.push(Action::Open(note.path.clone()));
                     }
-                });
+                }
             }
+            ui.allocate_space(whole);
         });
 }
 
@@ -164,83 +174,6 @@ fn round_corners(ui: &Ui, place: Rect) {
     let painter = ui.painter_at(place.intersect(ui.clip_rect()));
     let outside = StrokeKind::Outside;
     painter.rect_stroke(place, look::TILE_RADIUS, line, outside);
-}
-
-/// Draws the folders to choose from.
-pub fn folders(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
-    egui::ScrollArea::vertical()
-        .id_salt("folders")
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            let chosen = app.folder.as_deref();
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let all = Some(app.all);
-            let row = side_row(ui, icons::NOTES, "All notes", all, 0, chosen.is_none());
-            if row.clicked() {
-                actions.push(Action::ShowFolder(None));
-            }
-            for (path, count) in &app.folders {
-                let (depth, name) = match path.rsplit_once('/') {
-                    Some((above, name)) => (above.split('/').count(), name),
-                    None => (0, path.as_str()),
-                };
-                let is_chosen = chosen == Some(path);
-                let row = side_row(ui, icons::FOLDER, name, Some(*count), depth, is_chosen);
-                if row.clicked() {
-                    actions.push(Action::ShowFolder(Some(path.clone())));
-                }
-            }
-        });
-}
-
-/// A row at the side of the window: a sign, a name, and how many notes there are.
-pub fn side_row(
-    ui: &mut Ui,
-    icon: Icon,
-    name: &str,
-    count: Option<usize>,
-    depth: usize,
-    chosen: bool,
-) -> Response {
-    /// Deeper folders would not fit any more.
-    const MAX_DEPTH: usize = 6;
-    let size = vec2(ui.available_width(), 38.0);
-    let (place, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, name));
-    let visuals = ui.visuals();
-    let (fill, color) = if chosen {
-        (
-            visuals.widgets.inactive.bg_fill,
-            visuals.strong_text_color(),
-        )
-    } else if response.hovered() || response.has_focus() {
-        (visuals.widgets.inactive.bg_fill, visuals.text_color())
-    } else {
-        (Color32::TRANSPARENT, visuals.text_color())
-    };
-    let weak = visuals.weak_text_color();
-    let sign = if chosen {
-        visuals.hyperlink_color
-    } else {
-        color
-    };
-    let painter = ui.painter();
-    painter.rect_filled(place, 16.0, fill);
-    let font = TextStyle::Body.resolve(ui.style());
-    let right = pos2(place.right() - 14.0, place.center().y);
-    let count = count.map_or(String::new(), |n| n.to_string());
-    let count = painter.text(right, Align2::RIGHT_CENTER, count, font.clone(), weak);
-    let left = place.left() + 12.0 + depth.min(MAX_DEPTH) as f32 * 14.0;
-    let at = pos2(left + 9.0, place.center().y);
-    icon.paint(ui, Rect::from_center_size(at, Vec2::splat(18.0)), sign);
-    let left = left + 30.0;
-    let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), font, color);
-    let room = (count.left() - 8.0 - left).max(0.0);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-    let galley = painter.layout_job(job);
-    let top = place.center().y - galley.size().y / 2.0;
-    painter.galley(pos2(left, top), galley, color);
-    response
 }
 
 /// `time` in few words: today only the hour, this year without the year.

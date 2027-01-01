@@ -32,8 +32,8 @@ Samsung Notes file"). Open that file in Samsung Notes to go on there. It is a co
 ## Draw, write and type on the computer
 
 The round button with the pencil makes a page to write on with a pen or the mouse; notes from the tablet and from Samsung Notes can be
-written on too. Pick pen, marker or eraser, a colour, a width and a kind of pen (fountain pen, ballpoint, calligraphy,
-pencil) at the top. Ctrl+Z takes a stroke back. Hold still at the end of a line, circle, ellipse, triangle or
+written on too. Pick pen, marker or eraser and a colour at the top. Click the tool in your hand again for its card: kind of pen (fountain pen,
+ballpoint, calligraphy, pencil), width, all colours, straight lines. Click the chosen colour again to put another in its place. Ctrl+Z takes a stroke back. Hold still at the end of a line, circle, ellipse, triangle or
 rectangle, and it becomes a clean one (on the tablet, too). Saved by itself.
 The "T" among the tools types on the page where you click; click a text again to change it, "Check box" makes a list to tick off. Typed
 words are found by the search. The "T" at the top right of the list makes a

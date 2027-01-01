@@ -4,7 +4,7 @@ mod pens;
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::Arc;
@@ -19,6 +19,7 @@ use trace_client::{frame_mark, zone};
 
 use crate::claude::{self, Claude};
 use crate::devices;
+use crate::folders;
 use crate::monitor;
 use crate::own_folder;
 use crate::pen_case::{Drawing, PenCase};
@@ -49,8 +50,12 @@ pub enum Action {
     Refresh,
     /// Search for this text.
     Search(String),
-    /// Show the notes of this folder; `None` = all notes.
+    /// Show this folder (empty = the outermost ones); `None` = all notes.
     ShowFolder(Option<String>),
+    /// Show what is inside of this folder in the tree, or no longer.
+    ToggleFolder(String),
+    /// Show only the signs at the side, or also names and folders.
+    ToggleSide,
     /// Leave the shown note and go back to the tiles.
     Home,
     /// Show a note.
@@ -235,6 +240,8 @@ pub struct App {
     /// The pen note shown while there is no `current`; always in `pens`.
     pub(crate) pen: Option<NotePath>,
     pub(crate) pen_case: PenCase,
+    /// The pen case is not remembered yet.
+    are_pens_new: bool,
     /// What the pointer is doing on it.
     pub(crate) drawing: Option<Drawing>,
     /// A page of it that the view should scroll to once.
@@ -247,8 +254,12 @@ pub struct App {
     found: Vec<Listed>,
     /// Those of `found` that are in the chosen folder, in the order of the tiles.
     pub(crate) listed: Vec<Listed>,
-    /// The chosen folder; `None` = all notes.
+    /// The chosen folder (empty = the outermost ones); `None` = all notes.
     pub(crate) folder: Option<String>,
+    /// Those that show in the tree what is inside of them.
+    pub(crate) open_folders: BTreeSet<String>,
+    /// The side shows names and folders, not only signs.
+    pub(crate) is_side_open: bool,
     /// Every folder with its number of notes.
     pub(crate) folders: BTreeMap<String, usize>,
     /// How many notes there are.
@@ -298,6 +309,7 @@ impl App {
             pens: HashMap::new(),
             pen: None,
             pen_case: PenCase::default(),
+            are_pens_new: false,
             drawing: None,
             wanted_page: Cell::default(),
             pictures: RefCell::default(),
@@ -305,7 +317,9 @@ impl App {
             search: String::new(),
             found: Vec::new(),
             listed: Vec::new(),
-            folder: None,
+            folder: Some(String::new()),
+            open_folders: BTreeSet::new(),
+            is_side_open: true,
             folders: BTreeMap::new(),
             all: 0,
             previews: RefCell::default(),
@@ -332,6 +346,22 @@ impl App {
         }
     }
 
+    /// Starts with this in the pen case, as [`PenCase::to_string`] wrote it.
+    pub fn with_pens(mut self, pens: &str) -> Self {
+        self.pen_case = PenCase::read(pens);
+        self
+    }
+
+    /// Remembers the pen case for the next start.
+    fn remember_pens(&mut self) {
+        if std::mem::take(&mut self.are_pens_new) {
+            if let Some(settings) = self.settings.clone() {
+                let pens = self.pen_case.to_string();
+                self.send(Command::RememberPens(settings, pens));
+            }
+        }
+    }
+
     /// Takes one screenshot once everything is loaded, and hands it to `done`.
     pub fn with_screenshot(mut self, done: ScreenshotDone) -> Self {
         self.screenshot = Some(Screenshot { settled: 0, done });
@@ -350,7 +380,8 @@ impl App {
         self.search.clear();
         self.found.clear();
         self.listed.clear();
-        self.folder = None;
+        self.folder = Some(String::new());
+        self.open_folders.clear();
         self.folders.clear();
         self.all = 0;
         self.notice = None;
@@ -457,9 +488,19 @@ impl App {
                 self.send(Command::Search(text));
             }
             Action::ShowFolder(folder) => {
+                folders::reveal(
+                    &mut self.open_folders,
+                    folder.as_deref().unwrap_or_default(),
+                );
                 self.folder = folder;
                 self.list();
             }
+            Action::ToggleFolder(folder) => {
+                if !self.open_folders.remove(&folder) {
+                    self.open_folders.insert(folder);
+                }
+            }
+            Action::ToggleSide => self.is_side_open = !self.is_side_open,
             Action::Home => self.home(),
             Action::Open(path) => self.open(path),
             Action::Edit(text) => {
@@ -623,10 +664,19 @@ impl App {
         }
     }
 
-    /// Works out which notes are on the tiles: newest first, or the best matches of a search first.
+    /// Whether the tiles are what a search found.
+    pub(crate) fn is_searching(&self) -> bool {
+        !self.search.trim().is_empty()
+    }
+
+    /// Works out which notes are on the tiles: those right in the chosen folder, newest first, or the best
+    /// matches of a search in and below it.
     fn list(&mut self) {
+        let is_searching = self.is_searching();
         let here = |note: &&Listed| match self.folder.as_deref() {
             None => true,
+            Some(folder) if !is_searching => note.path.folder() == folder,
+            Some("") => true,
             Some(folder) => note
                 .path
                 .folder()
@@ -634,7 +684,7 @@ impl App {
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')),
         };
         self.listed = self.found.iter().filter(here).cloned().collect();
-        if self.search.trim().is_empty() {
+        if !is_searching {
             let time = |note: &Listed| Reverse(note.stamp.and_then(|s| s.modified));
             self.listed.sort_by_key(time);
         }
@@ -732,8 +782,8 @@ impl App {
         };
         // The new note belongs where the user is looking.
         let name = match &self.folder {
-            Some(folder) => format!("{folder}/{}", new.name),
-            None => new.name.clone(),
+            Some(folder) if !folder.is_empty() => format!("{folder}/{}", new.name),
+            _ => new.name.clone(),
         };
         match NotePath::for_new(&name, new.kind) {
             Ok(path)
@@ -922,15 +972,18 @@ impl App {
                 self.all = all;
                 self.folders = folders;
                 // A folder that is gone cannot be chosen any more.
-                self.folder.take_if(|f| !self.folders.contains_key(f));
+                let is_gone = |f: &String| !f.is_empty() && !self.folders.contains_key(f);
+                if self.folder.as_ref().is_some_and(is_gone) {
+                    self.folder = Some(String::new());
+                }
                 if search == self.search {
                     self.found = notes;
                 }
                 self.list();
             }
             Reply::Devices(state) => self.take_devices(state),
-            Reply::MonitorRemembered(Ok(())) => {}
-            Reply::MonitorRemembered(Err(e)) => {
+            Reply::Remembered(Ok(())) => {}
+            Reply::Remembered(Err(e)) => {
                 self.notice = Some(format!("Knowlify cannot remember this setting: {e}"));
             }
             Reply::NotRemembered(e) => {
@@ -1255,6 +1308,10 @@ impl App {
         }
         for action in actions {
             self.execute(action, now);
+        }
+        if !ctx.input(|i| i.pointer.any_down()) {
+            // Not for every step of a slider that is still being moved.
+            self.remember_pens();
         }
         if let Some(wait) = self.hold_pen(now) {
             ctx.request_repaint_after(Duration::from_secs_f64(wait));

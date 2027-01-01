@@ -141,13 +141,17 @@
 
 ## History
 
+- 2027-01-01: the PC is arranged like the tablet: a side that folds to a strip of signs, a folder tree, folder tiles, the way to
+  the shown folder, and cards for the tools (click the tool in the hand again). A folder shows only its own notes; a
+  search looks below it too. Pens, widths, colours and quick colours are remembered in `pens.txt` in the settings folder.
+  Not taken over yet: favourite pens, small pictures of all pages, full screen, folder colours, German texts.
 - 2027-01-01: tablet version 9, arranged like the owner's pictures of Samsung Notes: a strip at the side that opens
   into the folder tree, folders as coloured tiles above square note tiles, the way to a folder at the top, which shows
   only its own notes ("All notes" shows every one; the search looks everywhere). In a note: one row of menus and one of
   tools, on phones at the bottom; a second tap on a tool opens its card. Widths go from 1 to 100 (30 = the usual one; the old
   three are read as 18, 30 and 60). New: folder colours, three quick colours, four pages of colours, straight lines, small
   pictures of all pages, full screen, erasing a page's handwriting, German texts. Folder colours lie in the app's own settings, so they
-  do not go to other devices. Left for later: laser pointer, tape, formatted text, tables, camera, and the same arrangement on the PC.
+  do not go to other devices. Left for later: laser pointer, tape, formatted text, tables, camera.
 - 2026-12-31, owner's wish "the app should look like Samsung Notes": PC: signs instead of words on the buttons (the
   tablet's drawings), folders and everything else in a round box at the left, a round button with a pencil for a new
   note, dates below the tiles, all tools in one round bar. The line at the bottom only appears when something went wrong.

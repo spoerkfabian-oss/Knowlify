@@ -6,7 +6,7 @@ use knowlify_core::ink::{Background, Notebook, Page};
 
 use crate::app::{Action, PageStep};
 use crate::icons;
-use crate::pen_case::swatch;
+use crate::pen_card::swatch;
 
 /// Kinds of paper as the file calls them, as on the tablet.
 const KINDS: [(&str, &str); 4] = [

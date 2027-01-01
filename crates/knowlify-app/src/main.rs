@@ -89,6 +89,7 @@ fn run() -> anyhow::Result<()> {
         settings = None;
         args.vault = Some(demo.path().to_owned());
     }
+    let pens = settings.as_deref().and_then(settings::pens);
     let vault = args
         .vault
         .or_else(|| settings.as_deref().and_then(own_folder::at_start));
@@ -112,6 +113,9 @@ fn run() -> anyhow::Result<()> {
         Box::new(move |cc| {
             look::apply(&cc.egui_ctx);
             let mut app = App::new(cc.egui_ctx.clone(), settings);
+            if let Some(pens) = pens {
+                app = app.with_pens(&pens);
+            }
             if let Some(vault) = vault {
                 app.open_vault(vault);
                 if let Some(note) = args.open {
