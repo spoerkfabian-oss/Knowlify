@@ -14,6 +14,10 @@ use crate::pictures;
 
 /// Largest file, as on the tablet, whose memory has no room for more.
 const MAX_BYTES: u64 = 100 * 1024 * 1024;
+/// All files inserted together, as much as a note may hold.
+const MAX_TOGETHER: usize = 200 * 1024 * 1024;
+/// Most pages of an inserted PDF.
+const MAX_PDF_PAGES: usize = 2000;
 /// Longest side of an inserted picture in pixels, as on the tablet.
 const MAX_PIXELS: u32 = 3000;
 const JPEG_QUALITY: u8 = 90;
@@ -51,6 +55,20 @@ pub struct Found {
     pub problems: Vec<String>,
 }
 
+impl Found {
+    /// Takes `insert` if there is still room for it below `max` bytes.
+    fn add(&mut self, insert: Insert, max: usize) -> Result<(), String> {
+        let size = |insert: &Insert| match insert {
+            Insert::Picture(media, _) | Insert::Pdf(media, _) => media.data().len(),
+        };
+        if self.inserts.iter().map(size).sum::<usize>() + size(&insert) > max {
+            return Err("too much at once, a note holds up to 200 MB of files".to_owned());
+        }
+        self.inserts.push(insert);
+        Ok(())
+    }
+}
+
 /// Reads what `source` tells. The answer comes once.
 pub fn start(source: Source, ctx: egui::Context) -> mpsc::Receiver<Found> {
     let (tx, rx) = mpsc::channel();
@@ -85,14 +103,11 @@ fn read_all(source: Source) -> Found {
     for file in files {
         // A broken file must not end the program.
         let read = catch_unwind(AssertUnwindSafe(|| read(&file)));
-        match read.unwrap_or_else(|_| Err("it is damaged".to_owned())) {
-            Ok(insert) => found.inserts.push(insert),
-            Err(e) => {
-                let name = file.file_name().unwrap_or(file.as_os_str());
-                found
-                    .problems
-                    .push(format!("{}: {e}", name.to_string_lossy()));
-            }
+        let read = read.unwrap_or_else(|_| Err("it is damaged".to_owned()));
+        if let Err(e) = read.and_then(|insert| found.add(insert, MAX_TOGETHER)) {
+            let name = file.file_name().unwrap_or(file.as_os_str());
+            let problem = format!("{}: {e}", name.to_string_lossy());
+            found.problems.push(problem);
         }
     }
     found
@@ -121,6 +136,9 @@ fn pdf(data: Vec<u8>) -> Result<Insert, String> {
         let (width, height) = page.render_dimensions();
         [width, height].map(|points| (points * POINT).round().max(1.0) as u32)
     };
+    if pdf.pages().len() > MAX_PDF_PAGES {
+        return Err(format!("it has more than {MAX_PDF_PAGES} pages"));
+    }
     let sizes: Vec<_> = pdf.pages().iter().map(size).collect();
     if sizes.is_empty() {
         return Err("it has no pages".to_owned());
@@ -221,6 +239,16 @@ mod tests {
         assert_eq!(sizes, &[[7056, 3528]]);
         let names: Vec<_> = found.problems.iter().map(|p| &p[..5]).collect();
         assert_eq!(names, ["d.png", "e.pdf", "missi"]);
+    }
+
+    #[test]
+    fn not_too_much_is_taken_at_once() {
+        let insert = || Insert::Picture(Media::new(vec![7; 10]).unwrap(), [1, 1]);
+        let mut found = Found::default();
+        assert!(found.add(insert(), 20).is_ok());
+        assert!(found.add(insert(), 20).is_ok());
+        assert!(found.add(insert(), 20).is_err());
+        assert_eq!(found.inserts.len(), 2);
     }
 
     #[test]

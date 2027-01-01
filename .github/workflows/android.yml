@@ -1,0 +1,78 @@
+name: Tablet app
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - "crates/knowlify-core/**"
+      - "crates/knowlify-mobile/**"
+      - "crates/knowlify-sync/**"
+      - "Cargo.*"
+      - "rust-toolchain.toml"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # For real tablets and phones: builds, checks without a device.
+          - name: build and checks
+            abi: arm64-v8a
+            target: aarch64-linux-android
+          # Writes, erases, inserts and saves in a simulated tablet.
+          - name: simulated tablet
+            abi: x86_64
+            target: x86_64-linux-android
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use Java 21
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install && rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.abi }}
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+      - name: Build and check
+        if: matrix.abi == 'arm64-v8a'
+        run: gradle -p android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Build for the simulated tablet
+        if: matrix.abi == 'x86_64'
+        run: gradle -p android -PemulatorAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Let the simulated tablet use the processor directly
+        if: matrix.abi == 'x86_64'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Tests in the simulated tablet
+        if: matrix.abi == 'x86_64'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 30
+          arch: x86_64
+          profile: pixel_c
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+          script: bash scripts/test-tablet.sh

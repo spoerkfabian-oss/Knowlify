@@ -1669,3 +1669,29 @@ fn a_copied_picture_is_pasted() {
     click(&mut w, "Back");
     assert!(w.state().notice.is_none());
 }
+
+#[test]
+fn a_very_large_text_is_shown_but_not_edited() {
+    let text = "A line of a very large text.\n".repeat(200_000);
+    let (dir, mut w) = window(&[("Large.md", &text), ("Small.md", "small")]);
+    open(&mut w, "Large");
+    wait(&mut w, |app| app.current.is_some());
+    assert!(w.query_by_label_contains("very large (5 MB)").is_some());
+    assert!(w
+        .query_by_role(egui::accesskit::Role::MultilineTextInput)
+        .is_none());
+    let rows = w.get_all_by_label("A line of a very large text.").count();
+    assert!((5..200).contains(&rows), "only what is in view: {rows}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Large.md")).unwrap(),
+        text
+    );
+
+    open(&mut w, "Small");
+    wait(&mut w, |app| app.current == Some(note("Small.md")));
+    w.state_mut().execute(Action::Edit(text.clone()), 1.0);
+    w.run_steps(2);
+    assert!(w.query_by_label_contains("very large (5 MB)").is_some());
+    click(&mut w, "Undo");
+    assert!(w.query_by_label_contains("very large").is_none());
+}

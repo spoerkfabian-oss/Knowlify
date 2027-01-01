@@ -37,6 +37,12 @@
 - 2027-01-01: PC: pictures and PDFs are inserted with a button, by dropping files on the window or with Ctrl+V (`insert.rs`,
   `app/inserts.rs`). Limits as on the tablet: 100 MB, 3000 pixels. Photos and pictures with EXIF data are written anew, upright and
   without the place where they were taken; other pictures stay as they are. The PDF pages come behind the page in view.
+- 2027-01-02: fixes after the code audit. Text notes over 5 MB could be saved, but not opened again. Now texts up to 64 MB are read, and
+  nothing larger is ever written. Measured: egui's text field needs about 250 times the text's size in memory (40 MB of text: 9.7 GB),
+  so texts over 5 MB are only shown, row by row (`large.rs`; 0.4 GB). Also: the list of notes in the sync is at most 32 MB, a message
+  to the MCP server at most 128 MB, GitHub Actions are pinned to commits, and a release needs the tests of both systems.
+  Left as it is: the moment between looking at a file and replacing it. Only a program that changes the notes folder in that very
+  moment could use it, and such a program can change the notes anyway.
 - 2027-01-01: the system's clipboard was never switched on in the PC app (feature `clipboard` of `eframe`), so text could not be copied
   to or from other programs. It is on now. Lesson: tests that put events in by hand do not show that the system sends them.
 - 2027-01-01: PC: the lasso (`lasso.rs`). Draw around things or click one; inside the frame they are moved, the full dot scales, the

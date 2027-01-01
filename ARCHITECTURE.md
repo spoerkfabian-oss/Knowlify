@@ -40,6 +40,7 @@ crates/
    ├─ pen_view.rs   # shows a pen note and follows the pointer on it
    ├─ curve.rs      # bends between the places of a stroke, for the screen only
    ├─ insert.rs     # reads pictures and PDFs for a pen note, on its own thread
+   ├─ large.rs      # shows very large texts, which the text field cannot hold
    ├─ lasso.rs      # choosing things on a page: frame, handles, tools and keys
    ├─ page_menu.rs  # pages and paper of a pen note
    ├─ typing.rs     # typing text on a page, check lists

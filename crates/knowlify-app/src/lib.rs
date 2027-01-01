@@ -9,6 +9,7 @@ mod devices_page;
 mod folders;
 mod icons;
 pub mod insert;
+pub mod large;
 pub mod lasso;
 pub mod look;
 pub mod monitor;

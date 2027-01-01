@@ -20,15 +20,18 @@ env:
   BUILD: ${{ github.run_number }}
 
 jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: installer
       - name: Install cargo-packager
@@ -75,7 +78,7 @@ jobs:
           # The uninstaller goes on in a copy of itself.
           for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
           if (Test-Path $dir) { throw 'still installed' }
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: windows
           path: out/*
@@ -85,14 +88,14 @@ jobs:
     # Ubuntu 22.04 (glibc 2.35): the packages then run on Zorin 17, Ubuntu 22.04 and newer.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Linux system libraries and package tools
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev rpm xvfb
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: installer
       - name: Build
@@ -106,20 +109,20 @@ jobs:
           knowlify-cli --help
           timeout 60 xvfb-run -a knowlify --demo --screenshot "$RUNNER_TEMP/shot.png"
           test -s "$RUNNER_TEMP/shot.png"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: linux
           path: target/packages/*
           if-no-files-found: error
 
   release:
-    needs: [windows, linux]
+    needs: [check, windows, linux]
     if: github.ref == 'refs/heads/claude/bold-franklin-ac2ko0'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           path: all
           merge-multiple: true
