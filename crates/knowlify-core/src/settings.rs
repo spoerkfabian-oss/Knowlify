@@ -10,6 +10,9 @@ const LAST_VAULT: &str = "last-vault.txt";
 /// Name of the file that holds the path of the vault that is kept alike with other devices.
 const SYNCED_VAULT: &str = "synced-vault.txt";
 
+/// Name of the file that holds the path of a folder the user's notes are still to be fetched from.
+const FETCH: &str = "fetch-from.txt";
+
 /// Name of the file that says whether Timesaver may watch.
 const MONITOR: &str = "timesaver.txt";
 /// Its content if so.
@@ -51,6 +54,16 @@ pub fn synced_vault(folder: &Path) -> Option<PathBuf> {
 /// Remembers which vault is kept alike with other devices; `None` = none.
 pub fn remember_synced(folder: &Path, vault: Option<&Path>) -> io::Result<()> {
     write_path(folder, SYNCED_VAULT, vault.unwrap_or(Path::new("")))
+}
+
+/// The folder the user's notes are still to be fetched from.
+pub fn to_fetch(folder: &Path) -> Option<PathBuf> {
+    read_path(&folder.join(FETCH))
+}
+
+/// Remembers from where the user's notes are to be fetched; `None` = done.
+pub fn remember_fetch(folder: &Path, from: Option<&Path>) -> io::Result<()> {
+    write_path(folder, FETCH, from.unwrap_or(Path::new("")))
 }
 
 fn write_path(folder: &Path, file: &str, path: &Path) -> io::Result<()> {

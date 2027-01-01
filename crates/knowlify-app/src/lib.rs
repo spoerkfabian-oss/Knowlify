@@ -8,6 +8,7 @@ mod devices_page;
 mod icons;
 pub mod look;
 pub mod monitor;
+pub mod own_folder;
 mod page_menu;
 pub mod pen_case;
 mod pen_view;

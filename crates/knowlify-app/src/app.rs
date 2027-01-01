@@ -20,6 +20,7 @@ use trace_client::{frame_mark, zone};
 use crate::claude::{self, Claude};
 use crate::devices;
 use crate::monitor;
+use crate::own_folder;
 use crate::pen_case::{Drawing, PenCase};
 use crate::pictures::Pictures;
 use crate::previews::Previews;
@@ -279,7 +280,7 @@ pub struct App {
     samsung_file: Option<mpsc::Receiver<Option<String>>>,
     /// How saving it went.
     pub(crate) samsung_report: Option<String>,
-    picker: Option<mpsc::Receiver<Option<PathBuf>>>,
+    picker: Option<mpsc::Receiver<Option<Result<PathBuf, &'static str>>>>,
     /// Folder for settings; `None` = remember nothing.
     settings: Option<PathBuf>,
     screenshot: Option<Screenshot>,
@@ -370,6 +371,10 @@ impl App {
             self.worker = Some(Worker::start(root.clone(), move || ctx.request_repaint()));
             self.send(Command::Search(self.search.clone()));
             if let Some(settings) = self.settings.clone() {
+                // Only into the user's own folder, not into another one chosen in between.
+                if self.vault == own_folder::own_folder() {
+                    self.send(Command::Fetch(settings.clone()));
+                }
                 self.send(Command::StartDevices(settings));
             }
         }
@@ -781,7 +786,12 @@ impl App {
             if let Some(start) = start {
                 dialog = dialog.set_directory(start);
             }
-            let _ = tx.send(dialog.pick_folder());
+            let wide = |folder: &PathBuf| own_folder::is_too_wide(folder);
+            let picked = dialog.pick_folder().map(|folder| match wide(&folder) {
+                true => Err(own_folder::TOO_WIDE),
+                false => Ok(folder),
+            });
+            let _ = tx.send(picked);
             ctx.request_repaint();
         });
         self.picker = Some(rx);
@@ -847,8 +857,10 @@ impl App {
                 Err(TryRecvError::Empty) => {}
                 answer => {
                     self.picker = None;
-                    if let Ok(Some(folder)) = answer {
-                        self.leaving = Some(Leaving::ToVault(folder));
+                    match answer {
+                        Ok(Some(Ok(folder))) => self.leaving = Some(Leaving::ToVault(folder)),
+                        Ok(Some(Err(reason))) => self.notice = Some(reason.to_owned()),
+                        _ => {}
                     }
                 }
             }
@@ -948,6 +960,29 @@ impl App {
             }
             Reply::ReadPen(path, result) => self.take_pen(path, result),
             Reply::SavedPen(path, edits, result) => self.take_saved_pen(path, edits, result),
+            Reply::Fetched(from, result, synced) => {
+                let from = from.display();
+                self.notice = Some(match result {
+                    Ok((copied, failed)) => {
+                        let rest = match failed {
+                            0 => String::new(),
+                            n => format!(" {n} files or folders there could not be read."),
+                        };
+                        let sync = if synced {
+                            " The exchange with your other devices is paused: they still have the files of the old \
+                             folder."
+                        } else {
+                            ""
+                        };
+                        format!(
+                            "Knowlify now has a folder of its own for your notes. {copied} were copied from {from}, \
+                             where nothing was changed.{rest}{sync}"
+                        )
+                    }
+                    Err(reason) => format!("Your notes could not be copied from {from}: {reason}"),
+                });
+                self.send(Command::Rescan);
+            }
             Reply::Imported(file, result) => {
                 let import = self.import.get_or_insert_default();
                 import.running = false;

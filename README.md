@@ -1,7 +1,7 @@
 # Knowlify
 
 A fast, local notebook for knowledge and projects. Your notes are ordinary Markdown files (`.md`) in a
-folder you choose. No account, no cloud, no lock-in.
+folder you choose (`Documents/Knowlify` at first). No account, no cloud, no lock-in.
 
 **Status:** early development, see [ROADMAP.md](ROADMAP.md).
 
@@ -26,7 +26,7 @@ Knowlify does not update itself yet: install the newer version over the old one.
 They end up in the folder `Samsung Notes`. Handwriting, typed text, tables, pictures and PDF pages come over; a
 report lists what does not (such as shapes and recordings). Keep the originals until you have checked the result.
 
-The other way: open a note and click the sheet at the top right → "Save note as Samsung Notes file…" (tablet: the share button → "Share as
+The other way: open a note and click the sheet at the top right → "Save note as Samsung Notes file…" (tablet: ⋮ at the top right → "Share as
 Samsung Notes file"). Open that file in Samsung Notes to go on there. It is a copy; changes do not come back by themselves.
 
 ## Draw, write and type on the computer
@@ -47,7 +47,7 @@ Knowlify must be open on both.
 
 1. On the computer, open the folder for your notes, click "Devices…" at the bottom left, then "Turn on". If Windows
    asks whether Knowlify may use the network, allow it for private networks.
-2. On the tablet, tap "My devices" at the left and turn on the switch.
+2. On the tablet, tap the sign with the devices at the left (on a phone: ≡, then "My devices") and turn on the switch.
 3. On one of them choose "Show a code here", type the code on the other and choose "Connect". This is needed once.
 
 From then on every change goes over within seconds. If a text was changed on both, both versions stay (one as a copy);
@@ -58,7 +58,7 @@ pen notes are put together. Only notes are exchanged, not other files in the fol
 Needs [Rust](https://rustup.rs); the right version is installed automatically.
 
 ```sh
-cargo run --release                          # start, then choose a folder
+cargo run --release                          # start
 cargo run --release -- --demo                # try it with made-up notes
 cargo run --release -- --vault <folder> --open <note.md>
 ```

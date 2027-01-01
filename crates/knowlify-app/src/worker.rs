@@ -24,7 +24,7 @@ use knowlify_core::settings;
 use trace_client::zone;
 
 use crate::devices::{self, Devices};
-use crate::monitor;
+use crate::{monitor, own_folder};
 
 /// While scanning, the visible list is refreshed after this many files.
 const REFRESH_EVERY: usize = 500;
@@ -82,6 +82,8 @@ pub enum Command {
     },
     /// Add this Samsung Notes file to the vault. The file itself stays as it is.
     Import(PathBuf),
+    /// Copy the user's notes from an older folder into the vault, if this settings folder says so.
+    Fetch(PathBuf),
     /// Remember the vault in this settings folder for the next start.
     Remember(PathBuf),
     /// Remember in this settings folder whether Timesaver may watch.
@@ -127,6 +129,9 @@ pub enum Reply {
     ReadPen(NotePath, Result<(Box<Notebook>, Arc<[u8]>), String>),
     /// Result of [`Command::SavePen`] with its `edits`; or what to tell the user.
     SavedPen(NotePath, u64, Result<SavedPen, String>),
+    /// Result of [`Command::Fetch`]: from where, how many notes were copied and how much could not be read, and
+    /// whether the older folder was exchanged with other devices.
+    Fetched(PathBuf, Result<(usize, usize), String>, bool),
     /// Result of [`Command::Import`]: the file's name; the new note and what is missing in it, or
     /// why it did not work.
     Imported(String, Result<(NotePath, Losses), String>),
@@ -311,6 +316,22 @@ impl State {
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
                 let result = self.import(&file);
                 (self.reply)(Reply::Imported(name.into_owned(), result));
+            }
+            Command::Fetch(settings) => {
+                let Some(from) = settings::to_fetch(&settings) else {
+                    return;
+                };
+                let (to, reply) = (self.vault.clone(), self.reply.clone());
+                // Looking through a whole computer takes long; saving must not wait for it.
+                std::thread::spawn(move || {
+                    let result = own_folder::fetch(&from, &to);
+                    if result.is_ok() {
+                        // Once only, also if something was left: a second time would bring back what was deleted since.
+                        let _ = settings::remember_fetch(&settings, None);
+                    }
+                    let synced = settings::synced_vault(&settings).as_ref() == Some(&from);
+                    reply(Reply::Fetched(from, result, synced));
+                });
             }
             Command::Remember(settings) => {
                 if let Err(e) = settings::remember_vault(&settings, self.vault.root()) {

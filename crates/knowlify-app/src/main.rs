@@ -11,7 +11,7 @@ use std::sync::mpsc;
 
 use anyhow::{bail, Context as _};
 use knowlify_app::app::{Action, App};
-use knowlify_app::{demo, look, monitor};
+use knowlify_app::{demo, look, monitor, own_folder};
 use knowlify_core::path::NotePath;
 use knowlify_core::settings;
 
@@ -91,7 +91,7 @@ fn run() -> anyhow::Result<()> {
     }
     let vault = args
         .vault
-        .or_else(|| settings.as_deref().and_then(settings::last_vault));
+        .or_else(|| settings.as_deref().and_then(own_folder::at_start));
 
     let (shot_tx, shot_rx) = mpsc::channel::<anyhow::Result<()>>();
     let screenshot = args.screenshot.clone();

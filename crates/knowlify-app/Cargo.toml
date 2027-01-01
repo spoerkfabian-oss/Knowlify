@@ -17,6 +17,7 @@ knowlify-sync.workspace = true
 anyhow.workspace = true
 egui.workspace = true
 eframe.workspace = true
+dirs = "6"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 png = "0.18"

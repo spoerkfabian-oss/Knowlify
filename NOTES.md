@@ -38,6 +38,9 @@
   `claude/bold-franklin-ac2ko0`.
 - 2026-12-26: Tablet and PC get the layout of Samsung Notes (folders at the side, notes as tiles with a preview,
   tools at the top), with our own icons and name. This replaces Musiton's layout on the PC.
+- 2027-01-01: The PC shows only notes the owner made, not every `.md` file on the computer.
+- 2027-01-01: The owner sent 32 pictures of Samsung Notes on phone, tablet and laptop as the template: Knowlify takes
+  over that arrangement, with its own icons and name. The pictures are private and not in this repo.
 
 ## Contracts with the other suite apps
 - Timesaver: the crate `trace-client`, pinned to a tag. Its session tells when to change something, such as a
@@ -54,6 +57,10 @@
 - Command line for other apps: `knowlify --vault <folder> --open <note path inside the vault>`.
 
 ## Technical decisions
+- The PC starts in `Documents/Knowlify`, like the tablet. Drives, the home folder (and what is around it), desktop, documents and
+  downloads are refused as notes folder: the owner had opened the home folder and saw 2956 foreign `.md` files. Who
+  has such a folder open is moved at the next start; pen notes and the text notes directly in it are copied
+  (`own_folder.rs`), nothing is deleted. `--vault` still opens everything.
 - Sync is off until the user turns it on, and belongs to one folder: opening another folder must not mix its notes
   into the tablet's. Versions are a counter per device and not the file time, because clocks differ and copying a
   file changes its time.
@@ -111,8 +118,8 @@
   the name is first taken with an empty file, then replaced. A crash in between leaves an empty file.
 
 ## Open issues
-- Sync: only notes (`.md`, `.knowlify`) are exchanged, no empty folders, no pictures beside a `.md`; pins stay on
-  each device. Both devices must have Knowlify open. A pen note that is renamed on one tablet while it is open and
+- Sync: only notes (`.md`, `.knowlify`) are exchanged, no empty folders, no pictures beside a `.md`; pins and folder
+  colours stay on each device. Both devices must have Knowlify open. A pen note that is renamed on one tablet while it is open and
   written on another ends up under both names.
 - Sync: some routers (guest networks) keep devices apart; then nothing helps but another network. On Windows the
   firewall asks once; if that was refused, the computer cannot be found, but can still find others.
@@ -134,6 +141,13 @@
 
 ## History
 
+- 2027-01-01: tablet version 9, arranged like the owner's pictures of Samsung Notes: a strip at the side that opens
+  into the folder tree, folders as coloured tiles above square note tiles, the way to a folder at the top, which shows
+  only its own notes ("All notes" shows every one; the search looks everywhere). In a note: one row of menus and one of
+  tools, on phones at the bottom; a second tap on a tool opens its card. Widths go from 1 to 100 (30 = the usual one; the old
+  three are read as 18, 30 and 60). New: folder colours, three quick colours, four pages of colours, straight lines, small
+  pictures of all pages, full screen, erasing a page's handwriting, German texts. Folder colours lie in the app's own settings, so they
+  do not go to other devices. Left for later: laser pointer, tape, formatted text, tables, camera, and the same arrangement on the PC.
 - 2026-12-31, owner's wish "the app should look like Samsung Notes": PC: signs instead of words on the buttons (the
   tablet's drawings), folders and everything else in a round box at the left, a round button with a pencil for a new
   note, dates below the tiles, all tools in one round bar. The line at the bottom only appears when something went wrong.
