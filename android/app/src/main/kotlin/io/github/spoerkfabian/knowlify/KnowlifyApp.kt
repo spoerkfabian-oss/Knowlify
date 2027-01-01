@@ -17,6 +17,6 @@ class KnowlifyApp : Application() {
     /** All state; see [Desk]. */
     val desk by lazy {
         val scope = MainScope()
-        Desk(scope, thread(), thread(), cacheDir, Pins(settings(this)), DeviceSync(this, scope, thread()))
+        Desk(scope, thread(), thread(), cacheDir, Pins(settings(this)), FolderColors(settings(this)), DeviceSync(this, scope, thread()))
     }
 }

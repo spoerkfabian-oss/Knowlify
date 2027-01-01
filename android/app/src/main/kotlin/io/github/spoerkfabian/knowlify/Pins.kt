@@ -32,3 +32,27 @@ class Pins(private val store: SharedPreferences) {
 
     fun renamed(from: String, to: String) = keep(paths.map { movedPath(it, from, to) }.toSet())
 }
+
+private const val FOLDER_COLORS = "folder_colors"
+
+/** Colours of folders, by their paths. Known to this device only. */
+class FolderColors(private val store: SharedPreferences) {
+    var colors: Map<String, Int> by mutableStateOf(
+        store.getStringSet(FOLDER_COLORS, null).orEmpty().mapNotNull { line ->
+            colorOf(line.substringBefore(' '))?.let { line.substringAfter(' ') to it }
+        }.toMap(),
+    )
+        private set
+
+    private fun keep(new: Map<String, Int>) {
+        colors = new
+        store.edit { putStringSet(FOLDER_COLORS, new.map { (path, color) -> "${hexOf(color)} $path" }.toSet()) }
+    }
+
+    /** Gives the folder a colour, or takes it away (null). */
+    fun set(path: String, color: Int?) = keep(if (color == null) colors - path else colors + (path to color))
+
+    fun deleted(path: String) = keep(colors.filterKeys { it != path && !it.startsWith("$path/") })
+
+    fun renamed(from: String, to: String) = keep(colors.mapKeys { movedPath(it.key, from, to) })
+}

@@ -15,19 +15,19 @@ class PenCaseTest {
 
     @Test
     fun favoritePensAreReadAsWritten() {
-        val pen = Favorite(isMarker = true, PenLook(0xFFFFC107.toInt(), PenSize.THICK))
+        val pen = Favorite(isMarker = true, PenLook(0xFFFFC107.toInt(), 100))
         assertEquals(pen, favoriteOf(pen.toString()))
-        val pencil = Favorite(isMarker = false, PenLook(0xFF000000.toInt(), PenSize.THIN, Nib.PENCIL))
+        val pencil = Favorite(isMarker = false, PenLook(0xFF000000.toInt(), 1, Nib.PENCIL))
         assertEquals(pencil, favoriteOf(pencil.toString()))
-        val old = Favorite(isMarker = false, PenLook(0xFF000000.toInt(), PenSize.THIN))
+        val old = Favorite(isMarker = false, PenLook(0xFF000000.toInt(), 18))
         assertEquals("kept by an older version", old, favoriteOf("pen #000000 THIN"))
-        for (wrong in listOf("", "pen", "pen #FFC107 HUGE", "pen yellow THIN")) assertNull(wrong, favoriteOf(wrong))
+        for (wrong in listOf("", "pen", "pen #FFC107 HUGE", "pen yellow THIN", "pen #FFC107 0", "pen #FFC107 101")) assertNull(wrong, favoriteOf(wrong))
     }
 
     @Test
     fun theNewestOwnColorsAreKept() {
-        assertEquals(listOf(4, 3, 2), withColor(listOf(3, 2, 1), 4))
+        assertEquals((8 downTo 1).toList(), withColor((7 downTo 0).toList(), 8))
         assertEquals(listOf(1, 3, 2), withColor(listOf(3, 2, 1), 1))
-        assertEquals("everyone has black", listOf(3), withColor(listOf(3), COLORS.first()))
+        assertEquals("everyone has black", listOf(3), withColor(listOf(3), PALETTES[0][0]))
     }
 }

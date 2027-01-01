@@ -31,10 +31,13 @@ private val DARK_COLORS = darkColorScheme(
     onPrimary = Color(0xFF00315C),
     primaryContainer = Color(0xFF1F5FA8),
     onPrimaryContainer = Color.White,
-    background = Color(0xFF0B0B0D),
-    surface = Color(0xFF0B0B0D),
-    surfaceContainer = Color(0xFF1D1D21),
-    secondaryContainer = Color(0xFF2C3440),
+    background = Color.Black,
+    surface = Color.Black,
+    onSurface = Color(0xFFF2F2F2),
+    surfaceContainer = Color(0xFF242426),
+    surfaceContainerHigh = Color(0xFF2E2E30),
+    surfaceContainerHighest = Color(0xFF4A4A4D),
+    secondaryContainer = Color(0xFF4A4A4D),
 )
 private val LIGHT_COLORS = lightColorScheme(
     primary = Color(0xFF1767C2),
@@ -43,7 +46,9 @@ private val LIGHT_COLORS = lightColorScheme(
     background = Color(0xFFF4F4F7),
     surface = Color(0xFFF4F4F7),
     surfaceContainer = Color.White,
-    secondaryContainer = Color(0xFFDCE8F7),
+    surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color(0xFFE1E1E6),
+    secondaryContainer = Color(0xFFE1E1E6),
 )
 
 /** The app's window: the list of notes, or the open note. */

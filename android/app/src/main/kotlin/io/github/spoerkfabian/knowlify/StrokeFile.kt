@@ -89,6 +89,13 @@ class PointLog(private val fileUnits: Float) {
     fun toByteArray(): ByteArray = points.array().copyOf(points.position())
 }
 
+/** The points of a straight line from the first to the last of these [points], all in the form of the file. */
+fun straightened(points: ByteArray): ByteArray {
+    val end = points.size - POINT_BYTES
+    if (end <= 0) return points
+    return points.copyOfRange(0, POINT_BYTES) + points.copyOfRange(end, points.size)
+}
+
 /** One point of a stroke in the file's units. */
 class FilePoint(val x: Int, val y: Int, val pressure: Int, val time: Int)
 

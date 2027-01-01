@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Knowlify (test)</string>
+    <string name="app_name" translatable="false">Knowlify (test)</string>
     <string name="pen">Pen</string>
     <string name="marker">Marker</string>
     <string name="eraser">Eraser</string>
@@ -12,7 +12,7 @@
     <string name="move">Move to a folder</string>
     <string name="to_bin">Delete</string>
     <string name="new_folder">New folder</string>
-    <string name="no_folders">There are no other folders. Make one at the side of the list.</string>
+    <string name="no_folders">There are no other folders. Make one in the list of notes.</string>
     <string name="delete_folder">Delete folder</string>
     <string name="delete_folder_text">The pen notes in it go into the bin for 30 days.</string>
     <string name="folder_not_empty">The pen notes are in the bin. The folder stays, because there are other files in it.</string>
@@ -33,7 +33,6 @@
     <string name="favorite">Favorite %1$d: %2$s</string>
     <string name="add_favorite">Keep this pen as a favorite</string>
     <string name="remove_favorite">Remove this favorite</string>
-    <string name="page">Page</string>
     <string name="new_page">New page below</string>
     <string name="page_up">Move page up</string>
     <string name="page_down">Move page down</string>
@@ -81,11 +80,8 @@
     <string name="exact">Only what I touch</string>
     <string name="only_marker">Marker only</string>
     <string name="any_color">Any color</string>
-    <string name="hue">Hue</string>
-    <string name="saturation">Saturation</string>
     <string name="brightness">Brightness</string>
     <string name="color_code">Color code</string>
-    <string name="use_color">Use this color</string>
     <string name="devices">My devices</string>
     <string name="devices_text">Your tablet and your computers can have the same notes. They exchange them directly with each other when they are in the same Wi-Fi and Knowlify is open on both. There is no account, and nothing goes to the internet.</string>
     <string name="devices_off">Turned off. Use the switch at the top to turn it on.</string>
@@ -109,23 +105,15 @@
     <string name="color">Color %1$d</string>
     <string name="share_pdf">Share as PDF</string>
     <string name="making_file">Making the file…</string>
-    <string name="share">Share</string>
     <string name="share_samsung">Share as Samsung Notes file</string>
     <string name="dark">Dark paper</string>
     <string name="all_notes">All notes</string>
     <string name="no_folder">Not in a folder</string>
     <string name="search">Search titles</string>
-    <plurals name="count">
-        <item quantity="one">%d note</item>
-        <item quantity="other">%d notes</item>
-    </plurals>
     <string name="nothing_found">Nothing found.</string>
-    <string name="thin">Thin</string>
-    <string name="medium">Medium</string>
-    <string name="thick">Thick</string>
     <string name="back">Back to the notes</string>
     <string name="new_note">New note</string>
-    <string name="no_notes">No notes yet. Tap “New note” and write with the pen.</string>
+    <string name="no_notes">No notes yet. Tap the pencil at the bottom and write with the pen.</string>
     <string name="unreadable">Files or folders that could not be read: %1$d</string>
     <string name="please_wait">One moment…</string>
     <string name="access_title">Where your notes are kept</string>
@@ -140,4 +128,25 @@
     <string name="unsaved_text">%1$s\n\nIf you leave now, what you wrote last is lost.</string>
     <string name="stay">Go back to the note</string>
     <string name="leave">Leave without saving</string>
+    <string name="folders">Folders</string>
+    <string name="rename_folder">Rename folder</string>
+    <string name="folder_color">Folder colour</string>
+    <string name="no_color">No colour</string>
+    <string name="light_mode">Light mode</string>
+    <string name="dark_mode">Dark mode</string>
+    <string name="folder_is_empty">There is no note in this folder yet.</string>
+    <string name="open_folder">Show the folders inside</string>
+    <string name="close_folder">Hide the folders inside</string>
+    <string name="close">Close</string>
+    <string name="width">Width</string>
+    <string name="thinner">Thinner</string>
+    <string name="thicker">Thicker</string>
+    <string name="straighten">Straighten lines</string>
+    <string name="no_own_colors">Colours you mix appear here.</string>
+    <string name="swatches">Swatches</string>
+    <string name="spectrum">Spectrum</string>
+    <string name="erase_page">Erase all handwriting on this page</string>
+    <string name="fullscreen">Full screen</string>
+    <string name="leave_fullscreen">Leave full screen</string>
+    <string name="pages_count">Pages: %1$d</string>
 </resources>

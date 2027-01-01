@@ -104,7 +104,13 @@ class PenView(
     /** 1 = the usual width of pen, marker and eraser. */
     var widthFactor = 1f
 
+    /** Every stroke becomes a straight line when the pen is lifted. */
+    var isStraight = false
+
     var eraserKind by eraser::kind
+
+    /** Told that the pages are touched. */
+    var onTouched: () -> Unit = {}
 
     /** Told whether something is chosen, each time that changes. */
     var onSelected: (Boolean) -> Unit = {}
@@ -234,6 +240,14 @@ class PenView(
         placePage()
     }
 
+    /** Erases all handwriting on the page in the middle of the screen. */
+    fun eraseInk() {
+        if (penPointer != null) return
+        lasso.clear()
+        sheet.replace(pageInView()?.strokes.orEmpty().associateWith { emptyList() })
+        changed()
+    }
+
     /** Changes the chosen things. */
     fun changeSelection(change: (Lasso) -> Unit) {
         if (penPointer != null) return
@@ -304,6 +318,7 @@ class PenView(
         if (action == MotionEvent.ACTION_DOWN) {
             palm.firstTouch()
             donePen = null
+            onTouched()
         }
         val pointers = (0 until event.pointerCount).map(event::getPointerId)
         if (action == MotionEvent.ACTION_POINTER_DOWN && isFinger && donePen in pointers) {
@@ -449,7 +464,7 @@ class PenView(
             marker = isMarker,
             nib = tip.kind,
             color = ColorUtils.setAlphaComponent(penColor, alpha),
-            width = width.roundToInt().toUInt(),
+            width = width.roundToInt().coerceAtLeast(1).toUInt(),
             points = ByteArray(0),
         )
         val shown = brushOf(isMarker, tip, inkOnPaper(data.color, isDark(on, darkPaper)), width / on.fileUnits)
@@ -500,7 +515,7 @@ class PenView(
     private fun write(event: MotionEvent, index: Int) {
         val writing = writing ?: return
         log(event, index)
-        awaitRest(writing, event.getX(index), event.getY(index))
+        if (!isStraight) awaitRest(writing, event.getX(index), event.getY(index))
         val predicted = predictor.predict()
         try {
             wet.addToStroke(event, event.getPointerId(index), writing.id, predicted)
@@ -552,6 +567,11 @@ class PenView(
         removeCallbacks(held)
         if (event != null && !isFinger) palm.penSeen(event.eventTime)
         when {
+            written != null && event != null && !canceled && isStraight -> {
+                wet.cancelStroke(written.id, event)
+                sheet.add(written.data.copy(points = straightened(written.log.toByteArray())))
+                changed()
+            }
             written != null && event != null && !canceled -> {
                 wet.finishStroke(event, pointer, written.id)
                 val kept = sheet.add(written.data.copy(points = written.log.toByteArray()))

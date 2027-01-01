@@ -13,13 +13,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -65,26 +69,36 @@ private enum class PaperColor(val argb: Int?, @param:StringRes val label: Int) {
     BLACK(0xFF000000.toInt(), R.string.color_black),
 }
 
-/** An icon that opens a menu of [entries]. */
+/** A line of a menu; [isOn] says whether what can be turned on and off is on. */
+class Entry(@param:StringRes val text: Int, val isOn: Boolean? = null, val action: () -> Unit)
+
+/** An icon that opens a menu of [groups] of entries. */
 @Composable
-fun IconMenu(@DrawableRes icon: Int, @StringRes name: Int, entries: List<Pair<Int, () -> Unit>>) {
+fun IconMenu(@DrawableRes icon: Int, @StringRes name: Int, vararg groups: List<Entry>) {
     var isOpen by remember { mutableStateOf(false) }
     Box {
         IconButton({ isOpen = true }) { Icon(painterResource(icon), stringResource(name)) }
-        DropdownMenu(isOpen, { isOpen = false }) {
-            for ((text, action) in entries) {
-                DropdownMenuItem({ Text(stringResource(text)) }, {
-                    isOpen = false
-                    action()
-                })
+        DropdownMenu(isOpen, { isOpen = false }, shape = RoundedCornerShape(24.dp)) {
+            groups.forEachIndexed { index, entries ->
+                if (index > 0) HorizontalDivider()
+                for (entry in entries) {
+                    DropdownMenuItem(
+                        { Text(stringResource(entry.text)) },
+                        {
+                            isOpen = false
+                            entry.action()
+                        },
+                        trailingIcon = entry.isOn?.let { { Switch(it, null, Modifier.scale(0.7f)) } },
+                    )
+                }
             }
         }
     }
 }
 
-/** What can be done with the page in the middle of the screen. */
+/** What can be done with the page in the middle of the screen. Shows the dialogs for it, too. */
 @Composable
-fun PageMenu(view: PenView) {
+fun pageEntries(view: PenView): List<Entry> {
     var deleting by remember { mutableStateOf<SheetPage?>(null) }
     var choosing by remember { mutableStateOf<SheetPage?>(null) }
 
@@ -94,27 +108,6 @@ fun PageMenu(view: PenView) {
         change(page)
         view.showPage(page)
     }
-    IconMenu(
-        R.drawable.ic_page,
-        R.string.page,
-        listOf(
-            R.string.new_page to {
-                val pages = view.sheet.pages
-                val page = view.pageInView()
-                if (page != null) {
-                    view.change { insertPage(page.id, System.currentTimeMillis()) }
-                    view.sheet.pages.getOrNull(pages.indexOf(page) + 1)?.let { view.showPage(it.id) }
-                }
-            },
-            R.string.paper to { choosing = view.pageInView() },
-            R.string.page_up to { act { view.change { movePage(it, false) } } },
-            R.string.page_down to { act { view.change { movePage(it, true) } } },
-            R.string.delete_page to {
-                val page = view.pageInView()
-                if (page?.isEmpty == true) view.change { deletePage(page.id) } else deleting = page
-            },
-        ),
-    )
     deleting?.let { page ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -137,6 +130,23 @@ fun PageMenu(view: PenView) {
             view.change { setPaper(pages.map { it.id }, kind, spacing, color) }
         }
     }
+    return listOf(
+        Entry(R.string.new_page) {
+            val pages = view.sheet.pages
+            val page = view.pageInView()
+            if (page != null) {
+                view.change { insertPage(page.id, System.currentTimeMillis()) }
+                view.sheet.pages.getOrNull(pages.indexOf(page) + 1)?.let { view.showPage(it.id) }
+            }
+        },
+        Entry(R.string.paper) { choosing = view.pageInView() },
+        Entry(R.string.page_up) { act { view.change { movePage(it, false) } } },
+        Entry(R.string.page_down) { act { view.change { movePage(it, true) } } },
+        Entry(R.string.delete_page) {
+            val page = view.pageInView()
+            if (page?.isEmpty == true) view.change { deletePage(page.id) } else deleting = page
+        },
+    )
 }
 
 @Composable

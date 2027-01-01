@@ -109,10 +109,10 @@ Block A was finished on 2026-12-27. Sync (T4) was built the same day. Next: bloc
 
 | Area | Works (tablet) | Block B – more tools | Block C – big or unclear |
 |---|---|---|---|
-| Pens | fountain pen, ballpoint, calligraphy, pencil, marker, 3 widths, any colour, favourite pens, writing with the finger (switch), held lines and shapes snap (line, circle, ellipse, triangle, rectangle), eraser (whole strokes, exact, marker only), pen button erases, lasso for strokes, text and pictures (move, scale, turn, duplicate, recolour, delete, copy to another page or note) | shading with a tilted pencil, mosaic pen, pipette, laser pointer | |
-| Shapes, text | text typed on the page in 3 sizes, check lists | bold/italic/lists, writing pad with magnifier, straighten lines | handwriting to text, solving sums |
-| Pages, PDF | add, move, delete pages; paper (blank, lines, squares, dots; 3 distances, 9 colours); insert pictures and PDFs, writing on them | tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
-| Notes | tiles, folders (make, rename, delete), search in titles, dark mode, rename, move, delete with a 30-day bin, pin, reading mode, share as PDF | tags, folder colours, sorting, export as picture and text | search in handwriting, lock with password, export to Word and PowerPoint |
+| Pens | fountain pen, ballpoint, calligraphy, pencil, marker, widths from 1 to 100, any colour, quick colours, favourite pens, writing with the finger (switch), held lines and shapes snap (line, circle, ellipse, triangle, rectangle), straight lines (switch), eraser (whole strokes, exact, marker only, all of a page), pen button erases, lasso for strokes, text and pictures (move, scale, turn, duplicate, recolour, delete, copy to another page or note) | shading with a tilted pencil, mosaic pen, pipette, laser pointer | |
+| Shapes, text | text typed on the page in 3 sizes, check lists | bold/italic/lists, writing pad with magnifier | handwriting to text, solving sums |
+| Pages, PDF | add, move, delete pages; paper (blank, lines, squares, dots; 3 distances, 9 colours); insert pictures and PDFs, writing on them; all pages small; full screen | tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
+| Notes | tiles, folders (make, rename, delete, colours), German or English, search in titles, dark mode, rename, move, delete with a 30-day bin, pin, reading mode, share as PDF | tags, sorting, export as picture and text | search in handwriting, lock with password, export to Word and PowerPoint |
 | Devices | sync in the same Wi-Fi with other tablets and computers | | |
 
 Not possible, or only in another way (to be told to the owner, not dropped silently): writing on the switched-off
@@ -121,6 +121,8 @@ Claude Code can already read and write text notes); working on one note at the s
 server, and the owner chose sync without account or cloud.
 
 The owner wants both to be one (2026-12-31): the PC gets what is missing first.
+Tablet and phone have the arrangement of the owner's pictures (2027-01-01); the PC gets the same next: strip and folder
+tree, folder tiles, the way at the top, cards for the tools.
 
 On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact), 3 widths, any colour, undo, new notes, pages and paper,
 typing on the page with check lists, search in typed text. Still only on the tablet: lasso, inserting pictures and PDFs, renaming, moving, bin, pin.

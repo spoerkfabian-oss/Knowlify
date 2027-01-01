@@ -13,11 +13,13 @@ The test version is called "Knowlify (test)" and installs beside the later app.
 | `KnowlifyApp.kt`, `MainActivity.kt` | Start, window, colours |
 | `StorageAccess.kt` | The notes' folder and the permission for it |
 | `Desk.kt` | State of the app: list, open note, saving by itself |
-| `NoteList.kt`, `Preview.kt` | Notes as tiles with previews, folders at the side |
+| `NoteList.kt`, `Folders.kt`, `Preview.kt` | Folders and notes as tiles with previews; the folder tree at the side, a drawer on phones |
 | `StartScreens.kt` | Asks for access; reports a folder that cannot be opened |
 | `DeviceSync.kt`, `DevicesScreen.kt` | Exchanging notes with other devices in the same Wi-Fi; the page to connect them |
-| `Tidying.kt`, `Pins.kt` | Renaming, moving, deleting and pinning notes; folders; the bin |
-| `NoteScreen.kt`, `Toolbar.kt`, `ColorDialog.kt` | The open note with its tools |
+| `Tidying.kt`, `Pins.kt` | Renaming, moving, deleting and pinning notes; folders and their colours; the bin |
+| `NoteScreen.kt`, `Toolbar.kt` | The open note: menus at the top, the tools below them, or at the bottom on phones |
+| `ToolCards.kt`, `ColorDialog.kt` | What a second tap on a tool opens: kind, width, colour; any colour |
+| `PageStrip.kt` | All pages of a note small |
 | `PageMenu.kt`, `TextDialog.kt`, `Insert.kt` | Pages and paper; typing text and check lists; reading pictures and PDFs to insert |
 | `PenCase.kt` | What was picked last: tool, colours, widths, kind of eraser, favourite pens, what was copied |
 | `Sheet.kt`, `StrokeFile.kt` | The note's pages and strokes, between the file's units and the screen's |
@@ -26,6 +28,8 @@ The test version is called "Knowlify (test)" and installs beside the later app.
 | `Eraser.kt`, `Lasso.kt` | Erasing (whole strokes or only what is touched); choosing, moving, turning, scaling, changing and copying strokes, text and pictures |
 | `PdfExport.kt` | A note as PDF, handed to another app |
 | `PageArt.kt`, `PaperColor.kt`, `Images.kt` | Paper, typed text, pictures and PDF pages |
+
+Texts are in `res/values` (English) and `res/values-de` (German); the device's language decides.
 
 Build (needs JDK 21, Gradle 8.14, the Android SDK 36 with an NDK, `ANDROID_HOME` set, `cargo-ndk` and the
 Rust target `aarch64-linux-android`):

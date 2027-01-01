@@ -11,7 +11,9 @@ import io.github.spoerkfabian.knowlify.core.NoteInfo
 import io.github.spoerkfabian.knowlify.core.NoteList
 import io.github.spoerkfabian.knowlify.core.NotesFolder
 import io.github.spoerkfabian.knowlify.core.PageChange
+import io.github.spoerkfabian.knowlify.core.PageInfo
 import io.github.spoerkfabian.knowlify.core.PenNote
+import io.github.spoerkfabian.knowlify.core.PenStroke
 import io.github.spoerkfabian.knowlify.core.Problem
 import java.io.File
 import java.io.IOException
@@ -29,6 +31,9 @@ private const val MAX_PREVIEWS = 80
 
 /** How long until the next save if the first change is [unsavedFor] milliseconds old. */
 fun saveDelay(unsavedFor: Long): Long = (MAX_WAIT_MS - unsavedFor).coerceIn(0, PAUSE_MS)
+
+/** The folder around [folder]; empty = the outermost one. */
+fun outerFolder(folder: String): String = folder.substringBeforeLast('/', "")
 
 /** Whether an open note is in its file. */
 sealed interface SaveState {
@@ -59,6 +64,7 @@ class Desk(
     /** For files that are only needed for a moment. */
     private val cache: File,
     val pins: Pins,
+    val folderColors: FolderColors,
     val sync: DeviceSync,
 ) {
     init {
@@ -86,8 +92,8 @@ class Desk(
     var mustDecide by mutableStateOf(false)
         private set
 
-    /** The folder shown in the list; null = all notes, empty = notes outside of folders. */
-    var shownFolder: String? by mutableStateOf(null)
+    /** The folder shown in the list; null = all notes, empty = the outermost one. */
+    var shownFolder: String? by mutableStateOf("")
     var search by mutableStateOf("")
 
     /** The notes in the bin while it is shown instead of the list. */
@@ -152,6 +158,7 @@ class Desk(
     fun showFolder(folder: String?) {
         bin = null
         showsDevices = false
+        search = ""
         shownFolder = folder
     }
 
@@ -218,7 +225,12 @@ class Desk(
         try {
             val isGone = withContext(files) { notes.deleteFolder(folder, System.currentTimeMillis()) }
             pins.deleted(folder)
-            if (isGone) shownFolder = null else problem = left
+            if (isGone) {
+                folderColors.deleted(folder)
+                shownFolder = outerFolder(folder)
+            } else {
+                problem = left
+            }
         } finally {
             readList()
         }
@@ -231,6 +243,7 @@ class Desk(
             val new = withContext(files) { change(folder) }
             if (path != null && new != null) {
                 pins.renamed(path, new)
+                folderColors.renamed(path, new)
                 shownFolder = shownFolder?.let { movedPath(it, path, new) }
             }
         } finally {
@@ -276,6 +289,10 @@ class Desk(
         if (drawn != null) previews.put(key, drawn)
         return drawn
     }
+
+    /** A small picture of a page of the open [note] with these [strokes]. */
+    suspend fun pagePicture(note: OpenNote, page: PageInfo, strokes: List<PenStroke>, dark: Boolean): Bitmap =
+        withContext(drawing) { drawPage(note.note, page, strokes, cache, dark) }
 
     /**
      * Changes the open note with something slow, like reading a file: [change] runs in the background and

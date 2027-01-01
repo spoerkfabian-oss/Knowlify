@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -48,7 +49,7 @@ private const val DAYS_IN_BIN = 30
 fun daysLeft(deleted: Long, now: Long): Int =
     (DAYS_IN_BIN - (now - deleted) / DAY_MS).toInt().coerceIn(0, DAYS_IN_BIN)
 
-private enum class Asking { NOTHING, NAME, FOLDER, DELETE }
+private enum class Asking { NOTHING, NEW, NAME, FOLDER, COLOR, DELETE }
 
 /** A button with three dots; [items] gets what closes the menu. */
 @Composable
@@ -102,24 +103,39 @@ fun NoteMenu(desk: Desk, note: NoteInfo) {
     }
 }
 
-/** What can be done with a folder. */
+/** What can be done with the shown folder and with the list. */
 @Composable
-fun FolderMenu(desk: Desk, folder: String) {
+fun FolderMenu(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
     var asking by remember { mutableStateOf(Asking.NOTHING) }
     val done = { asking = Asking.NOTHING }
     val left = stringResource(R.string.folder_not_empty)
+    val folder = desk.shownFolder.orEmpty()
     Menu { close ->
-        Item(R.string.rename) {
+        fun ask(what: Asking) {
             close()
-            asking = Asking.NAME
+            asking = what
         }
-        Item(R.string.delete_folder) {
+        Item(R.string.new_folder) { ask(Asking.NEW) }
+        if (folder.isNotEmpty()) {
+            Item(R.string.folder_color) { ask(Asking.COLOR) }
+            Item(R.string.rename_folder) { ask(Asking.NAME) }
+            Item(R.string.delete_folder) { ask(Asking.DELETE) }
+        }
+        Item(if (dark) R.string.light_mode else R.string.dark_mode) {
             close()
-            asking = Asking.DELETE
+            onDark(!dark)
         }
     }
     when (asking) {
-        Asking.NAME -> NameDialog(R.string.rename, folder.substringAfterLast('/'), done) {
+        Asking.NEW -> NameDialog(R.string.new_folder, "", done) {
+            done()
+            desk.createFolder(it)
+        }
+        Asking.COLOR -> FolderColorDialog(done) {
+            done()
+            desk.folderColors.set(folder, it)
+        }
+        Asking.NAME -> NameDialog(R.string.rename_folder, folder.substringAfterLast('/'), done) {
             done()
             desk.renameFolder(folder, it)
         }
@@ -129,6 +145,24 @@ fun FolderMenu(desk: Desk, folder: String) {
         }
         else -> {}
     }
+}
+
+@Composable
+private fun FolderColorDialog(onClose: () -> Unit, onColor: (Int?) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.folder_color)) },
+        text = {
+            FlowRow {
+                // Black says nothing on a folder.
+                for ((index, color) in PALETTES.take(2).flatten().drop(1).withIndex()) {
+                    ColorChoice(stringResource(R.string.color, index + 1), color, false) { onColor(color) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { TextButton({ onColor(null) }) { Text(stringResource(R.string.no_color)) } },
+    )
 }
 
 /** Asks for a name; [title] says what for. */
@@ -184,7 +218,7 @@ private fun FolderDialog(desk: Desk, note: NoteInfo, onClose: () -> Unit) {
                         },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(if (folder.isEmpty()) folderName("") else folder.replace("/", " › "))
+                        Text(if (folder.isEmpty()) stringResource(R.string.no_folder) else folder.replace("/", " › "))
                     }
                 }
             }
@@ -224,7 +258,7 @@ fun BinScreen(desk: Desk, notes: List<DeletedNote>, modifier: Modifier) {
                         Text(note.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val days = daysLeft(note.at, now)
                         Text(
-                            listOf(folderName(note.folder), pluralStringResource(R.plurals.days_left, days, days)).joinToString(" · "),
+                            listOf(note.folder.ifEmpty { stringResource(R.string.no_folder) }, pluralStringResource(R.plurals.days_left, days, days)).joinToString(" · "),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )

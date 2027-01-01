@@ -13,8 +13,9 @@ android {
         // The oldest Galaxy Tab S6 Lite was sold with Android 10.
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // One more for every version that is given to someone.
+        versionCode = 9
+        versionName = "0.1.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Tablets are ARM; the emulator on a PC needs x86_64.
         ndk { abiFilters += providers.gradleProperty("emulatorAbi").getOrElse("arm64-v8a") }
