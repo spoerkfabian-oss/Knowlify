@@ -2,8 +2,8 @@ name: Installers
 
 on:
   push:
-    # The default branch: what is published there reaches the owner.
-    branches: [claude/bold-franklin-ac2ko0]
+    # What is pushed to the default branch is published and reaches the owner. That is to become `main`.
+    branches: [main, claude/bold-franklin-ac2ko0]
     paths-ignore: ["**.md"]
   workflow_dispatch:
 
@@ -117,7 +117,7 @@ jobs:
 
   release:
     needs: [check, windows, linux]
-    if: github.ref == 'refs/heads/claude/bold-franklin-ac2ko0'
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     permissions:
       contents: write

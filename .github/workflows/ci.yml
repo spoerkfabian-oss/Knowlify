@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     # There the installers run these checks themselves and publish only if they pass.
-    branches-ignore: [claude/bold-franklin-ac2ko0]
+    branches-ignore: [main, claude/bold-franklin-ac2ko0]
   workflow_call:
 
 permissions:
