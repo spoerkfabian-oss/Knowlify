@@ -463,8 +463,8 @@ fn rub(
     }
 }
 
-/// The stroke as the note gets it.
-fn evened(mut stroke: Stroke) -> Stroke {
+/// The stroke as the note gets it, and as it is shown while it is drawn.
+pub fn evened(mut stroke: Stroke) -> Stroke {
     for _ in 0..SMOOTHINGS {
         smooth(&mut stroke.points);
     }

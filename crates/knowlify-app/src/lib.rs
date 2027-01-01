@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod claude;
+mod curve;
 pub mod demo;
 pub mod devices;
 mod devices_page;

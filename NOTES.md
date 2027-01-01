@@ -34,6 +34,9 @@
 - 2026-12-26: Until 28 December only "Knowlify mit Samsung-Notes-Import" builds Knowlify, on
   `claude/keen-lamport-wwnzl5` (it holds everything from `claude/bold-franklin-ac2ko0` up to build-5). The other
   session's unsaved work on the tablet pages is given up; they are built anew here.
+- 2027-01-01: PC: smoother pen lines. A mouse moved quickly leaves places far apart, which were joined by straight lines. Now
+  they are joined by bends (`curve.rs`), only while drawing on the screen: the file keeps the places as they were. A line is evened
+  out while it is drawn, so it does not jump any more when the pen is lifted.
 - 2026-12-31: that session stopped with a handover; "Rust Wissens-Notizbuch Projekt-Setup" goes on, on
   `claude/bold-franklin-ac2ko0`.
 - 2026-12-26: Tablet and PC get the layout of Samsung Notes (folders at the side, notes as tiles with a preview,

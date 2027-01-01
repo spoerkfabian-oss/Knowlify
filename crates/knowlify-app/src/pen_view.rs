@@ -10,7 +10,8 @@ use knowlify_core::ink::{
 use knowlify_core::path::NotePath;
 
 use crate::app::{Action, PenMove, TextStep};
-use crate::pen_case::{Drawing, Held, PenCase};
+use crate::curve::bent;
+use crate::pen_case::{evened, Drawing, Held, PenCase};
 use crate::pictures::{self, Pictures};
 use crate::typing::{self, Typing};
 
@@ -412,7 +413,7 @@ fn draw_page(
         match drawing {
             Some(Drawing::Ink {
                 page: on, stroke, ..
-            }) if *on == page.id => draw(stroke),
+            }) if *on == page.id => draw(&evened(stroke.clone())),
             _ => {}
         }
     }
@@ -503,7 +504,7 @@ fn draw_stroke(
         return;
     }
     // Points that fall on the same spot of the screen only cost time.
-    let mut points: Vec<(Pos2, &Point)> = Vec::new();
+    let mut points: Vec<(Pos2, Point)> = Vec::new();
     for (i, point) in stroke.points.iter().enumerate() {
         let place = at(point);
         let last = i + 1 == stroke.points.len();
@@ -512,10 +513,11 @@ fn draw_stroke(
                 .last()
                 .is_none_or(|(p, _)| p.distance_sq(place) > 0.5)
         {
-            points.push((place, point));
+            points.push((place, *point));
         }
     }
-    let Some(&(first, point)) = points.first() else {
+    let points = bent(&points);
+    let Some((first, point)) = points.first() else {
         return;
     };
     let color = ink_on_paper(stroke.color, dark);
@@ -525,7 +527,7 @@ fn draw_stroke(
         ((full * width).max(MIN_WIDTH), opacity)
     };
     if points.len() == 1 {
-        painter.circle_filled(first, look(point, point).0 / 2.0, color);
+        painter.circle_filled(*first, look(point, point).0 / 2.0, color);
         return;
     }
     if stroke.tool == Tool::Marker || stroke.color[3] < 255 {
@@ -541,7 +543,7 @@ fn draw_stroke(
         return;
     }
     // In pieces of one look with round joints: a line gets spikes where the pen turns sharply.
-    let looks: Vec<_> = points.windows(2).map(|p| look(p[0].1, p[1].1)).collect();
+    let looks: Vec<_> = points.windows(2).map(|p| look(&p[0].1, &p[1].1)).collect();
     let is_joint = |i: usize| gap([i - 1, i, i + 1].map(|i| points[i].0), looks[i].0) > MAX_GAP;
     let mut start = 0;
     for i in 1..points.len() {
