@@ -119,6 +119,7 @@ impl App {
             }
         }
         if !problems.is_empty() {
+            let problems: Vec<_> = problems.into_iter().map(tr).collect();
             self.notice = Some(format!("Not inserted: {}", problems.join("; ")));
         }
     }

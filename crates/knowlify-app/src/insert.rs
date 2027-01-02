@@ -10,6 +10,7 @@ use hayro::hayro_syntax::Pdf;
 use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
 use knowlify_core::ink::Media;
 
+use crate::lang::tr;
 use crate::pictures;
 
 /// Largest file, as on the tablet, whose memory has no room for more.
@@ -85,8 +86,8 @@ pub fn start(source: Source, ctx: egui::Context) -> mpsc::Receiver<Found> {
 fn read_all(source: Source) -> Found {
     let files = match source {
         Source::Ask => {
-            let dialog = rfd::FileDialog::new().set_title("Insert pictures or PDFs");
-            let dialog = dialog.add_filter("Pictures and PDFs", &ENDINGS);
+            let dialog = rfd::FileDialog::new().set_title(tr("Insert pictures or PDFs"));
+            let dialog = dialog.add_filter(tr("Pictures and PDFs"), &ENDINGS);
             dialog.pick_files().unwrap_or_default()
         }
         Source::Files(files) => files,

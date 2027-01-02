@@ -8,6 +8,7 @@ use knowlify_core::ink::{Nib, Page};
 
 use crate::app::{Action, PageStep};
 use crate::icons;
+use crate::lang::tr;
 use crate::pen_case::{Held, PenCase, Size, WIDTHS};
 use crate::pen_view::ink_on_paper;
 
@@ -94,10 +95,10 @@ pub fn toolbar(
             is_picked = true;
         }
         if is_held && held != Held::Lasso {
-            button = button.on_hover_text(format!("{name}: click again for more"));
+            button = button.on_hover_text(tr(format!("{name}: click again for more")));
             card(&button, button.clicked()).show(|ui| {
                 ui.set_width(WIDTH);
-                head(ui, name);
+                head(ui, &tr(name));
                 match held {
                     Held::Pen | Held::Marker => pen_card(ui, &mut new, dark),
                     Held::Eraser => eraser_card(ui, &mut new, page, actions),
@@ -106,7 +107,7 @@ pub fn toolbar(
                 }
             });
         } else {
-            button.on_hover_text(name);
+            button.on_hover_text(tr(name));
         }
     }
     if !matches!(new.held, Held::Eraser | Held::Lasso) {
@@ -153,11 +154,11 @@ fn pen_card(ui: &mut Ui, case: &mut PenCase, dark: bool) {
         let width = WIDTH / count as f32;
         ui.spacing_mut().item_spacing.x = 0.0;
         if is_marker {
-            standing(ui, "Marker pen", width, true, color, marker);
+            standing(ui, &tr("Marker pen"), width, true, color, marker);
             return;
         }
         for (name, nib, draw) in NIBS {
-            if standing(ui, name, width, case.nib == nib, color, draw).clicked() {
+            if standing(ui, &tr(name), width, case.nib == nib, color, draw).clicked() {
                 case.nib = nib;
             }
         }
@@ -165,8 +166,8 @@ fn pen_card(ui: &mut Ui, case: &mut PenCase, dark: bool) {
     favorites(ui, case, dark);
     ui.separator();
     width_row(ui, case);
-    ui.checkbox(&mut case.is_straight, "Straight lines")
-        .on_hover_text("Every line goes straight from its beginning to its end");
+    ui.checkbox(&mut case.is_straight, tr("Straight lines"))
+        .on_hover_text(tr("Every line goes straight from its beginning to its end"));
     ui.separator();
     if let Some(color) = palette(ui, Some([r, g, b]), dark) {
         case.set_color(color);
@@ -188,8 +189,8 @@ fn favorites(ui: &mut Ui, case: &mut PenCase, dark: bool) {
         };
         let star = icons::STAR.colored_button(name, color);
         let star = ui.add_enabled(is_kept || case.can_keep(), star.frame_when_inactive(false));
-        let star = star.on_disabled_hover_text("There is no room for more favourites");
-        if star.on_hover_text(name).clicked() {
+        let star = star.on_disabled_hover_text(tr("There is no room for more favourites"));
+        if star.on_hover_text(tr(name)).clicked() {
             case.toggle(in_hand);
         }
         let kept: Vec<_> = case.favorites().collect();
@@ -205,7 +206,7 @@ fn favorites(ui: &mut Ui, case: &mut PenCase, dark: bool) {
             let button = icon.colored_button(&name, ink_on_paper([r, g, b, 255], dark));
             let is_held = pen == in_hand;
             let button = button.selected(is_held).frame_when_inactive(is_held);
-            if ui.add(button).on_hover_text(name).clicked() {
+            if ui.add(button).on_hover_text(tr(name)).clicked() {
                 case.take(pen);
             }
         }
@@ -214,16 +215,16 @@ fn favorites(ui: &mut Ui, case: &mut PenCase, dark: bool) {
 
 fn eraser_card(ui: &mut Ui, case: &mut PenCase, page: Option<&Page>, actions: &mut Vec<Action>) {
     ui.radio_value(&mut case.is_exact, false, "Whole strokes")
-        .on_hover_text("Erases every stroke it touches");
+        .on_hover_text(tr("Erases every stroke it touches"));
     ui.radio_value(&mut case.is_exact, true, "Exact")
-        .on_hover_text("Erases only what it touches");
+        .on_hover_text(tr("Erases only what it touches"));
     width_row(ui, case);
-    ui.checkbox(&mut case.only_marker, "Only the marker");
+    ui.checkbox(&mut case.only_marker, tr("Only the marker"));
     ui.separator();
     ui.vertical_centered(|ui| {
-        let button = ui.add_enabled(page.is_some(), egui::Button::new("Erase the page"));
+        let button = ui.add_enabled(page.is_some(), egui::Button::new(tr("Erase the page")));
         let what = "Erases all strokes on the page in view. Undo brings them back.";
-        if button.on_hover_text(what).clicked() {
+        if button.on_hover_text(tr(what)).clicked() {
             actions.extend(page.map(|page| Action::Page(page.id.clone(), PageStep::EraseInk)));
             ui.close();
         }
@@ -237,7 +238,7 @@ fn text_card(ui: &mut Ui, case: &mut PenCase, dark: bool) {
             ("Medium", Size::Medium),
             ("Large", Size::Thick),
         ] {
-            ui.selectable_value(&mut case.text.size, size, name);
+            ui.selectable_value(&mut case.text.size, size, tr(name));
         }
     });
     ui.separator();
@@ -257,7 +258,7 @@ fn width_row(ui: &mut Ui, case: &mut PenCase) {
         // Room for the number and the other button.
         ui.spacing_mut().slider_width = ui.available_width() - 76.0;
         let slider = ui.add(Slider::new(width, WIDTHS).show_value(false));
-        slider.widget_info(|| WidgetInfo::slider(true, f64::from(*width), "Width"));
+        slider.widget_info(|| WidgetInfo::slider(true, f64::from(*width), tr("Width")));
         let number = vec2(26.0, ui.spacing().interact_size.y);
         ui.add_sized(number, egui::Label::new(width.to_string()));
         let thicker = ui.add_enabled(*width < *WIDTHS.end(), icons::PLUS.button("Thicker"));
@@ -276,7 +277,7 @@ pub fn swatches(ui: &mut Ui, chosen: Option<[u8; 3]>, dark: bool) -> Option<[u8;
             let free = WIDTH - row.len() as f32 * ui.spacing().interact_size.y;
             ui.spacing_mut().item_spacing.x = (free / gaps).max(0.0);
             for (name, color) in row {
-                if swatch(ui, name, color, chosen == Some(color), dark).clicked() {
+                if swatch(ui, &tr(name), color, chosen == Some(color), dark).clicked() {
                     new = Some(color);
                 }
             }
@@ -291,7 +292,7 @@ pub fn palette(ui: &mut Ui, chosen: Option<[u8; 3]>, dark: bool) -> Option<[u8; 
     let Some([r, g, b]) = chosen else {
         return new; // Trying out colours would change the chosen things many times.
     };
-    ui.collapsing("Another colour", |ui| {
+    ui.collapsing(tr("Another colour"), |ui| {
         let mut own = Color32::from_rgb(r, g, b);
         let only_opaque = egui::color_picker::Alpha::Opaque;
         if egui::color_picker::color_picker_color32(ui, &mut own, only_opaque) {
@@ -308,7 +309,7 @@ fn quick_colors(ui: &mut Ui, case: &mut PenCase, dark: bool) -> bool {
     for index in 0..case.quick.len() {
         let color = case.quick[index];
         let is_chosen = case.color() == Some(color);
-        let name = format!("Quick colour {}", index + 1);
+        let name = tr(format!("Quick colour {}", index + 1));
         let button = swatch(ui, &name, color, is_chosen, dark);
         is_clicked |= button.clicked();
         if button.clicked() && !is_chosen {

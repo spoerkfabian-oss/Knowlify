@@ -7,6 +7,8 @@ The short version is in the [README](../README.md).
 Everything is in one folder, `Documents/Knowlify` at first; "Open folder…" at the bottom left takes another one. Text notes
 are ordinary `.md` files that any editor opens. Pen notes are `.knowlify` files, one per note. Everything is saved by itself.
 
+Knowlify speaks English or German, like your system. "Settings…" at the bottom left changes that on the computer.
+
 ## Keep the notes in order
 
 - **New folder:** ⋮ at the top right, "New folder…". It is made where you are.

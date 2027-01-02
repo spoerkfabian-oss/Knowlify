@@ -11,6 +11,7 @@ use knowlify_core::path::NotePath;
 
 use crate::app::{Action, PenMove, TextStep};
 use crate::curve::bent;
+use crate::lang::tr;
 use crate::lasso::{self, Choice, Grip, Pull};
 use crate::pen_case::{evened, Drawing, Held, PenCase};
 use crate::pictures::{self, Pictures};
@@ -764,7 +765,7 @@ fn draw_picture(
             painter.add(Shape::closed_line(corners.into(), Line::new(1.0, gray)));
             if matches!(state, pictures::Picture::Failed) {
                 let font = egui::FontId::proportional(14.0);
-                let text = "This picture cannot be shown";
+                let text = tr("This picture cannot be shown");
                 painter.text(
                     place.center(),
                     egui::Align2::CENTER_CENTER,

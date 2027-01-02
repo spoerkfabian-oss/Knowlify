@@ -17,6 +17,7 @@ use knowlify_core::document::Document;
 use knowlify_core::ink::{Id, InkError, Media, Notebook, A4_WIDTH};
 use knowlify_core::path::{NoteKind, NotePath};
 use knowlify_core::samsung::Losses;
+use knowlify_core::settings::Language;
 use knowlify_core::vault::{ReadError, SaveError};
 use trace_client::{frame_mark, zone};
 
@@ -24,6 +25,7 @@ use crate::claude::{self, Claude};
 use crate::devices;
 use crate::folders;
 use crate::insert::Source;
+use crate::lang::{self, tr};
 use crate::large::{self, Rows};
 use crate::lasso::{Choice, LassoStep};
 use crate::marks::{AllMarks, Marks};
@@ -60,6 +62,8 @@ pub enum Action {
     Search(String),
     /// Show this folder (empty = the outermost ones); `None` = all notes.
     ShowFolder(Option<String>),
+    /// Speak this language; `None` = that of the system.
+    Speak(Option<Language>),
     /// Keep this note at the top, or no longer.
     Pin(NotePath),
     /// Give this folder a colour; `None` = the usual one.
@@ -271,6 +275,8 @@ pub struct App {
     pub(crate) pen_case: PenCase,
     /// The pen case is not remembered yet.
     are_pens_new: bool,
+    /// The language the user chose; `None` = that of the system.
+    pub(crate) language: Option<Language>,
     /// Pinned notes and colours of folders in this vault.
     pub marks: Marks,
     /// Those of every vault.
@@ -359,6 +365,7 @@ impl App {
             pen: None,
             pen_case: PenCase::default(),
             are_pens_new: false,
+            language: None,
             marks: Marks::default(),
             all_marks: AllMarks::default(),
             drawing: None,
@@ -419,6 +426,12 @@ impl App {
                 self.send(Command::RememberPens(settings, pens));
             }
         }
+    }
+
+    /// Starts with this language chosen.
+    pub fn with_language(mut self, language: Option<Language>) -> Self {
+        self.language = language;
+        self
     }
 
     /// Starts with these pins and colours, as [`AllMarks::to_string`] wrote them.
@@ -602,6 +615,13 @@ impl App {
                 if let Some(note) = self.shown_mut() {
                     note.doc.edit(&text, now);
                     note.last_edit = now;
+                }
+            }
+            Action::Speak(language) => {
+                self.language = language;
+                lang::choose(language);
+                if let Some(settings) = self.settings.clone() {
+                    self.send(Command::RememberLanguage(settings, language));
                 }
             }
             Action::Pin(note) => self.mark(|marks| marks.toggle_pin(note.as_str())),
@@ -952,7 +972,8 @@ impl App {
         let ctx = self.ctx.clone();
         let start = self.vault.clone();
         std::thread::spawn(move || {
-            let mut dialog = rfd::FileDialog::new().set_title("Choose the folder with your notes");
+            let mut dialog =
+                rfd::FileDialog::new().set_title(tr("Choose the folder with your notes"));
             if let Some(start) = start {
                 dialog = dialog.set_directory(start);
             }
@@ -975,7 +996,7 @@ impl App {
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
             let files = rfd::FileDialog::new()
-                .set_title("Choose the exported notes")
+                .set_title(tr("Choose the exported notes"))
                 .add_filter("Samsung Notes", &["sdocx", "sdoc"])
                 .pick_files();
             let _ = tx.send(files.unwrap_or_default());

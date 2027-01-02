@@ -22,6 +22,7 @@ hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 png = "0.18"
 rfd = "0.18"
+sys-locale = "0.3.2"
 tempfile.workspace = true
 # Timesaver's recorder. Only here: the tablet app does not have it.
 trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", rev = "d1b73a37c9b630ff4682344056068acdb0f8a053" }

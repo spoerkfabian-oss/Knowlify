@@ -9,6 +9,7 @@ use egui::{
 
 use crate::app::{Action, App};
 use crate::icons::{self, Icon};
+use crate::lang::tr;
 use crate::{look, tidying};
 
 /// Sides of a folder's tile.
@@ -63,11 +64,11 @@ fn inside<'a>(
 }
 
 /// What the notes on the tiles have in common.
-pub fn title(folder: Option<&str>) -> &str {
+pub fn title(folder: Option<&str>) -> String {
     match folder {
-        None => "All notes",
-        Some("") => "Folders",
-        Some(folder) => name_of(folder),
+        None => tr("All notes"),
+        Some("") => tr("Folders"),
+        Some(folder) => name_of(folder).to_owned(),
     }
 }
 
@@ -86,9 +87,10 @@ pub struct Row<'a> {
 }
 
 impl Row<'_> {
-    /// Draws it; only the sign if there is no room for more.
+    /// Draws it with its name in the user's language; only the sign if there is no room for more.
     pub fn show(&self, ui: &mut Ui) -> Response {
-        self.draw(ui, 0.0, Id::unique(("row", self.name)))
+        let name = &tr(self.name);
+        Row { name, ..*self }.draw(ui, 0.0, Id::unique(("row", self.name)))
     }
 
     fn draw(&self, ui: &mut Ui, indent: f32, id: Id) -> Response {
@@ -182,7 +184,7 @@ fn branch(ui: &mut Ui, app: &App, around: &str, depth: usize, actions: &mut Vec<
             } else {
                 (icons::RIGHT, "Open")
             };
-            let what = format!("{verb} {path}");
+            let what = tr(format!("{verb} {path}"));
             arrow.widget_info(|| WidgetInfo::labeled(Role::Button, true, &what));
             let color = if arrow.hovered() || arrow.has_focus() {
                 ui.visuals().strong_text_color()
@@ -226,7 +228,7 @@ pub fn way(ui: &mut Ui, folder: &str, actions: &mut Vec<Action>) {
                 let text = if path == folder { text.strong() } else { text };
                 let button = ui.add(Button::new(text).frame_when_inactive(false));
                 button.widget_info(|| {
-                    WidgetInfo::labeled(Role::Button, true, format!("Go to {path}"))
+                    WidgetInfo::labeled(Role::Button, true, tr(format!("Go to {path}")))
                 });
                 if button.clicked() {
                     actions.push(Action::ShowFolder(Some(path.to_owned())));
@@ -272,7 +274,7 @@ fn tile(ui: &mut Ui, path: &str, count: usize, color: Option<Color32>) -> Respon
     // Named after the folder, so an open menu never goes over to another one that takes this place.
     let response = ui.interact(place, Id::unique(("folder", path)), Sense::click());
     let name = name_of(path);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}, folder")));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr(format!("{name}, folder"))));
     if !ui.is_rect_visible(place) {
         return response;
     }

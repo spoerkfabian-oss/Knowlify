@@ -2,6 +2,8 @@
 
 use egui::{vec2, Button, Color32, Image, Rect, Ui, Vec2};
 
+use crate::lang::tr;
+
 /// A sign.
 #[derive(Debug, Clone, Copy)]
 pub struct Icon {
@@ -107,14 +109,15 @@ impl Icon {
 
     /// The same button with the sign in `color`.
     pub fn colored_button(self, name: &str, color: Color32) -> Button<'static> {
-        Button::image(self.image(20.0).tint(color).alt_text(name))
+        Button::image(self.image(20.0).tint(color).alt_text(tr(name)))
             .corner_radius(18)
             .min_size(vec2(36.0, 36.0))
     }
 
-    /// A round button that shows only the sign. Its `name` is for screen readers.
+    /// A round button that shows only the sign. Its `name` is for screen readers; it is
+    /// translated here.
     pub fn button(self, name: &str) -> Button<'static> {
-        Button::image(self.image(20.0).alt_text(name))
+        Button::image(self.image(20.0).alt_text(tr(name)))
             .image_tint_follows_text_color(true)
             .frame_when_inactive(false)
             .corner_radius(18)

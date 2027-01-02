@@ -4,6 +4,7 @@ use egui::{pos2, vec2, Align2, Id, Role, Sense, Stroke, StrokeKind, TextStyle, U
 use knowlify_core::ink::{self, Notebook};
 
 use crate::app::Action;
+use crate::lang::tr;
 use crate::pen_case::PenCase;
 use crate::pen_view::{self, Hand};
 use crate::pictures::Pictures;
@@ -28,10 +29,10 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     let pages = note.pages();
-    ui.strong(match pages.len() {
+    ui.strong(tr(match pages.len() {
         1 => "1 page".to_owned(),
         n => format!("{n} pages"),
-    });
+    }));
     ui.add_space(4.0);
     // Nothing of what is being done is shown small, only what is on the page.
     let hand = Hand {
@@ -61,7 +62,7 @@ pub fn show(
                         let button = ui.interact(place, id, Sense::click());
                         let is_shown = shown == Some(&page.id);
                         button.widget_info(|| {
-                            let name = format!("Go to page {}", index + 1);
+                            let name = tr(format!("Go to page {}", index + 1));
                             egui::WidgetInfo::selected(Role::Button, true, is_shown, name)
                         });
                         if button.clicked() {

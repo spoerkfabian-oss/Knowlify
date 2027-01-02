@@ -21,7 +21,7 @@ use knowlify_core::vault::{
     VaultError,
 };
 
-use knowlify_core::settings;
+use knowlify_core::settings::{self, Language};
 use trace_client::zone;
 
 use crate::devices::{self, Devices};
@@ -95,6 +95,9 @@ pub enum Command {
     /// Remember in this folder for settings which notes are pinned and the colours of folders. Answered like
     /// [`Command::RememberMonitor`].
     RememberMarks(PathBuf, String),
+    /// Remember in this folder for settings which language the user chose. Answered like
+    /// [`Command::RememberMonitor`].
+    RememberLanguage(PathBuf, Option<Language>),
     /// Tidy up at this time (milliseconds since 1970).
     Tidy(Tidy, i64),
     /// Delete for good what has been in the bin for too long at this time.
@@ -385,6 +388,10 @@ impl State {
             }
             Command::RememberMarks(settings, marks) => {
                 let result = settings::remember_marks(&settings, &marks);
+                (self.reply)(Reply::Remembered(result.map_err(|e| e.to_string())));
+            }
+            Command::RememberLanguage(settings, language) => {
+                let result = settings::remember_language(&settings, language);
                 (self.reply)(Reply::Remembered(result.map_err(|e| e.to_string())));
             }
             Command::RememberMonitor(settings, on) => {

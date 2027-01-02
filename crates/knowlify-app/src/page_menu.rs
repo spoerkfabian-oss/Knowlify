@@ -6,6 +6,7 @@ use knowlify_core::ink::{Background, Notebook, Page};
 
 use crate::app::{Action, PageStep};
 use crate::icons;
+use crate::lang::tr;
 use crate::pen_card::swatch;
 
 /// Kinds of paper as the file calls them, as on the tablet.
@@ -43,13 +44,13 @@ pub fn show(ui: &mut Ui, page: &Page, note: &Notebook, actions: &mut Vec<Action>
         .config(config)
         .ui(ui, |ui| {
             let mut act = |step| actions.push(Action::Page(page.id.clone(), step));
-            ui.weak(format!("Page {} of {count}", number.unwrap_or(0) + 1));
+            ui.weak(tr(format!("Page {} of {count}", number.unwrap_or(0) + 1)));
             for (name, step, is_possible) in [
                 ("New page", PageStep::Add, true),
                 ("Move page up", PageStep::Up, number > Some(0)),
                 ("Move page down", PageStep::Down, number < Some(count - 1)),
             ] {
-                let button = egui::Button::new(name);
+                let button = egui::Button::new(tr(name));
                 if ui.add_enabled(is_possible, button).clicked() {
                     act(step);
                     ui.close();
@@ -57,10 +58,10 @@ pub fn show(ui: &mut Ui, page: &Page, note: &Notebook, actions: &mut Vec<Action>
             }
             ui.add_enabled_ui(count > 1, |ui| {
                 let is_deleted = if page.items().next().is_none() {
-                    ui.button("Delete page").clicked()
+                    ui.button(tr("Delete page")).clicked()
                 } else {
-                    let ask = ui.menu_button("Delete page", |ui| {
-                        ui.button("Delete with everything on it").clicked()
+                    let ask = ui.menu_button(tr("Delete page"), |ui| {
+                        ui.button(tr("Delete with everything on it")).clicked()
                     });
                     ask.inner == Some(true)
                 };
@@ -80,16 +81,16 @@ pub fn show(ui: &mut Ui, page: &Page, note: &Notebook, actions: &mut Vec<Action>
                     });
                 }
             });
-            if ui.checkbox(&mut all, "On all pages").changed() {
+            if ui.checkbox(&mut all, tr("On all pages")).changed() {
                 ui.data_mut(|d| d.insert_temp(everywhere, all));
             }
             ui.separator();
-            if ui.button("Save note as Samsung Notes file…").clicked() {
+            if ui.button(tr("Save note as Samsung Notes file…")).clicked() {
                 actions.push(Action::SaveForSamsung);
                 ui.close();
             }
         });
-    button.on_hover_text("Page and paper");
+    button.on_hover_text(tr("Page and paper"));
     if menu.is_none() {
         // The next time it is about one page again.
         ui.data_mut(|d| d.remove::<bool>(everywhere));
@@ -101,7 +102,7 @@ fn papers(ui: &mut Ui, old: &Background) -> Option<Background> {
     let mut new = None;
     ui.horizontal(|ui| {
         for (name, kind) in KINDS {
-            if ui.selectable_label(old.kind == kind, name).clicked() {
+            if ui.selectable_label(old.kind == kind, tr(name)).clicked() {
                 let paper = match kind {
                     "blank" => Background::blank(),
                     _ => Background::new(kind, old.spacing.unwrap_or(840)),
@@ -114,7 +115,7 @@ fn papers(ui: &mut Ui, old: &Background) -> Option<Background> {
         ui.horizontal(|ui| {
             for (name, spacing) in SPACINGS {
                 let is_it = old.spacing == Some(spacing);
-                if ui.selectable_label(is_it, name).clicked() {
+                if ui.selectable_label(is_it, tr(name)).clicked() {
                     let mut paper = old.clone();
                     paper.spacing = Some(spacing);
                     new = Some(paper);
@@ -123,12 +124,15 @@ fn papers(ui: &mut Ui, old: &Background) -> Option<Background> {
         });
     }
     ui.horizontal(|ui| {
-        if ui.selectable_label(old.color.is_none(), "Usual").clicked() {
+        if ui
+            .selectable_label(old.color.is_none(), tr("Usual"))
+            .clicked()
+        {
             new = Some(old.clone().with_color(None));
         }
         for (name, [r, g, b]) in COLORS {
             let own = Some([r, g, b, 255]);
-            if swatch(ui, name, [r, g, b], old.color == own, false).clicked() {
+            if swatch(ui, &tr(name), [r, g, b], old.color == own, false).clicked() {
                 new = Some(old.clone().with_color(own));
             }
         }

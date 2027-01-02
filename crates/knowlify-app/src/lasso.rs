@@ -7,6 +7,7 @@ use knowlify_core::ink::{Body, Id, Item, Page, Place, Transform};
 
 use crate::app::Action;
 use crate::icons;
+use crate::lang::tr;
 use crate::pen_card;
 use crate::pen_case::PenCase;
 use crate::pen_view::text_layout;
@@ -264,7 +265,7 @@ pub fn tools(
     let framed = chosen.and_then(|(page, choice)| Some((page, choice, frame(ui, page, choice)?.0)));
     let mut steps = Vec::new();
     let Some((_, _, frame)) = framed else {
-        ui.label("Draw around things, or click one");
+        ui.label(tr("Draw around things, or click one"));
         paste_button(ui, copied, &mut steps);
         keys(ui, None, copied, shown, &mut steps);
         actions.extend(steps.into_iter().map(Action::Lasso));
@@ -272,15 +273,15 @@ pub fn tools(
     };
     for (i, color) in case.quick.into_iter().enumerate() {
         let name = format!("Quick colour {}", i + 1);
-        if pen_card::swatch(ui, &name, color, false, dark).clicked() {
+        if pen_card::swatch(ui, &tr(name), color, false, dark).clicked() {
             steps.push(LassoStep::Color(color));
         }
     }
     let more = ui.add(icons::DOWN.button("More colours"));
-    let more = more.on_hover_text("More colours");
+    let more = more.on_hover_text(tr("More colours"));
     pen_card::card(&more, more.clicked()).show(|ui| {
         ui.set_width(pen_card::WIDTH);
-        pen_card::head(ui, "Colour");
+        pen_card::head(ui, &tr("Colour"));
         steps.extend(pen_card::palette(ui, None, dark).map(LassoStep::Color));
     });
     ui.separator();
@@ -295,7 +296,10 @@ pub fn tools(
         (icons::BIN, "Delete", "Del", LassoStep::Delete),
     ] {
         let button = ui.add(icon.button(name));
-        if button.on_hover_text(format!("{name} ({keys})")).clicked() {
+        if button
+            .on_hover_text(tr(format!("{name} ({keys})")))
+            .clicked()
+        {
             steps.push(step);
         }
     }
@@ -309,7 +313,7 @@ fn paste_button(ui: &mut Ui, copied: Option<&str>, steps: &mut Vec<LassoStep>) {
         return;
     }
     let button = ui.add(icons::PASTE.button("Paste"));
-    if button.on_hover_text("Paste (Ctrl+V)").clicked() {
+    if button.on_hover_text(tr("Paste (Ctrl+V)")).clicked() {
         steps.extend(paste(ui));
     }
 }

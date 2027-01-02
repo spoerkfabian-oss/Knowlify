@@ -11,7 +11,7 @@ use std::sync::mpsc;
 
 use anyhow::{bail, Context as _};
 use knowlify_app::app::{Action, App};
-use knowlify_app::{demo, look, monitor, own_folder};
+use knowlify_app::{demo, lang, look, monitor, own_folder};
 use knowlify_core::path::NotePath;
 use knowlify_core::settings;
 
@@ -89,6 +89,8 @@ fn run() -> anyhow::Result<()> {
         settings = None;
         args.vault = Some(demo.path().to_owned());
     }
+    let language = settings.as_deref().and_then(settings::language);
+    lang::choose(language);
     let pens = settings.as_deref().and_then(settings::pens);
     let marks = settings.as_deref().and_then(settings::marks);
     let vault = args
@@ -113,7 +115,7 @@ fn run() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             look::apply(&cc.egui_ctx);
-            let mut app = App::new(cc.egui_ctx.clone(), settings);
+            let mut app = App::new(cc.egui_ctx.clone(), settings).with_language(language);
             if let Some(pens) = pens {
                 app = app.with_pens(&pens);
             }

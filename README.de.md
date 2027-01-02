@@ -38,7 +38,7 @@ der [neuesten Version](https://github.com/spoerkfabian-oss/Knowlify/releases/lat
 | ![Kariertes Papier mit Kurven](docs/images/paper.png) | ![Eine Textnotiz](docs/images/text-note.png) |
 | Seiten und Papier | Eine einfache Textnotiz |
 
-Die Bilder zeigen erfundene Notizen. Das Programm am PC ist auf Englisch.
+Die Bilder zeigen erfundene Notizen. Das Programm spricht Deutsch und Englisch.
 
 ## Benutzen
 

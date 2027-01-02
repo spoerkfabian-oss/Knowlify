@@ -9,6 +9,7 @@ use jiff::ZonedDateTime;
 use knowlify_core::path::NoteKind;
 
 use crate::app::{Action, App};
+use crate::lang::{self, tr};
 use crate::previews::{Preview, HEIGHT};
 use crate::worker::Listed;
 use crate::{folders, icons, look, pen_view, tidying};
@@ -83,7 +84,7 @@ fn more(ui: &mut Ui, app: &App, note: &Listed, tile: &Response, actions: &mut Ve
     let place = Rect::from_center_size(corner + vec2(-20.0, 20.0), Vec2::splat(28.0));
     let button = ui.interact(place, tile.id.with("more"), Sense::click());
     let title = note.path.title();
-    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("More: {title}")));
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr(format!("More: {title}"))));
     let visuals = ui.visuals();
     let (fill, sign) = if button.hovered() || button.has_focus() {
         let hovered = &visuals.widgets.hovered;
@@ -115,11 +116,11 @@ fn tile(
         let title = note.path.title();
         let label = match note.path.kind() {
             NoteKind::Text => title.to_owned(),
-            NoteKind::Pen => format!("{title}, pen note"),
+            NoteKind::Pen => tr(format!("{title}, pen note")),
         };
         let is_pinned = app.marks.is_pinned(note.path.as_str());
         let label = if is_pinned {
-            format!("{label}, pinned")
+            tr(format!("{label}, pinned"))
         } else {
             label
         };
@@ -227,7 +228,24 @@ fn short_date(time: &ZonedDateTime, now: &ZonedDateTime) -> String {
     } else {
         "%-d %b %Y"
     };
+    if lang::is_german() && time.date() != now.date() {
+        return german_date(time, now);
+    }
     time.strftime(format).to_string()
+}
+
+fn german_date(time: &ZonedDateTime, now: &ZonedDateTime) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.",
+        "Dez.",
+    ];
+    let month = MONTHS[usize::from(time.month().unsigned_abs() - 1)];
+    let day = format!("{}. {month}", time.day());
+    if time.year() == now.year() {
+        day
+    } else {
+        format!("{day} {}", time.year())
+    }
 }
 
 #[cfg(test)]

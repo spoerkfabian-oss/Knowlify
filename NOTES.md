@@ -37,6 +37,8 @@
 - 2027-01-01: PC: pictures and PDFs are inserted with a button, by dropping files on the window or with Ctrl+V (`insert.rs`,
   `app/inserts.rs`). Limits as on the tablet: 100 MB, 3000 pixels. Photos and pictures with EXIF data are written anew, upright and
   without the place where they were taken; other pictures stay as they are. The PDF pages come behind the page in view.
+- 2027-01-02: PC: German (`lang.rs`). The code stays English; every text shown goes through `tr`, which finds the German one, also for
+  messages with names in them. In tests `tr` fails for a text without German. Messages of the operating system stay as they are.
 - 2027-01-02: PC: all pages small (`page_strip.rs`) and full screen (pen notes only; Home leaves it). The small pages are drawn anew with every
   frame, without bends and joints: 1.1 ms more for ten visible pages with 400 strokes each.
 - 2027-01-02: PC: pinned notes and folder colours (`marks.rs`), kept per vault in `marks.txt` beside the other settings, so each

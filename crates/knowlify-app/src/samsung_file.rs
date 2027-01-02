@@ -6,13 +6,15 @@ use std::path::{Path, PathBuf};
 use knowlify_core::ink::Notebook;
 use knowlify_core::samsung::{self, Losses};
 
+use crate::lang::tr;
+
 const ENDING: &str = "sdocx";
 
 /// Asks where to save `note` and writes it there. Returns what to tell the user; `None` if they changed
 /// their mind. Takes as long as the user does, so not for the UI thread.
 pub fn ask_and_save(note: &Notebook, title: &str, now: i64) -> Option<String> {
     let target = rfd::FileDialog::new()
-        .set_title("Save as Samsung Notes file")
+        .set_title(tr("Save as Samsung Notes file"))
         .set_file_name(format!("{title}.{ENDING}"))
         .add_filter("Samsung Notes", &[ENDING])
         .save_file()?;
@@ -66,7 +68,7 @@ fn report(target: &Path, lost: &Losses) -> String {
     if lost.is_empty() {
         return saved;
     }
-    let lost: Vec<String> = lost.iter().map(|(what, n)| what.describe(*n)).collect();
+    let lost: Vec<String> = lost.iter().map(|(what, n)| tr(what.describe(*n))).collect();
     format!("{saved}, without {}", lost.join(", "))
 }
 

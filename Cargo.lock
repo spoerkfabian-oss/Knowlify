@@ -2478,6 +2478,7 @@ dependencies = [
  "knowlify-sync",
  "png 0.18.1",
  "rfd",
+ "sys-locale",
  "tempfile",
  "trace-client",
  "winresource",

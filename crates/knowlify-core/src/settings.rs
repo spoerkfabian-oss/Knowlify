@@ -21,6 +21,18 @@ const ON: &str = "on";
 /// Name of the file that holds what was picked in the pen case.
 const PENS: &str = "pens.txt";
 
+/// Name of the file that holds the language of the app.
+const LANGUAGE: &str = "language.txt";
+
+/// A language the app speaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    /// English.
+    English,
+    /// German.
+    German,
+}
+
 /// Name of the file that holds pinned notes and colours of folders.
 const MARKS: &str = "marks.txt";
 
@@ -106,6 +118,26 @@ pub fn remember_pens(folder: &Path, pens: &str) -> io::Result<()> {
     fs::write(folder.join(PENS), pens)
 }
 
+/// The language the user chose; `None` = that of the system.
+pub fn language(folder: &Path) -> Option<Language> {
+    match fs::read_to_string(folder.join(LANGUAGE)).ok()?.trim() {
+        "en" => Some(Language::English),
+        "de" => Some(Language::German),
+        _ => None,
+    }
+}
+
+/// Remembers it.
+pub fn remember_language(folder: &Path, language: Option<Language>) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    let name = match language {
+        Some(Language::English) => "en",
+        Some(Language::German) => "de",
+        None => "",
+    };
+    fs::write(folder.join(LANGUAGE), name)
+}
+
 /// Pinned notes and colours of folders, in the app's own words.
 pub fn marks(folder: &Path) -> Option<String> {
     fs::read_to_string(folder.join(MARKS)).ok()
@@ -132,6 +164,16 @@ mod tests {
         assert!(!monitor(&settings), "half written");
         remember_monitor(&settings, true).unwrap();
         assert!(monitor(&settings));
+    }
+
+    #[test]
+    fn the_language_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings");
+        for chosen in [None, Some(Language::German), Some(Language::English), None] {
+            remember_language(&settings, chosen).unwrap();
+            assert_eq!(language(&settings), chosen);
+        }
     }
 
     #[test]

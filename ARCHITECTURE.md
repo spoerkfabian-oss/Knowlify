@@ -42,6 +42,7 @@ crates/
    ├─ insert.rs     # reads pictures and PDFs for a pen note, on its own thread
    ├─ large.rs      # shows very large texts, which the text field cannot hold
    ├─ lasso.rs      # choosing things on a page: frame, handles, tools and keys
+   ├─ lang.rs       # the words in German; `tr` finds them right before something is shown
    ├─ marks.rs      # pinned notes and colours of folders, known to this computer only
    ├─ page_menu.rs  # pages and paper of a pen note
    ├─ page_strip.rs # all its pages, small

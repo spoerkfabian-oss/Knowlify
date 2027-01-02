@@ -6,6 +6,7 @@ use knowlify_core::path::NotePath;
 use knowlify_core::vault::{Deleted, BIN_TIME};
 
 use crate::app::{Action, App, Asked, Bin, Question, TidyStep};
+use crate::lang::tr;
 use crate::{folders, icons, look, pen_card};
 
 const NAME_ID: &str = "tidy name";
@@ -33,7 +34,7 @@ pub fn note_menu(ui: &mut Ui, app: &App, note: &NotePath, actions: &mut Vec<Acti
         ("Move…", ask(Question::NoteFolder(note.clone()))),
         ("Delete", Action::Tidy(TidyStep::Delete(note.clone()))),
     ] {
-        if ui.button(name).clicked() {
+        if ui.button(tr(name)).clicked() {
             actions.push(action);
             ui.close();
         }
@@ -43,10 +44,10 @@ pub fn note_menu(ui: &mut Ui, app: &App, note: &NotePath, actions: &mut Vec<Acti
 /// What can be done with a folder.
 pub fn folder_menu(ui: &mut Ui, app: &App, folder: &str, actions: &mut Vec<Action>) {
     let old = app.marks.color(folder);
-    ui.menu_button("Folder colour", |ui| {
+    ui.menu_button(tr("Folder colour"), |ui| {
         ui.set_width(pen_card::WIDTH);
         let mut new = pen_card::swatches(ui, old, false).map(Some);
-        if old.is_some() && ui.button("Usual colour").clicked() {
+        if old.is_some() && ui.button(tr("Usual colour")).clicked() {
             new = Some(None);
         }
         if let Some(color) = new {
@@ -58,7 +59,7 @@ pub fn folder_menu(ui: &mut Ui, app: &App, folder: &str, actions: &mut Vec<Actio
         ("Rename folder…", Question::FolderName(folder.to_owned())),
         ("Delete folder…", Question::DeleteFolder(folder.to_owned())),
     ] {
-        if ui.button(name).clicked() {
+        if ui.button(tr(name)).clicked() {
             actions.push(ask(question));
             ui.close();
         }
@@ -69,7 +70,7 @@ pub fn folder_menu(ui: &mut Ui, app: &App, folder: &str, actions: &mut Vec<Actio
 pub fn more(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     let button = egui::containers::menu::MenuButton::from_button(icons::MORE.button("More"));
     let (button, _) = button.ui(ui, |ui| {
-        if ui.button("New folder…").clicked() {
+        if ui.button(tr("New folder…")).clicked() {
             actions.push(ask(Question::NewFolder));
             ui.close();
         }
@@ -77,7 +78,7 @@ pub fn more(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
             folder_menu(ui, app, folder, actions);
         }
     });
-    button.on_hover_text("New folder, and more");
+    button.on_hover_text(tr("New folder, and more"));
 }
 
 /// Draws the question.
@@ -90,32 +91,36 @@ pub fn dialog(ctx: &egui::Context, app: &App, asked: &Asked, actions: &mut Vec<A
             Question::NewFolder => named(ui, "New folder", asked, actions),
             Question::FolderName(_) => named(ui, "Rename folder", asked, actions),
             Question::NoteFolder(note) => {
-                ui.heading(format!("Move {}", note.title()));
+                ui.heading(tr(format!("Move {}", note.title())));
                 places(ui, app, note, actions);
                 None
             }
             Question::DeleteFolder(folder) => {
-                ui.heading(format!("Delete {}", folders::title(Some(folder))));
-                ui.label("The notes in it and below it go into the bin for 30 days.");
+                ui.heading(tr(format!("Delete {}", folders::title(Some(folder)))));
+                ui.label(tr(
+                    "The notes in it and below it go into the bin for 30 days.",
+                ));
                 Some(("Delete folder", false))
             }
             Question::EmptyBin => {
-                ui.heading("Empty the bin");
-                ui.label("All notes in the bin are deleted for good. They cannot be brought back.");
+                ui.heading(tr("Empty the bin"));
+                ui.label(tr(
+                    "All notes in the bin are deleted for good. They cannot be brought back.",
+                ));
                 Some(("Delete for good", false))
             }
         };
         if let Some(error) = &asked.error {
-            ui.colored_label(ui.visuals().warn_fg_color, error);
+            ui.colored_label(ui.visuals().warn_fg_color, tr(error.as_str()));
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if let Some((name, is_entered)) = button {
-                if ui.button(name).clicked() || is_entered {
+                if ui.button(tr(name)).clicked() || is_entered {
                     actions.push(answer());
                 }
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(tr("Cancel")).clicked() {
                 actions.push(Action::Tidy(TidyStep::Cancel));
             }
         });
@@ -132,11 +137,11 @@ fn named(
     asked: &Asked,
     actions: &mut Vec<Action>,
 ) -> Option<(&'static str, bool)> {
-    ui.heading(title);
+    ui.heading(tr(title));
     let mut name = asked.name.clone();
     let field = TextEdit::singleline(&mut name)
         .id(egui::Id::unique(NAME_ID))
-        .hint_text("Name")
+        .hint_text(tr("Name"))
         .desired_width(f32::INFINITY);
     let field = ui.add(field);
     if field.changed() {
@@ -157,7 +162,9 @@ fn places(ui: &mut Ui, app: &App, note: &NotePath, actions: &mut Vec<Action>) {
         .filter(|folder| *folder != note.folder())
         .collect();
     if all.is_empty() {
-        ui.label("There are no folders yet. \"New folder…\" is in the menu at the top right.");
+        ui.label(tr(
+            "There are no folders yet. \"New folder…\" is in the menu at the top right.",
+        ));
         return;
     }
     let height = ui.spacing().interact_size.y;
@@ -167,7 +174,7 @@ fn places(ui: &mut Ui, app: &App, note: &NotePath, actions: &mut Vec<Action>) {
             ui.set_width(ui.available_width());
             for folder in &all[rows] {
                 let name = match *folder {
-                    "" => "Not in a folder".to_owned(),
+                    "" => tr("Not in a folder"),
                     folder => folder.replace('/', " › "),
                 };
                 let button = egui::Button::new(name).truncate();
@@ -190,10 +197,10 @@ pub fn bin(ui: &mut Ui, bin: &Bin, actions: &mut Vec<Action>) {
     ui.add_space(14.0);
     let notes = bin.notes.as_deref().unwrap_or_default();
     ui.horizontal(|ui| {
-        ui.heading("Bin");
-        ui.weak("Deleted notes stay here for 30 days.");
+        ui.heading(tr("Bin"));
+        ui.weak(tr("Deleted notes stay here for 30 days."));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let button = egui::Button::new("Empty the bin…");
+            let button = egui::Button::new(tr("Empty the bin…"));
             if ui.add_enabled(!notes.is_empty(), button).clicked() {
                 actions.push(ask(Question::EmptyBin));
             }
@@ -205,7 +212,7 @@ pub fn bin(ui: &mut Ui, bin: &Bin, actions: &mut Vec<Action>) {
             Some(_) => "The bin is empty.",
             None => "One moment…",
         };
-        ui.centered_and_justified(|ui| ui.weak(text));
+        ui.centered_and_justified(|ui| ui.weak(tr(text)));
         return;
     }
     let now = Timestamp::now().as_millisecond();
@@ -225,19 +232,19 @@ fn deleted(ui: &mut Ui, note: &Deleted, now: i64, actions: &mut Vec<Action>) {
             ui.set_min_size(ui.available_size());
             ui.add_space(6.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button = ui.button("Put back");
+                let button = ui.button(tr("Put back"));
                 let title = note.was.title();
                 button.widget_info(|| {
-                    let name = format!("Put back {title}");
+                    let name = tr(format!("Put back {title}"));
                     egui::WidgetInfo::labeled(egui::Role::Button, true, name)
                 });
                 if button.clicked() {
                     actions.push(Action::Tidy(TidyStep::Restore(note.clone())));
                 }
-                ui.weak(match days_left(note.at, now) {
+                ui.weak(tr(match days_left(note.at, now) {
                     1 => "1 day left".to_owned(),
                     n => format!("{n} days left"),
-                });
+                }));
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let mut text = egui::text::LayoutJob::default();
                     let font = egui::TextStyle::Body.resolve(ui.style());

@@ -1192,9 +1192,9 @@ fn the_page_about_devices_connects_them() {
 #[test]
 fn the_report_about_a_samsung_notes_file_is_shown_until_closed() {
     let (_dir, mut w) = window(&[("a.md", "A")]);
-    w.state_mut().samsung_report = Some("Saved as x.sdocx".to_owned());
+    w.state_mut().samsung_report = Some("Saved as Samsung Notes file: x.sdocx".to_owned());
     w.run_steps(2);
-    w.get_by_label("Saved as x.sdocx");
+    w.get_by_label("Saved as Samsung Notes file: x.sdocx");
     click(&mut w, "Close");
     assert!(w.state().samsung_report.is_none());
 }
@@ -1861,4 +1861,21 @@ fn a_pen_note_has_the_whole_screen() {
     w.run_steps(2);
     w.state_mut().execute(Action::Home, 0.0);
     assert!(!w.state().is_full);
+}
+
+#[test]
+fn the_window_speaks_german() {
+    let (_dir, mut w) = window(&[("a.md", "A")]);
+    let settings = tempfile::tempdir().unwrap();
+    w.state_mut().settings = Some(settings.path().to_owned());
+    click(&mut w, "Settings…");
+    click(&mut w, "Deutsch");
+    w.get_by_label("Einstellungen");
+    click(&mut w, "Schließen");
+    w.get_by_label("Papierkorb");
+    w.get_by_label("1 Notiz");
+    wait(&mut w, |_| {
+        let file = fs::read_to_string(settings.path().join("language.txt"));
+        file.is_ok_and(|name| name == "de")
+    });
 }

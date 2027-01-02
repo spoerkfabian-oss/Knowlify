@@ -8,6 +8,7 @@ use egui::{Key, Rect, Ui};
 use knowlify_core::ink::{Body, Changed, Id, Notebook, Page, TextBox};
 
 use crate::app::{Action, TextStep};
+use crate::lang::tr;
 use crate::pen_case::Look;
 use crate::pen_view::text_layout;
 
@@ -266,11 +267,11 @@ fn put_cursor(ui: &Ui, field: egui::Id, text: &str) {
 /// What belongs to the text tool in the toolbar.
 pub fn tools(ui: &mut Ui, typing: Option<&Typing>, actions: &mut Vec<Action>) {
     let Some(typing) = typing else {
-        ui.weak("Click on the page to type");
+        ui.weak(tr("Click on the page to type"));
         return;
     };
-    let button = ui.button("Check box");
-    if button.on_hover_text("For a list to tick off").clicked() {
+    let button = ui.button(tr("Check box"));
+    if button.on_hover_text(tr("For a list to tick off")).clicked() {
         let field = typing.field();
         let cursor = TextEditState::load(ui.ctx(), field).and_then(|s| s.cursor.char_range());
         let end = typing.text.text.chars().count();
@@ -292,7 +293,7 @@ fn handle(ui: &Ui, typing: &Typing, place: Rect, scale: f32, actions: &mut Vec<A
     };
     let handle = Rect::from_min_size(at, size);
     let response = ui.interact(handle, typing.field().with("move"), egui::Sense::drag());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Move text"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Move text")));
     let visuals = ui.visuals();
     ui.painter()
         .rect_filled(handle, 10.0, visuals.hyperlink_color);
@@ -313,7 +314,7 @@ fn handle(ui: &Ui, typing: &Typing, place: Rect, scale: f32, actions: &mut Vec<A
     }
     response
         .on_hover_cursor(egui::CursorIcon::Grab)
-        .on_hover_text("Drag to move the text");
+        .on_hover_text(tr("Drag to move the text"));
     handle
 }
 
