@@ -1,10 +1,13 @@
 package io.github.spoerkfabian.knowlify
 
 import android.content.SharedPreferences
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import io.github.spoerkfabian.knowlify.core.NoteInfo
+import java.text.Collator
 
 private const val PINS = "pins"
 
@@ -55,4 +58,36 @@ class FolderColors(private val store: SharedPreferences) {
     fun deleted(path: String) = keep(colors.filterKeys { it != path && !it.startsWith("$path/") })
 
     fun renamed(from: String, to: String) = keep(colors.mapKeys { movedPath(it.key, from, to) })
+}
+
+private const val SORTING = "sorting"
+
+/** An order of the notes that the user can choose. */
+enum class Sorting(@param:StringRes val text: Int) {
+    NEWEST(R.string.sort_newest),
+    OLDEST(R.string.sort_oldest),
+    TITLE(R.string.sort_title),
+    ;
+
+    fun sort(notes: List<NoteInfo>): List<NoteInfo> = when (this) {
+        NEWEST -> notes.sortedByDescending { it.modified }
+        OLDEST -> notes.sortedBy { it.modified }
+        TITLE -> {
+            val letters = Collator.getInstance()
+            notes.sortedWith { a, b -> letters.compare(a.title, b.title) }
+        }
+    }
+}
+
+/** The chosen order. Known to this device only. */
+class Order(private val store: SharedPreferences) {
+    var sorting: Sorting by mutableStateOf(
+        Sorting.entries.find { it.name == store.getString(SORTING, null) } ?: Sorting.NEWEST,
+    )
+        private set
+
+    fun choose(new: Sorting) {
+        sorting = new
+        store.edit { putString(SORTING, new.name) }
+    }
 }

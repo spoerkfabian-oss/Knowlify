@@ -65,6 +65,7 @@ class Desk(
     private val cache: File,
     val pins: Pins,
     val folderColors: FolderColors,
+    val order: Order,
     val sync: DeviceSync,
 ) {
     init {

@@ -7,6 +7,7 @@ use knowlify_core::vault::{Deleted, BIN_TIME};
 
 use crate::app::{Action, App, Asked, Bin, Question, TidyStep};
 use crate::lang::tr;
+use crate::sorting::Sorting;
 use crate::{folders, icons, look, pen_card};
 
 const NAME_ID: &str = "tidy name";
@@ -74,6 +75,14 @@ pub fn more(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
             actions.push(ask(Question::NewFolder));
             ui.close();
         }
+        ui.menu_button(tr("Sort"), |ui| {
+            for (name, sorting) in Sorting::ALL {
+                if ui.radio(app.sorting == sorting, tr(name)).clicked() {
+                    actions.push(Action::Sort(sorting));
+                    ui.close();
+                }
+            }
+        });
         if let Some(folder) = app.folder.as_deref().filter(|f| !f.is_empty()) {
             folder_menu(ui, app, folder, actions);
         }

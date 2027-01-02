@@ -15,6 +15,7 @@ Knowlify speaks English or German, like your system. "Settings…" at the bottom
 - **Rename, move, delete a note:** ⋮ on its tile, or a right click on it.
 - **Rename or delete a folder:** a right click on it, or ⋮ at the top right while you are in it.
 - **Keep a note at the top:** ⋮ on its tile, "Pin to the top".
+- **Another order:** ⋮ at the top right, "Sort" (tablet: in the same menu): newest first, oldest first or by name.
 - **Colour of a folder:** a right click on it, "Folder colour". Pins and colours stay on this device.
 - **Bin:** deleted notes stay there for 30 days; "Put back" brings one back to where it was. "Empty the bin…" deletes them
   for good, after asking.

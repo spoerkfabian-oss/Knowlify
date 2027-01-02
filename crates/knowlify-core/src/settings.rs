@@ -21,6 +21,9 @@ const ON: &str = "on";
 /// Name of the file that holds what was picked in the pen case.
 const PENS: &str = "pens.txt";
 
+/// Name of the file that holds the order of the notes.
+const SORTING: &str = "sorting.txt";
+
 /// Name of the file that holds the language of the app.
 const LANGUAGE: &str = "language.txt";
 
@@ -116,6 +119,17 @@ pub fn pens(folder: &Path) -> Option<String> {
 pub fn remember_pens(folder: &Path, pens: &str) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     fs::write(folder.join(PENS), pens)
+}
+
+/// The order of the notes, in the app's own words.
+pub fn sorting(folder: &Path) -> Option<String> {
+    fs::read_to_string(folder.join(SORTING)).ok()
+}
+
+/// Remembers it.
+pub fn remember_sorting(folder: &Path, sorting: &str) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    fs::write(folder.join(SORTING), sorting)
 }
 
 /// The language the user chose; `None` = that of the system.

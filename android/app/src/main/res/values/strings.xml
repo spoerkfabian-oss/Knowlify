@@ -5,6 +5,9 @@
     <string name="marker">Marker</string>
     <string name="eraser">Eraser</string>
     <string name="more">More</string>
+    <string name="sort_newest">Newest first</string>
+    <string name="sort_oldest">Oldest first</string>
+    <string name="sort_title">By name</string>
     <string name="pin">Pin to the top</string>
     <string name="unpin">Unpin</string>
     <string name="pinned">Pinned</string>

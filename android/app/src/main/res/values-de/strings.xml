@@ -3,6 +3,9 @@
     <string name="marker">Marker</string>
     <string name="eraser">Radierer</string>
     <string name="more">Mehr</string>
+    <string name="sort_newest">Neueste zuerst</string>
+    <string name="sort_oldest">Älteste zuerst</string>
+    <string name="sort_title">Nach Namen</string>
     <string name="pin">Oben anheften</string>
     <string name="unpin">Nicht mehr anheften</string>
     <string name="pinned">Angeheftet</string>

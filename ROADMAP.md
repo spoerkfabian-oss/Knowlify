@@ -112,7 +112,7 @@ Block A was finished on 2026-12-27. Sync (T4) was built the same day. Next: bloc
 | Pens | fountain pen, ballpoint, calligraphy, pencil, marker, widths from 1 to 100, any colour, quick colours, favourite pens, writing with the finger (switch), held lines and shapes snap (line, circle, ellipse, triangle, rectangle), straight lines (switch), eraser (whole strokes, exact, marker only, all of a page), pen button erases, lasso for strokes, text and pictures (move, scale, turn, duplicate, recolour, delete, copy to another page or note) | shading with a tilted pencil, mosaic pen, pipette, laser pointer | |
 | Shapes, text | text typed on the page in 3 sizes, check lists | bold/italic/lists, writing pad with magnifier | handwriting to text, solving sums |
 | Pages, PDF | add, move, delete pages; paper (blank, lines, squares, dots; 3 distances, 9 colours); insert pictures and PDFs, writing on them; all pages small; full screen | tape to cover words, sticky notes, covers, two pages side by side, PDF links, document scanner, video | text in pictures |
-| Notes | tiles, folders (make, rename, delete, colours), German or English, search in titles, dark mode, rename, move, delete with a 30-day bin, pin, reading mode, share as PDF | tags, sorting, export as picture and text | search in handwriting, lock with password, export to Word and PowerPoint |
+| Notes | tiles, folders (make, rename, delete, colours), German or English, search in titles, dark mode, rename, move, delete with a 30-day bin, pin, sorting (newest, oldest, name), reading mode, share as PDF | tags, export as picture and text | search in handwriting, lock with password, export to Word and PowerPoint |
 | Devices | sync in the same Wi-Fi with other tablets and computers | | |
 
 Not possible, or only in another way (to be told to the owner, not dropped silently): writing on the switched-off
@@ -125,7 +125,7 @@ Tablet, phone and PC have the arrangement of the owner's pictures (2027-01-01): 
 way at the top, cards for the tools.
 
 On the PC: the same pens, marker, held shapes, eraser (whole strokes, exact, marker only, all of a page), widths from 1 to 100, straight lines, any colour, quick colours, undo, new notes, pages and paper,
-typing on the page with check lists, search in typed text. The lasso and inserting pictures and PDFs are there, too. So are favourite pens, pins, folder colours, all pages small, full screen and German.
+typing on the page with check lists, search in typed text. The lasso and inserting pictures and PDFs are there, too. So are favourite pens, pins, folder colours, all pages small, full screen, German and sorting.
 Renaming, moving and the 30-day bin work on the PC since 2027-01-01, for notes and folders.
 
 ## Wishes, not planned yet

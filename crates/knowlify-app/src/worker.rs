@@ -95,6 +95,9 @@ pub enum Command {
     /// Remember in this folder for settings which notes are pinned and the colours of folders. Answered like
     /// [`Command::RememberMonitor`].
     RememberMarks(PathBuf, String),
+    /// Remember in this folder for settings the order of the notes. Answered like
+    /// [`Command::RememberMonitor`].
+    RememberSorting(PathBuf, &'static str),
     /// Remember in this folder for settings which language the user chose. Answered like
     /// [`Command::RememberMonitor`].
     RememberLanguage(PathBuf, Option<Language>),
@@ -388,6 +391,10 @@ impl State {
             }
             Command::RememberMarks(settings, marks) => {
                 let result = settings::remember_marks(&settings, &marks);
+                (self.reply)(Reply::Remembered(result.map_err(|e| e.to_string())));
+            }
+            Command::RememberSorting(settings, sorting) => {
+                let result = settings::remember_sorting(&settings, sorting);
                 (self.reply)(Reply::Remembered(result.map_err(|e| e.to_string())));
             }
             Command::RememberLanguage(settings, language) => {

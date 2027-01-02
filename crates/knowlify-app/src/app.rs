@@ -6,7 +6,6 @@ mod pens;
 mod tidy;
 
 use std::cell::{Cell, RefCell};
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, TryRecvError};
@@ -35,6 +34,7 @@ use crate::pen_case::{Drawing, PenCase};
 use crate::pictures::Pictures;
 use crate::previews::Previews;
 use crate::samsung_file;
+use crate::sorting::Sorting;
 use crate::view;
 use crate::worker::{Command, Listed, Reply, Worker};
 
@@ -64,6 +64,8 @@ pub enum Action {
     ShowFolder(Option<String>),
     /// Speak this language; `None` = that of the system.
     Speak(Option<Language>),
+    /// Show the notes in this order.
+    Sort(Sorting),
     /// Keep this note at the top, or no longer.
     Pin(NotePath),
     /// Give this folder a colour; `None` = the usual one.
@@ -275,6 +277,8 @@ pub struct App {
     pub(crate) pen_case: PenCase,
     /// The pen case is not remembered yet.
     are_pens_new: bool,
+    /// The order of the notes.
+    pub(crate) sorting: Sorting,
     /// The language the user chose; `None` = that of the system.
     pub(crate) language: Option<Language>,
     /// Pinned notes and colours of folders in this vault.
@@ -365,6 +369,7 @@ impl App {
             pen: None,
             pen_case: PenCase::default(),
             are_pens_new: false,
+            sorting: Sorting::default(),
             language: None,
             marks: Marks::default(),
             all_marks: AllMarks::default(),
@@ -426,6 +431,12 @@ impl App {
                 self.send(Command::RememberPens(settings, pens));
             }
         }
+    }
+
+    /// Starts with this order, as [`Sorting::word`] wrote it.
+    pub fn with_sorting(mut self, sorting: &str) -> Self {
+        self.sorting = Sorting::read(sorting);
+        self
     }
 
     /// Starts with this language chosen.
@@ -624,6 +635,13 @@ impl App {
                     self.send(Command::RememberLanguage(settings, language));
                 }
             }
+            Action::Sort(sorting) => {
+                self.sorting = sorting;
+                self.list();
+                if let Some(settings) = self.settings.clone() {
+                    self.send(Command::RememberSorting(settings, sorting.word()));
+                }
+            }
             Action::Pin(note) => self.mark(|marks| marks.toggle_pin(note.as_str())),
             Action::ColorFolder(folder, color) => {
                 self.mark(|marks| marks.set_color(&folder, color));
@@ -793,7 +811,7 @@ impl App {
     }
 
     /// Works out which notes are on the tiles: those right in the chosen folder, pinned ones and then
-    /// the newest first, or the best
+    /// the others in the chosen order, or the best
     /// matches of a search in and below it.
     fn list(&mut self) {
         let is_searching = self.is_searching();
@@ -809,8 +827,7 @@ impl App {
         };
         self.listed = self.found.iter().filter(here).cloned().collect();
         if !is_searching {
-            let time = |note: &Listed| Reverse(note.stamp.and_then(|s| s.modified));
-            self.listed.sort_by_key(time);
+            self.sorting.sort(&mut self.listed);
             let marks = &self.marks;
             self.listed
                 .sort_by_key(|note| !marks.is_pinned(note.path.as_str()));

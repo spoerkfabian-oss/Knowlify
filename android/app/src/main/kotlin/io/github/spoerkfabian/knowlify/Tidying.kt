@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -120,6 +121,16 @@ fun FolderMenu(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit) {
             Item(R.string.folder_color) { ask(Asking.COLOR) }
             Item(R.string.rename_folder) { ask(Asking.NAME) }
             Item(R.string.delete_folder) { ask(Asking.DELETE) }
+        }
+        for (sorting in Sorting.entries) {
+            DropdownMenuItem(
+                { Text(stringResource(sorting.text)) },
+                {
+                    close()
+                    desk.order.choose(sorting)
+                },
+                leadingIcon = { RadioButton(desk.order.sorting == sorting, null) },
+            )
         }
         Item(if (dark) R.string.light_mode else R.string.dark_mode) {
             close()

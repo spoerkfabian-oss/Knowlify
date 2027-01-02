@@ -1879,3 +1879,31 @@ fn the_window_speaks_german() {
         file.is_ok_and(|name| name == "de")
     });
 }
+
+#[test]
+fn notes_are_sorted_as_the_user_likes() {
+    let (_dir, mut w) = window(&[("b.md", "1"), ("A.md", "2"), ("c.md", "3")]);
+    let settings = tempfile::tempdir().unwrap();
+    w.state_mut().settings = Some(settings.path().to_owned());
+    let titles = |w: &Window| -> Vec<String> {
+        let listed = w.state().listed.iter();
+        listed.map(|n| n.path.title().to_owned()).collect()
+    };
+    click(&mut w, "More");
+    click(&mut w, "Sort");
+    click(&mut w, "By name");
+    assert_eq!(titles(&w), ["A", "b", "c"]);
+    wait(&mut w, |_| {
+        let file = fs::read_to_string(settings.path().join("sorting.txt"));
+        file.is_ok_and(|word| word == "title")
+    });
+    w.state_mut().execute(Action::Sort(Sorting::Oldest), 0.0);
+    let mut oldest = titles(&w);
+    w.state_mut().execute(Action::Sort(Sorting::Newest), 0.0);
+    let times = |w: &Window| w.state().listed.iter().map(|n| n.stamp).collect::<Vec<_>>();
+    assert!(times(&w)
+        .windows(2)
+        .all(|t| t[0].unwrap().modified >= t[1].unwrap().modified));
+    oldest.sort();
+    assert_eq!(oldest, ["A", "b", "c"]);
+}

@@ -39,6 +39,15 @@ class DeskTest {
     }
 
     @Test
+    fun notesAreSortedAsTheUserLikes() {
+        val notes = listOf("b" to 2L, "Zoo" to 3L, "Ärger" to 1L, "Arm" to 4L).map { (title, time) -> NoteInfo(title, title, "", time) }
+        fun titles(sorting: Sorting) = shownNotes(notes, null, "", setOf("b"), sorting).map { it.title }
+        assertEquals(listOf("b", "Arm", "Zoo", "Ärger"), titles(Sorting.NEWEST))
+        assertEquals(listOf("b", "Ärger", "Zoo", "Arm"), titles(Sorting.OLDEST))
+        assertEquals(listOf("b", "Ärger", "Arm", "Zoo"), titles(Sorting.TITLE))
+    }
+
+    @Test
     fun theTreeShowsWhatIsOpen() {
         val folders = listOf("Schule", "Schule/Kunst", "Schule/Kunst/Alt", "Spiele")
         assertEquals(listOf("Schule", "Spiele"), innerFolders(folders, ""))

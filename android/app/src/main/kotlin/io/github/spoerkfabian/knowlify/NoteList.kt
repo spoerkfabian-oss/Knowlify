@@ -82,17 +82,24 @@ fun shortDate(time: ZonedDateTime, now: ZonedDateTime, locale: Locale = Locale.g
 
 /**
  * The notes to show: those in [folder] (null = all), or from everywhere those with every word of [search] in the
- * title; [pins] first.
+ * title; [pins] first, then as [sorting] says.
  */
-fun shownNotes(notes: List<NoteInfo>, folder: String?, search: String, pins: Set<String> = emptySet()): List<NoteInfo> {
+fun shownNotes(
+    notes: List<NoteInfo>,
+    folder: String?,
+    search: String,
+    pins: Set<String> = emptySet(),
+    sorting: Sorting = Sorting.NEWEST,
+): List<NoteInfo> {
     val words = search.split(' ').filter { it.isNotEmpty() }
-    return notes.filter { note ->
+    val found = notes.filter { note ->
         if (words.isEmpty()) {
             folder == null || note.folder == folder
         } else {
             words.all { note.title.contains(it, ignoreCase = true) }
         }
-    }.sortedByDescending { it.path in pins }
+    }
+    return sorting.sort(found).sortedByDescending { it.path in pins }
 }
 
 /** The folders and notes as tiles, newest notes first, with the folders at the side. */
@@ -135,7 +142,8 @@ private fun Content(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit, onMenu
 private fun Notes(desk: Desk, dark: Boolean, onDark: (Boolean) -> Unit, onMenu: (() -> Unit)?, modifier: Modifier) {
     val all = desk.list?.notes.orEmpty()
     val folder = desk.shownFolder
-    val shown = shownNotes(all, folder, desk.search, desk.pins.paths)
+    val (search, pins, sorting) = Triple(desk.search, desk.pins.paths, desk.order.sorting)
+    val shown = remember(all, folder, search, pins, sorting) { shownNotes(all, folder, search, pins, sorting) }
     val isSearching = desk.search.isNotBlank()
     val inner = if (folder == null || isSearching) emptyList() else innerFolders(desk.list?.folders.orEmpty(), folder)
     BackHandler(!folder.isNullOrEmpty()) { desk.showFolder(outerFolder(folder.orEmpty())) }
