@@ -68,6 +68,12 @@ pub enum Action {
     ToggleFolder(String),
     /// Show only the signs at the side, or also names and folders.
     ToggleSide,
+    /// Show all pages of a pen note small at its side, or no longer.
+    ToggleStrip,
+    /// Scroll to this page.
+    GoToPage(Id),
+    /// Give a pen note the whole screen, or no longer.
+    FullScreen(bool),
     /// Leave the shown note and go back to the tiles.
     Home,
     /// Show a note.
@@ -289,6 +295,10 @@ pub struct App {
     pub(crate) open_folders: BTreeSet<String>,
     /// The side shows names and folders, not only signs.
     pub(crate) is_side_open: bool,
+    /// All pages of a pen note are shown small at its side.
+    pub(crate) has_strip: bool,
+    /// A pen note has the whole screen.
+    pub(crate) is_full: bool,
     /// Every folder with its number of notes.
     pub(crate) folders: BTreeMap<String, usize>,
     /// How many notes there are.
@@ -360,6 +370,8 @@ impl App {
             folder: Some(String::new()),
             open_folders: BTreeSet::new(),
             is_side_open: true,
+            has_strip: false,
+            is_full: false,
             folders: BTreeMap::new(),
             all: 0,
             previews: RefCell::default(),
@@ -571,6 +583,12 @@ impl App {
                 }
             }
             Action::ToggleSide => self.is_side_open = !self.is_side_open,
+            Action::ToggleStrip => self.has_strip = !self.has_strip,
+            Action::GoToPage(page) => {
+                self.wanted_page.set(Some(page));
+                self.ctx.request_repaint();
+            }
+            Action::FullScreen(on) => self.set_full(on),
             Action::Home => self.home(),
             Action::Open(path) => self.open(path),
             Action::Edit(text) => {
@@ -772,7 +790,16 @@ impl App {
         }
     }
 
+    fn set_full(&mut self, on: bool) {
+        if self.is_full != on {
+            self.is_full = on;
+            let command = egui::ViewportCommand::Fullscreen(on);
+            self.ctx.send_viewport_cmd(command);
+        }
+    }
+
     fn home(&mut self) {
+        self.set_full(false);
         if matches!(self.shown(), Some(n) if n.problem == Some(Problem::Missing)) {
             // Without a file it has no tile, so there would be no way back to its text.
             self.confirm_close.clone_from(&self.current);

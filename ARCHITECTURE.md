@@ -44,6 +44,7 @@ crates/
    ├─ lasso.rs      # choosing things on a page: frame, handles, tools and keys
    ├─ marks.rs      # pinned notes and colours of folders, known to this computer only
    ├─ page_menu.rs  # pages and paper of a pen note
+   ├─ page_strip.rs # all its pages, small
    ├─ typing.rs     # typing text on a page, check lists
    ├─ pen_case.rs   # tools for writing, and the line being drawn
    ├─ pen_card.rs   # the tools above a pen note and their cards

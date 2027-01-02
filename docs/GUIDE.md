@@ -12,6 +12,8 @@ are ordinary `.md` files that any editor opens. Pen notes are `.knowlify` files,
 - **New folder:** ⋮ at the top right, "New folder…". It is made where you are.
 - **Rename, move, delete a note:** ⋮ on its tile, or a right click on it.
 - **Rename or delete a folder:** a right click on it, or ⋮ at the top right while you are in it.
+- **Keep a note at the top:** ⋮ on its tile, "Pin to the top".
+- **Colour of a folder:** a right click on it, "Folder colour". Pins and colours stay on this device.
 - **Bin:** deleted notes stay there for 30 days; "Put back" brings one back to where it was. "Empty the bin…" deletes them
   for good, after asking.
 
@@ -27,6 +29,14 @@ The "T" among the tools types on the page where you click; click a text again to
 words are found by the search. The "T" at the top right of the list makes a
 plain `.md` file instead, for Obsidian and Claude Code.
 The sheet at the top right adds, moves and deletes pages and changes their paper and its colour.
+
+- **Move what is written:** take the lasso and draw around it, or click it. Drag it to another place, or its corner to make it
+  larger. Copy, duplicate and delete are beside the tools. Esc lets go of it.
+- **Insert pictures and PDFs:** the picture sign at the top right, or drop files on the page. Ctrl+V inserts a copied picture.
+  Every page of a PDF becomes a page to write on.
+- **Favourite pens:** in the card of the pen, the star keeps the pen as it is now. Up to six stand in a row there.
+- **All pages small:** the sign with four sheets at the top right; click a page to go to it.
+- **Full screen:** the corners at the top right, or F11. Esc leaves it.
 
 ## A note out of a text
 

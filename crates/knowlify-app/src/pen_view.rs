@@ -27,6 +27,8 @@ const SAME_WIDTH: f32 = 0.1;
 const SAME_OPACITY: f32 = 0.02;
 /// How close to a stroke a click with the lasso chooses it, in points.
 const CLICK_RADIUS: f32 = 5.0;
+/// Pages with fewer points per 1/100 mm are too small to see how a line bends and changes its width.
+const SMALL: f32 = 0.01;
 /// Gap between two pages.
 const GAP: f32 = 12.0;
 /// Space below the last line of an endless page, in 1/100 mm.
@@ -196,7 +198,8 @@ pub fn page_in_view<'a>(ui: &Ui, note: &'a Notebook) -> Option<&'a Page> {
     page.or(pages.first()).copied()
 }
 
-/// Draws the pages of `note` below each other. `path` keeps the places of the notes apart.
+/// Draws the pages of `note` below each other. `path` keeps the places of the notes apart. [`Pictures::begin`]
+/// comes before it.
 pub fn show(
     ui: &mut Ui,
     path: &NotePath,
@@ -205,7 +208,6 @@ pub fn show(
     hand: &Hand,
     actions: &mut Vec<Action>,
 ) {
-    pictures.begin(ui.ctx(), path);
     egui::ScrollArea::vertical()
         .id_salt(path.as_str())
         .auto_shrink(false)
@@ -470,6 +472,21 @@ fn paper_colors(page: &Page, dark: bool) -> (Color32, Color32) {
     }
 }
 
+/// Draws `page` only `width` wide from `corner` on.
+pub fn draw_small(
+    ui: &Ui,
+    page: &Page,
+    corner: Pos2,
+    width: f32,
+    hand: &Hand,
+    get: impl FnMut(&str, Option<u32>) -> pictures::Picture,
+) {
+    let scale = width / page.width.max(1) as f32;
+    let size = vec2(width, page_height(ui, page, scale));
+    let place = Rect::from_min_size(corner, size);
+    draw_page(ui, page, place, scale, hand, get);
+}
+
 fn draw_page(
     ui: &Ui,
     page: &Page,
@@ -623,11 +640,16 @@ fn draw_stroke(
             points.push((place, *point));
         }
     }
+    let color = ink_on_paper(stroke.color, dark);
+    if scale < SMALL && points.len() > 1 {
+        let way = points.iter().map(|p| p.0).collect();
+        painter.add(Shape::line(way, Line::new(full, color)));
+        return;
+    }
     let points = bent(&points);
     let Some((first, point)) = points.first() else {
         return;
     };
-    let color = ink_on_paper(stroke.color, dark);
     // Thinner lines would look faded.
     let look = |from: &Point, to: &Point| {
         let (width, opacity) = stroke.nib.look(from, to);

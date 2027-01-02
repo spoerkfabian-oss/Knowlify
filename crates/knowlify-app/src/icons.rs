@@ -69,6 +69,12 @@ icons! {
     PEN = "pen";
     /// A framed landscape.
     PICTURE = "picture";
+    /// Several sheets.
+    PAGES = "pages";
+    /// Corners that go apart.
+    FULL = "full";
+    /// Corners that come together.
+    NOT_FULL = "not_full";
     /// A drawing pin.
     PIN = "pin";
     /// A cross of two upright lines.

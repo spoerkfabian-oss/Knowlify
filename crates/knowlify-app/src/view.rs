@@ -14,8 +14,8 @@ use crate::claude::Claude;
 use crate::insert::Source;
 use crate::pen_case::Held;
 use crate::{
-    devices_page, folders, icons, large, lasso, look, monitor, page_menu, pen_card, pen_view,
-    tidying, tiles, typing,
+    devices_page, folders, icons, large, lasso, look, monitor, page_menu, page_strip, pen_card,
+    pen_view, tidying, tiles, typing,
 };
 
 const SEARCH_ID: &str = "search";
@@ -138,6 +138,9 @@ fn shortcuts(ctx: &egui::Context, app: &App, actions: &mut Vec<Action>) {
         }
         if i.consume_shortcut(&ctrl(Key::N)) {
             actions.push(Action::NewNote(NoteKind::Pen));
+        }
+        if app.pen.is_some() && i.consume_key(Modifiers::NONE, Key::F11) {
+            actions.push(Action::FullScreen(!app.is_full));
         }
         if i.consume_key(Modifiers::NONE, Key::F5) {
             actions.push(Action::Refresh);
@@ -411,7 +414,18 @@ fn pen_note(
     let dark = ui.visuals().dark_mode;
     let page = pen_view::page_in_view(ui, &open.note);
     let dark = page.map_or(dark, |page| pen_view::is_dark(page, dark));
-    header(ui, path, state, changes, actions, |ui, actions| {
+    // A failed save is shown whatever else is hidden.
+    let has_header = !app.is_full || open.problem.is_some();
+    let more = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+        let button = ui.add(icons::FULL.button("Full screen"));
+        if button.on_hover_text("Full screen (F11)").clicked() {
+            actions.push(Action::FullScreen(true));
+        }
+        let button = icons::PAGES.button("All pages").selected(app.has_strip);
+        let button = ui.add(button.frame_when_inactive(app.has_strip));
+        if button.on_hover_text("All pages, small").clicked() {
+            actions.push(Action::ToggleStrip);
+        }
         if let Some(page) = page {
             page_menu::show(ui, page, &open.note, actions);
             let button = ui.add(icons::PICTURE.button("Insert"));
@@ -420,10 +434,20 @@ fn pen_note(
             }
             ui.separator();
         }
-    });
+    };
+    if has_header {
+        header(ui, path, state, changes, actions, more);
+    }
     look::card(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
+            if app.is_full {
+                let button = ui.add(icons::NOT_FULL.button("Leave full screen"));
+                if button.on_hover_text("Leave full screen (F11)").clicked() {
+                    actions.push(Action::FullScreen(false));
+                }
+                ui.separator();
+            }
             pen_card::toolbar(ui, &app.pen_case, page, dark, actions);
             if app.pen_case.held == Held::Text {
                 ui.separator();
@@ -456,7 +480,29 @@ fn pen_note(
         is_menu_open,
     };
     let pictures = &mut app.pictures.borrow_mut();
+    pictures.begin(ui.ctx(), path);
+    if app.has_strip && ui.available_width() > 2.5 * page_strip::WIDTH {
+        let shown = page.map(|page| &page.id);
+        egui::Panel::left("pages")
+            .exact_size(page_strip::WIDTH)
+            .resizable(false)
+            .frame(look::card(ui.style()).outer_margin(egui::Margin {
+                right: 8,
+                ..egui::Margin::ZERO
+            }))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                page_strip::show(ui, &open.note, shown, &app.pen_case, pictures, actions);
+            });
+    }
     pen_view::show(ui, path, &open.note, pictures, &hand, actions);
+    let is_busy = is_menu_open || open.typing.is_some() || app.choice.is_some();
+    if app.is_full && !is_busy && app.drawing.is_none() {
+        let leaves = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if leaves {
+            actions.push(Action::FullScreen(false));
+        }
+    }
 }
 
 /// Puts something into the shown pen note, at the middle of the window.

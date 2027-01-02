@@ -1790,3 +1790,48 @@ fn notes_are_pinned_and_folders_coloured() {
     click(&mut w, "Usual colour");
     assert_eq!(w.state().marks.color("T"), None);
 }
+
+#[test]
+fn all_pages_are_shown_small_to_go_to_one() {
+    let (_dir, mut w) = drawn();
+    click(&mut w, "Page");
+    click(&mut w, "New page");
+    let id = |w: &Window, i: usize| w.state().shown_pen().unwrap().note.pages()[i].id.clone();
+    let shown = |w: &Window| {
+        w.ctx
+            .data(|d| d.get_temp::<Id>(egui::Id::unique("shown page")))
+    };
+    w.run_steps(8);
+    assert_eq!(shown(&w), Some(id(&w, 1)));
+    click(&mut w, "All pages");
+    click(&mut w, "Go to page 1");
+    w.run_steps(8);
+    assert_eq!(shown(&w), Some(id(&w, 0)));
+    click(&mut w, "Go to page 2");
+    w.run_steps(8);
+    assert_eq!(shown(&w), Some(id(&w, 1)));
+    click(&mut w, "All pages");
+    assert!(w.query_by_label("Go to page 1").is_none());
+}
+
+#[test]
+fn a_pen_note_has_the_whole_screen() {
+    let (_dir, mut w) = drawn();
+    click(&mut w, "Full screen");
+    assert!(w.state().is_full);
+    assert!(w.query_by_label("Back").is_none());
+    click(&mut w, "Leave full screen");
+    assert!(!w.state().is_full);
+    w.key_press(Key::F11);
+    w.run_steps(2);
+    assert!(w.state().is_full);
+    w.key_press(Key::Escape);
+    w.run_steps(2);
+    assert!(!w.state().is_full);
+    w.get_by_label("Back");
+    // The list of notes is never shown without its window.
+    w.key_press(Key::F11);
+    w.run_steps(2);
+    w.state_mut().execute(Action::Home, 0.0);
+    assert!(!w.state().is_full);
+}

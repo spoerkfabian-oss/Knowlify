@@ -16,6 +16,7 @@ pub mod marks;
 pub mod monitor;
 pub mod own_folder;
 mod page_menu;
+mod page_strip;
 mod pen_card;
 pub mod pen_case;
 mod pen_view;
