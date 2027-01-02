@@ -649,8 +649,8 @@ fn editor(
         let button = ui.add_enabled(marked.is_some(), button);
         let hint = "New note from the marked text, with a link to it here (Ctrl+Shift+N)";
         let button = button.on_hover_text(tr(hint));
-        let button =
-            button.on_disabled_hover_text("Mark some text first: it becomes a new, linked note");
+        let button = button
+            .on_disabled_hover_text(tr("Mark some text first: it becomes a new, linked note"));
         if let Some(marked) = marked.filter(|_| button.clicked()) {
             actions.push(Action::Extract(marked));
         }

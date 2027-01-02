@@ -124,10 +124,18 @@ impl Marks {
         };
     }
 
+    /// The note or folder is a new one: marks of something deleted that had its name are not its.
+    pub fn created(&mut self, path: &str) {
+        self.pins.retain(|pin| !is_in(pin, path));
+        self.colors.retain(|folder, _| !is_in(folder, path));
+    }
+
     /// The note or folder `from` is now called `to`. Marks of something deleted that had this name are not its.
     pub fn renamed(&mut self, from: &str, to: &str) {
-        self.pins.retain(|pin| !is_in(pin, to));
-        self.colors.retain(|folder, _| !is_in(folder, to));
+        if from == to {
+            return;
+        }
+        self.created(to);
         let pins = std::mem::take(&mut self.pins).into_iter();
         self.pins = pins.map(|path| moved(&path, from, to)).collect();
         let colors = std::mem::take(&mut self.colors).into_iter();
@@ -161,6 +169,9 @@ mod tests {
         assert!(marks.is_pinned("Uni/Alt/Mathe 1.md") && marks.is_pinned("Schulen.md"));
         assert_eq!(marks.color("Uni/Alt"), Some([1, 2, 255]));
         assert_eq!(marks.color("Schule"), None);
+        let old = marks.clone();
+        marks.renamed("Uni", "Uni");
+        assert_eq!(marks, old, "OK without another name");
         // `Schulen.md` was deleted, and another note gets its name.
         marks.renamed("x.md", "Schulen.md");
         assert!(!marks.is_pinned("Schulen.md"));

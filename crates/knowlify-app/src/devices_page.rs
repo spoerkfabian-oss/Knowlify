@@ -71,7 +71,7 @@ fn on(ui: &mut egui::Ui, page: &DevicesPage, status: &Status, actions: &mut Vec<
         ui.horizontal(|ui| {
             ui.strong(&device.name);
             ui.weak(tr(contact(device, SystemTime::now())));
-            let button = ui.small_button("Forget");
+            let button = ui.small_button(tr("Forget"));
             if button
                 .on_hover_text(tr(
                     "Never exchange notes with it again. Its notes stay as they are.",

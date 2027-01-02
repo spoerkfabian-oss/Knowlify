@@ -214,9 +214,9 @@ fn favorites(ui: &mut Ui, case: &mut PenCase, dark: bool) {
 }
 
 fn eraser_card(ui: &mut Ui, case: &mut PenCase, page: Option<&Page>, actions: &mut Vec<Action>) {
-    ui.radio_value(&mut case.is_exact, false, "Whole strokes")
+    ui.radio_value(&mut case.is_exact, false, tr("Whole strokes"))
         .on_hover_text(tr("Erases every stroke it touches"));
-    ui.radio_value(&mut case.is_exact, true, "Exact")
+    ui.radio_value(&mut case.is_exact, true, tr("Exact"))
         .on_hover_text(tr("Erases only what it touches"));
     width_row(ui, case);
     ui.checkbox(&mut case.only_marker, tr("Only the marker"));

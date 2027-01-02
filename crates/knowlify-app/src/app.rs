@@ -561,7 +561,7 @@ impl App {
             let rest = import.waiting();
             import.queue.clear();
             import.running = false;
-            let what = format!("{rest} files");
+            let what = tr(format!("{rest} files"));
             import.failed.push((what, WORKER_LOST.to_owned()));
         }
         self.notice = Some(WORKER_LOST.to_owned());
@@ -1189,12 +1189,20 @@ impl App {
                 self.import_next();
             }
             Reply::Saved(path, result) => self.take_saved(&path, result),
-            Reply::Created(path, result) if self.is_extract(&path) => self.take_extracted(result),
+            Reply::Created(path, result) if self.is_extract(&path) => {
+                if result.is_ok() {
+                    self.mark(|marks| marks.created(path.as_str()));
+                }
+                self.take_extracted(result);
+            }
             Reply::Created(path, result) => {
                 // `saving`: the note was written again. Otherwise it is a new one.
                 if self.notes.get(&path).is_some_and(|n| n.saving) {
                     self.take_saved(&path, result);
                 } else {
+                    if result.is_ok() {
+                        self.mark(|marks| marks.created(path.as_str()));
+                    }
                     self.take_created(path, result);
                 }
             }

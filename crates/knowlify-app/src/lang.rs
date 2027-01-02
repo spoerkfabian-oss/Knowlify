@@ -103,7 +103,6 @@ impl Gapped {
             left = after;
         }
         gaps.push(left);
-        // `{}` takes the next gap as it is, `{*}` translates it, too.
         let mut german = String::new();
         let mut rest = self.german;
         for gap in gaps {
@@ -111,7 +110,9 @@ impl Gapped {
             let (kind, after) = after.split_once('}')?;
             german.push_str(before);
             match kind {
+                "#" if !gap.bytes().all(|b| b.is_ascii_digit()) => return None,
                 "*" => german.push_str(&self::german(gap)?),
+                "?" => german.push_str(&self::german(gap).unwrap_or_else(|| gap.to_owned())),
                 _ => german.push_str(gap),
             }
             rest = after;
@@ -120,7 +121,8 @@ impl Gapped {
     }
 }
 
-/// English and German. `{}` is a gap; the first line that fits is taken.
+/// English and German; the first line that fits is taken. `{}` is a gap that stays as it is, e.g. a name. The German
+/// says what else a gap is: `{#}` a number, `{?}` a text that is translated if it is known, `{*}` one that must be.
 #[rustfmt::skip]
 const GERMAN: &[(&str, &str)] = &[
     // The list of notes
@@ -140,7 +142,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("Let Claude Code use your notes", "Claude Code deine Notizen benutzen lassen"),
     ("Settings…", "Einstellungen…"),
     ("1 note", "1 Notiz"),
-    ("{} notes", "{} Notizen"),
+    ("{} notes", "{#} Notizen"),
     ("Reading the folder…", "Der Ordner wird gelesen…"),
     ("New text file", "Neue Textdatei"),
     ("New text file: plain words in a .md file, for Obsidian and Claude Code", "Neue Textdatei: einfacher Text in einer .md-Datei, für Obsidian und Claude Code"),
@@ -151,9 +153,9 @@ const GERMAN: &[(&str, &str)] = &[
     ("New note: draw, write and type (Ctrl+N)", "Neue Notiz: zeichnen, schreiben und tippen (Strg+N)"),
     ("Welcome to Knowlify", "Willkommen bei Knowlify"),
     ("Your notes are ordinary Markdown files in a folder of your choice.", "Deine Notizen sind einfache Dateien in einem Ordner, den du auswählst."),
-    ("{} files or folders could not be read", "{} Dateien oder Ordner konnten nicht gelesen werden"),
+    ("{} files or folders could not be read", "{#} Dateien oder Ordner konnten nicht gelesen werden"),
     ("To the outermost folders", "Zu den äußersten Ordnern"),
-    ("Go to page {}", "Zu Seite {}"),
+    ("Go to page {}", "Zu Seite {#}"),
     ("Go to {}", "Zu {}"),
     ("{}, folder", "{}, Ordner"),
     ("{}, pen note, pinned", "{}, Stiftnotiz, angeheftet"),
@@ -194,9 +196,9 @@ const GERMAN: &[(&str, &str)] = &[
     ("Put back", "Zurückholen"),
     ("Put back {}", "{} zurückholen"),
     ("1 day left", "noch 1 Tag"),
-    ("{} days left", "noch {} Tage"),
+    ("{} days left", "noch {#} Tage"),
     ("\"{}\" has changes that are not saved yet. Please try again in a moment, or open it.", "„{}“ hat Änderungen, die noch nicht gespeichert sind. Versuch es gleich noch einmal, oder öffne die Notiz."),
-    ("The bin could not be read: {}", "Der Papierkorb konnte nicht gelesen werden: {}"),
+    ("The bin could not be read: {}", "Der Papierkorb konnte nicht gelesen werden: {?}"),
     // An open note
     ("Back", "Zurück"),
     ("Back to the notes (Alt+Left)", "Zurück zu den Notizen (Alt+Links)"),
@@ -207,7 +209,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("All pages", "Alle Seiten"),
     ("All pages, small", "Alle Seiten klein"),
     ("1 page", "1 Seite"),
-    ("{} pages", "{} Seiten"),
+    ("{} pages", "{#} Seiten"),
     ("Insert", "Einfügen"),
     ("Insert pictures or PDFs", "Bilder oder PDFs einfügen"),
     ("Pictures and PDFs", "Bilder und PDFs"),
@@ -240,13 +242,13 @@ const GERMAN: &[(&str, &str)] = &[
     ("Close without saving", "Ohne Speichern schließen"),
     ("Some notes are not saved", "Einige Notizen sind nicht gespeichert"),
     ("• {} (deleted; “Try again” writes it again)", "• {} (gelöscht; „Noch einmal versuchen“ schreibt sie wieder)"),
-    ("… and {} more", "… und {} weitere"),
-    ("This note is very large ({} MB). You can read it here, but not change it. To edit it, split it into smaller notes with another program.", "Diese Notiz ist sehr groß ({} MB). Du kannst sie hier lesen, aber nicht ändern. Teile sie dafür mit einem anderen Programm in kleinere Notizen."),
+    ("… and {} more", "… und {#} weitere"),
+    ("This note is very large ({} MB). You can read it here, but not change it. To edit it, split it into smaller notes with another program.", "Diese Notiz ist sehr groß ({#} MB). Du kannst sie hier lesen, aber nicht ändern. Teile sie dafür mit einem anderen Programm in kleinere Notizen."),
     ("The copied text is too large to paste (more than 5 MB). Save it as a .md file in your notes folder instead; then you can read it here.", "Der kopierte Text ist zu groß zum Einfügen (mehr als 5 MB). Speichere ihn als .md-Datei in deinem Notizordner; dann kannst du ihn hier lesen."),
     // Pages
     ("Page", "Seite"),
     ("Page and paper", "Seite und Papier"),
-    ("Page {} of {}", "Seite {} von {}"),
+    ("Page {} of {}", "Seite {#} von {#}"),
     ("New page", "Neue Seite"),
     ("Move page up", "Seite nach oben"),
     ("Move page down", "Seite nach unten"),
@@ -274,7 +276,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("Eraser", "Radierer"),
     ("Text", "Text"),
     ("Lasso", "Lasso"),
-    ("{}: click again for more", "{*}: noch einmal klicken für mehr"),
+    ("{}: click again for more", "{?}: noch einmal klicken für mehr"),
     ("Close", "Schließen"),
     ("Marker pen", "Textmarker"),
     ("Fountain pen", "Füller"),
@@ -286,7 +288,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("Remove from favourites", "Aus den Lieblingsstiften entfernen"),
     ("Keep as favourite", "Als Lieblingsstift merken"),
     ("There is no room for more favourites", "Für mehr Lieblingsstifte ist kein Platz"),
-    ("Favourite {}: {}, width {}", "Lieblingsstift {}: {*}, Breite {}"),
+    ("Favourite {}: {}, width {}", "Lieblingsstift {}: {?}, Breite {}"),
     ("Whole strokes", "Ganze Striche"),
     ("Erases every stroke it touches", "Löscht jeden Strich, den er berührt"),
     ("Exact", "Genau"),
@@ -300,7 +302,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("Thicker", "Dicker"),
     ("Width", "Breite"),
     ("Another colour", "Andere Farbe"),
-    ("Quick colour {}", "Schnellfarbe {}"),
+    ("Quick colour {}", "Schnellfarbe {#}"),
     ("Colour", "Farbe"),
     ("More colours", "Mehr Farben"),
     // Colours
@@ -358,12 +360,12 @@ const GERMAN: &[(&str, &str)] = &[
     ("it is damaged", "es ist beschädigt"),
     ("it is larger than 100 MB", "es ist größer als 100 MB"),
     ("it is damaged or protected with a password", "es ist beschädigt oder mit einem Passwort geschützt"),
-    ("it has more than {} pages", "es hat mehr als {} Seiten"),
+    ("it has more than {} pages", "es hat mehr als {#} Seiten"),
     ("it has no pages", "es hat keine Seiten"),
     ("it is no picture that can be read ({})", "es ist kein lesbares Bild ({})"),
     ("it has too many pixels", "es hat zu viele Bildpunkte"),
     ("it is empty", "es ist leer"),
-    ("The copied picture: {}", "Das kopierte Bild: {*}"),
+    ("The copied picture: {}", "Das kopierte Bild: {?}"),
     ("Reading it stopped. Please try again.", "Das Lesen wurde unterbrochen. Versuch es bitte noch einmal."),
     ("Something is still being inserted. Wait for it, or close again to go without it.", "Es wird noch etwas eingefügt. Warte darauf, oder schließ noch einmal, um ohne es zu gehen."),
     // Settings, Claude and Samsung Notes
@@ -379,39 +381,39 @@ const GERMAN: &[(&str, &str)] = &[
     ("Connect", "Verbinden"),
     ("Connecting…", "Wird verbunden…"),
     ("Connected. Start Claude Code anew and ask it about your notes.", "Verbunden. Starte Claude Code neu und frag es nach deinen Notizen."),
-    ("That did not work. {}", "Das hat nicht geklappt. {}"),
+    ("That did not work. {}", "Das hat nicht geklappt. {?}"),
     ("Connecting stopped. Please try again.", "Das Verbinden wurde unterbrochen. Versuch es bitte noch einmal."),
     ("A part of Knowlify is missing (knowlify-cli). Please install it again.", "Ein Teil von Knowlify fehlt (knowlify-cli). Bitte installiere es noch einmal."),
     ("Import from Samsung Notes", "Aus Samsung Notes importieren"),
-    ("{} files to go, please wait…", "Noch {} Dateien, bitte warten…"),
-    ("{} files", "{} Dateien"),
-    ("{} imported into the folder “Samsung Notes”, {} of them completely.", "{} in den Ordner „Samsung Notes“ importiert, {} davon vollständig."),
+    ("{} files to go, please wait…", "Noch {#} Dateien, bitte warten…"),
+    ("{} files", "{#} Dateien"),
+    ("{} imported into the folder “Samsung Notes”, {} of them completely.", "{#} in den Ordner „Samsung Notes“ importiert, {#} davon vollständig."),
     ("Keep the notes in Samsung Notes until you have checked them here.", "Behalte die Notizen in Samsung Notes, bis du sie hier geprüft hast."),
     ("{}: without {}", "{}: ohne {}"),
     ("Samsung Notes file", "Samsung-Notes-Datei"),
     ("Saved as Samsung Notes file: {}, without {}", "Als Samsung-Notes-Datei gespeichert: {}, ohne {}"),
     ("Saved as Samsung Notes file: {}", "Als Samsung-Notes-Datei gespeichert: {}"),
     ("The Samsung Notes file was not saved. Please try again.", "Die Samsung-Notes-Datei wurde nicht gespeichert. Versuch es bitte noch einmal."),
-    ("The Samsung Notes file was not saved: {}", "Die Samsung-Notes-Datei wurde nicht gespeichert: {}"),
+    ("The Samsung Notes file was not saved: {}", "Die Samsung-Notes-Datei wurde nicht gespeichert: {?}"),
     ("Save as Samsung Notes file", "Als Samsung-Notes-Datei speichern"),
     ("Samsung Notes", "Samsung Notes"),
     ("Choose the folder with your notes", "Wähle den Ordner mit deinen Notizen"),
     ("Choose the exported notes", "Wähle die exportierten Notizen"),
     ("colours and styles of typed text", "Farben und Formatierung von getipptem Text"),
     ("1 picture", "1 Bild"),
-    ("{} pictures", "{} Bilder"),
+    ("{} pictures", "{#} Bilder"),
     ("1 special paper", "1 besonderes Papier"),
-    ("{} special papers", "{} besondere Papiere"),
+    ("{} special papers", "{#} besondere Papiere"),
     ("1 PDF page", "1 PDF-Seite"),
-    ("{} PDF pages", "{} PDF-Seiten"),
+    ("{} PDF pages", "{#} PDF-Seiten"),
     ("1 shape", "1 Form"),
-    ("{} shapes", "{} Formen"),
+    ("{} shapes", "{#} Formen"),
     ("1 voice recording", "1 Sprachaufnahme"),
-    ("{} voice recordings", "{} Sprachaufnahmen"),
+    ("{} voice recordings", "{#} Sprachaufnahmen"),
     ("1 strip of tape", "1 Klebestreifen"),
-    ("{} strips of tape", "{} Klebestreifen"),
+    ("{} strips of tape", "{#} Klebestreifen"),
     ("1 unknown item", "1 unbekanntes Teil"),
-    ("{} unknown items", "{} unbekannte Teile"),
+    ("{} unknown items", "{#} unbekannte Teile"),
     // Devices
     ("My devices", "Meine Geräte"),
     ("Your tablet and your computers can have the same notes. They exchange them directly with each other when they are in the same Wi-Fi and Knowlify is open on both. There is no account, and nothing goes to the internet.", "Dein Tablet und deine Computer können dieselben Notizen haben. Sie tauschen sie direkt miteinander aus, wenn sie im selben WLAN sind und Knowlify auf beiden offen ist. Es gibt kein Konto, und nichts geht ins Internet."),
@@ -433,16 +435,16 @@ const GERMAN: &[(&str, &str)] = &[
     ("Code from the other device", "Code vom anderen Gerät"),
     ("Its address, only if it is not found", "Seine Adresse, nur wenn es nicht gefunden wird"),
     ("exchanging notes…", "tauscht Notizen aus…"),
-    ("connected, last exchange {}", "verbunden, zuletzt ausgetauscht {*}"),
-    ("not there right now, last exchange {}", "gerade nicht da, zuletzt ausgetauscht {*}"),
+    ("connected, last exchange {}", "verbunden, zuletzt ausgetauscht {?}"),
+    ("not there right now, last exchange {}", "gerade nicht da, zuletzt ausgetauscht {?}"),
     ("connected", "verbunden"),
     ("not there right now", "gerade nicht da"),
     ("just now", "gerade eben"),
     ("a minute ago", "vor einer Minute"),
-    ("{} minutes ago", "vor {} Minuten"),
+    ("{} minutes ago", "vor {#} Minuten"),
     ("an hour ago", "vor einer Stunde"),
-    ("{} hours ago", "vor {} Stunden"),
-    ("{} days ago", "vor {} Tagen"),
+    ("{} hours ago", "vor {#} Stunden"),
+    ("{} days ago", "vor {#} Tagen"),
     ("The other device sent something unexpected.", "Das andere Gerät hat etwas Unerwartetes gesendet."),
     ("Please update Knowlify on both devices.", "Bitte aktualisiere Knowlify auf beiden Geräten."),
     ("The devices do not trust each other. Was the code right?", "Die Geräte kennen sich nicht. War der Code richtig?"),
@@ -457,25 +459,25 @@ const GERMAN: &[(&str, &str)] = &[
     ("Knowlify now has a folder of its own for your notes. {} were copied from {}, where nothing was changed. {} files or folders there could not be read.", "Knowlify hat jetzt einen eigenen Ordner für deine Notizen. {} wurden aus {} kopiert, dort wurde nichts geändert. {} Dateien oder Ordner dort konnten nicht gelesen werden."),
     ("Knowlify now has a folder of its own for your notes. {} were copied from {}, where nothing was changed. The exchange with your other devices is paused: they still have the files of the old folder.", "Knowlify hat jetzt einen eigenen Ordner für deine Notizen. {} wurden aus {} kopiert, dort wurde nichts geändert. Der Austausch mit deinen anderen Geräten pausiert: Sie haben noch die Dateien des alten Ordners."),
     ("Knowlify now has a folder of its own for your notes. {} were copied from {}, where nothing was changed.", "Knowlify hat jetzt einen eigenen Ordner für deine Notizen. {} wurden aus {} kopiert, dort wurde nichts geändert."),
-    ("Your notes could not be copied from {}: {}", "Deine Notizen konnten nicht aus {} kopiert werden: {}"),
+    ("Your notes could not be copied from {}: {}", "Deine Notizen konnten nicht aus {} kopiert werden: {?}"),
     ("This folder holds all kinds of files, not only your notes. Please choose a folder that is only for notes, or make a new one in the dialog.", "In diesem Ordner liegen alle möglichen Dateien, nicht nur deine Notizen. Bitte wähle einen Ordner nur für Notizen, oder leg im Dialog einen neuen an."),
-    ("The copy could not be saved. {}", "Die Kopie konnte nicht gespeichert werden. {*}"),
-    ("Your text was saved as {}. {}: {}", "Dein Text wurde gespeichert als {}. {}: {*}"),
+    ("The copy could not be saved. {}", "Die Kopie konnte nicht gespeichert werden. {?}"),
+    ("Your text was saved as {}. {}: {}", "Dein Text wurde gespeichert als {}. {}: {?}"),
     ("Your text was saved as {}", "Dein Text wurde gespeichert als {}"),
     ("No free name was found for the new note.", "Für die neue Notiz wurde kein freier Name gefunden."),
-    ("The new note could not be made: {}", "Die neue Notiz konnte nicht angelegt werden: {*}"),
+    ("The new note could not be made: {}", "Die neue Notiz konnte nicht angelegt werden: {?}"),
     ("\"{}\" was made, but the text here was changed meanwhile and stays.", "„{}“ wurde angelegt, aber der Text hier wurde inzwischen geändert und bleibt."),
     ("The marked text is now the note \"{}\".", "Der markierte Text ist jetzt die Notiz „{}“."),
-    ("This was not written: {}", "Das wurde nicht geschrieben: {*}"),
-    ("This was not changed: {}", "Das wurde nicht geändert: {*}"),
-    ("The page was not changed: {}", "Die Seite wurde nicht geändert: {*}"),
-    ("{} is not saved yet. {}", "{} ist noch nicht gespeichert. {*}"),
+    ("This was not written: {}", "Das wurde nicht geschrieben: {?}"),
+    ("This was not changed: {}", "Das wurde nicht geändert: {?}"),
+    ("The page was not changed: {}", "Die Seite wurde nicht geändert: {?}"),
+    ("{} is not saved yet. {}", "{} ist noch nicht gespeichert. {?}"),
     ("{} is now something else. Saved as {}", "{} ist jetzt etwas anderes. Gespeichert als {}"),
     ("This file is not UTF-8 text, so Knowlify does not open it (editing could damage it).", "Diese Datei ist kein UTF-8-Text, deshalb öffnet Knowlify sie nicht (Bearbeiten könnte sie beschädigen)."),
     ("The folder {} cannot be opened: {}", "Der Ordner {} kann nicht geöffnet werden: {}"),
     ("The note no longer exists.", "Die Notiz gibt es nicht mehr."),
     ("The notes folder cannot be reached. Is its drive connected?", "Der Notizordner ist nicht erreichbar. Ist sein Laufwerk verbunden?"),
-    ("The note is larger than {} MB and cannot be opened here.", "Die Notiz ist größer als {} MB und kann hier nicht geöffnet werden."),
+    ("The note is larger than {} MB and cannot be opened here.", "Die Notiz ist größer als {#} MB und kann hier nicht geöffnet werden."),
     ("The note is a link to another place. Please open the original file.", "Die Notiz ist eine Verknüpfung zu einem anderen Ort. Bitte öffne die echte Datei."),
     ("The note could not be read: {}", "Die Notiz konnte nicht gelesen werden: {}"),
     ("Another program changed this note.", "Ein anderes Programm hat diese Notiz geändert."),
@@ -484,7 +486,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("The file is read-only. Remove the write protection, then try again.", "Die Datei ist schreibgeschützt. Nimm den Schreibschutz weg und versuch es noch einmal."),
     ("Another program is using the file. Close it there, then try again.", "Ein anderes Programm benutzt die Datei. Schließ sie dort und versuch es noch einmal."),
     ("The note is a link to another place and cannot be saved here.", "Die Notiz ist eine Verknüpfung zu einem anderen Ort und kann hier nicht gespeichert werden."),
-    ("The note would be larger than {} MB and could not be opened again. Please make it shorter.", "Die Notiz wäre größer als {} MB und könnte nicht wieder geöffnet werden. Bitte kürze sie."),
+    ("The note would be larger than {} MB and could not be opened again. Please make it shorter.", "Die Notiz wäre größer als {#} MB und könnte nicht wieder geöffnet werden. Bitte kürze sie."),
     ("The note could not be saved: {}", "Die Notiz konnte nicht gespeichert werden: {}"),
     ("The file could not be read: {}", "Die Datei konnte nicht gelesen werden: {}"),
     ("This is not a Samsung Notes file (.sdocx).", "Das ist keine Samsung-Notes-Datei (.sdocx)."),
@@ -508,8 +510,8 @@ const GERMAN: &[(&str, &str)] = &[
     ("This pen note is damaged and was not opened: {}", "Diese Stiftnotiz ist beschädigt und wurde nicht geöffnet: {}"),
     ("This pen note is too large. Please continue in a new note.", "Diese Stiftnotiz ist zu groß. Bitte mach in einer neuen weiter."),
     ("This page no longer exists.", "Diese Seite gibt es nicht mehr."),
-    ("The system could not create a new name: {}", "Das System konnte keinen neuen Namen erzeugen: {}"),
-    ("The Samsung Notes file could not be made: {}", "Die Samsung-Notes-Datei konnte nicht erstellt werden: {}"),
+    ("The system could not create a new name: {}", "Das System konnte keinen neuen Namen erzeugen: {?}"),
+    ("The Samsung Notes file could not be made: {}", "Die Samsung-Notes-Datei konnte nicht erstellt werden: {?}"),
     ("The note {} was just being changed.", "Die Notiz {} wurde gerade geändert."),
     ("The name {} cannot be used on this device.", "Der Name {} kann auf diesem Gerät nicht benutzt werden."),
     // These would fit many others, so they come last.
@@ -540,6 +542,14 @@ mod tests {
             "connected, last exchange 5 hours ago",
             "verbunden, zuletzt ausgetauscht vor 5 Stunden",
         );
+        // Names stay as they are.
+        is("More: Meeting notes", "Mehr: Meeting notes");
+        is("Delete 3 files", "„3 files“ löschen");
+        is("3 PDF pages", "3 PDF-Seiten");
+        is(
+            "That did not work. Broken pipe",
+            "Das hat nicht geklappt. Broken pipe",
+        );
         assert_eq!(german("a: something else"), None);
         assert_eq!(german("words nobody knows"), None);
     }
@@ -547,10 +557,26 @@ mod tests {
     #[test]
     fn every_line_keeps_its_gaps() {
         for (english, german) in GERMAN {
-            let gaps = german.matches("{}").count() + german.matches("{*}").count();
+            let gaps = german.matches('{').count();
             assert_eq!(english.matches("{}").count(), gaps, "{english}");
             let twice = GERMAN.iter().filter(|(other, _)| other == english).count();
             assert_eq!(twice, 1, "{english}");
+            // No line before it takes its place.
+            let (mut filled, mut wanted, mut rest) = (english.to_string(), String::new(), *german);
+            while let Some((before, (kind, after))) = rest
+                .split_once('{')
+                .and_then(|(before, after)| Some((before, after.split_once('}')?)))
+            {
+                let (gap, in_german) = match kind {
+                    "*" | "?" => ("just now", "gerade eben"),
+                    "#" => ("7", "7"),
+                    _ => ("Ü", "Ü"),
+                };
+                filled = filled.replacen("{}", gap, 1);
+                wanted = wanted + before + in_german;
+                rest = after;
+            }
+            assert_eq!(super::german(&filled), Some(wanted + rest));
         }
     }
 }

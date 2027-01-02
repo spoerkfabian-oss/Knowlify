@@ -207,7 +207,10 @@ impl App {
                     self.folder = Some(folders::outer(folder.as_str()).to_owned());
                 }
             }
-            Tidy::NewFolder(folder) => folders::reveal(&mut self.open_folders, folder.as_str()),
+            Tidy::NewFolder(folder) => {
+                self.mark(|marks| marks.created(folder.as_str()));
+                folders::reveal(&mut self.open_folders, folder.as_str());
+            }
             Tidy::Restore(_) | Tidy::EmptyBin => {}
         }
     }
