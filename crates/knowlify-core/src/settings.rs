@@ -21,6 +21,9 @@ const ON: &str = "on";
 /// Name of the file that holds what was picked in the pen case.
 const PENS: &str = "pens.txt";
 
+/// Name of the file that holds pinned notes and colours of folders.
+const MARKS: &str = "marks.txt";
+
 /// The user's folder for Knowlify's settings.
 pub fn default_folder() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -101,6 +104,17 @@ pub fn pens(folder: &Path) -> Option<String> {
 pub fn remember_pens(folder: &Path, pens: &str) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     fs::write(folder.join(PENS), pens)
+}
+
+/// Pinned notes and colours of folders, in the app's own words.
+pub fn marks(folder: &Path) -> Option<String> {
+    fs::read_to_string(folder.join(MARKS)).ok()
+}
+
+/// Remembers them.
+pub fn remember_marks(folder: &Path, marks: &str) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    fs::write(folder.join(MARKS), marks)
 }
 
 #[cfg(test)]

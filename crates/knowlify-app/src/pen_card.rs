@@ -267,8 +267,8 @@ fn width_row(ui: &mut Ui, case: &mut PenCase) {
     });
 }
 
-/// All colours, and any other; returns the one that was clicked.
-pub fn palette(ui: &mut Ui, chosen: Option<[u8; 3]>, dark: bool) -> Option<[u8; 3]> {
+/// The colours everyone has; returns the one that was clicked.
+pub fn swatches(ui: &mut Ui, chosen: Option<[u8; 3]>, dark: bool) -> Option<[u8; 3]> {
     let mut new = None;
     for row in COLORS {
         ui.horizontal(|ui| {
@@ -282,6 +282,12 @@ pub fn palette(ui: &mut Ui, chosen: Option<[u8; 3]>, dark: bool) -> Option<[u8; 
             }
         });
     }
+    new
+}
+
+/// All colours, and any other; returns the one that was clicked.
+pub fn palette(ui: &mut Ui, chosen: Option<[u8; 3]>, dark: bool) -> Option<[u8; 3]> {
+    let mut new = swatches(ui, chosen, dark);
     let Some([r, g, b]) = chosen else {
         return new; // Trying out colours would change the chosen things many times.
     };

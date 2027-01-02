@@ -26,6 +26,7 @@ use crate::folders;
 use crate::insert::Source;
 use crate::large::{self, Rows};
 use crate::lasso::{Choice, LassoStep};
+use crate::marks::Marks;
 use crate::monitor;
 use crate::own_folder;
 use crate::pen_case::{Drawing, PenCase};
@@ -59,6 +60,10 @@ pub enum Action {
     Search(String),
     /// Show this folder (empty = the outermost ones); `None` = all notes.
     ShowFolder(Option<String>),
+    /// Keep this note at the top, or no longer.
+    Pin(NotePath),
+    /// Give this folder a colour; `None` = the usual one.
+    ColorFolder(String, Option<[u8; 3]>),
     /// Show what is inside of this folder in the tree, or no longer.
     ToggleFolder(String),
     /// Show only the signs at the side, or also names and folders.
@@ -260,6 +265,8 @@ pub struct App {
     pub(crate) pen_case: PenCase,
     /// The pen case is not remembered yet.
     are_pens_new: bool,
+    /// Pinned notes and colours of folders.
+    pub marks: Marks,
     /// What the pointer is doing on it.
     pub(crate) drawing: Option<Drawing>,
     /// What the lasso chose on the shown pen note.
@@ -340,6 +347,7 @@ impl App {
             pen: None,
             pen_case: PenCase::default(),
             are_pens_new: false,
+            marks: Marks::default(),
             drawing: None,
             choice: None,
             clip: None,
@@ -395,6 +403,25 @@ impl App {
                 let pens = self.pen_case.to_string();
                 self.send(Command::RememberPens(settings, pens));
             }
+        }
+    }
+
+    /// Starts with these pins and colours, as [`Marks::to_string`] wrote them.
+    pub fn with_marks(mut self, marks: &str) -> Self {
+        self.marks = Marks::read(marks);
+        self
+    }
+
+    /// Changes pins or colours of folders, and remembers them for the next start.
+    fn mark(&mut self, change: impl FnOnce(&mut Marks)) {
+        let old = self.marks.clone();
+        change(&mut self.marks);
+        if self.marks == old {
+            return;
+        }
+        self.list();
+        if let Some(settings) = self.settings.clone() {
+            self.send(Command::RememberMarks(settings, self.marks.to_string()));
         }
     }
 
@@ -551,6 +578,10 @@ impl App {
                     note.doc.edit(&text, now);
                     note.last_edit = now;
                 }
+            }
+            Action::Pin(note) => self.mark(|marks| marks.toggle_pin(note.as_str())),
+            Action::ColorFolder(folder, color) => {
+                self.mark(|marks| marks.set_color(&folder, color));
             }
             Action::PickPen(case) => self.pick_pen(case, now),
             Action::Draw(what) => self.draw(what, now),
@@ -716,7 +747,8 @@ impl App {
         !self.search.trim().is_empty()
     }
 
-    /// Works out which notes are on the tiles: those right in the chosen folder, newest first, or the best
+    /// Works out which notes are on the tiles: those right in the chosen folder, pinned ones and then
+    /// the newest first, or the best
     /// matches of a search in and below it.
     fn list(&mut self) {
         let is_searching = self.is_searching();
@@ -734,6 +766,9 @@ impl App {
         if !is_searching {
             let time = |note: &Listed| Reverse(note.stamp.and_then(|s| s.modified));
             self.listed.sort_by_key(time);
+            let marks = &self.marks;
+            self.listed
+                .sort_by_key(|note| !marks.is_pinned(note.path.as_str()));
         }
     }
 

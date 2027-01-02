@@ -66,8 +66,8 @@ pub fn show(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
                     if tile.clicked() {
                         actions.push(Action::Open(note.path.clone()));
                     }
-                    tile.context_menu(|ui| tidying::note_menu(ui, &note.path, actions));
-                    more(&mut ui, note, &tile, actions);
+                    tile.context_menu(|ui| tidying::note_menu(ui, app, &note.path, actions));
+                    more(&mut ui, app, note, &tile, actions);
                 }
             }
             ui.allocate_space(whole);
@@ -75,7 +75,7 @@ pub fn show(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
 }
 
 /// The dots at the top right of a tile.
-fn more(ui: &mut Ui, note: &Listed, tile: &Response, actions: &mut Vec<Action>) {
+fn more(ui: &mut Ui, app: &App, note: &Listed, tile: &Response, actions: &mut Vec<Action>) {
     if !ui.is_rect_visible(tile.rect) {
         return;
     }
@@ -97,7 +97,7 @@ fn more(ui: &mut Ui, note: &Listed, tile: &Response, actions: &mut Vec<Action>) 
     };
     ui.painter().circle_filled(place.center(), 14.0, fill);
     icons::MORE.paint(ui, place.shrink(5.0), sign);
-    egui::Popup::menu(&button).show(|ui| tidying::note_menu(ui, &note.path, actions));
+    egui::Popup::menu(&button).show(|ui| tidying::note_menu(ui, app, &note.path, actions));
 }
 
 fn tile(
@@ -116,6 +116,12 @@ fn tile(
         let label = match note.path.kind() {
             NoteKind::Text => title.to_owned(),
             NoteKind::Pen => format!("{title}, pen note"),
+        };
+        let is_pinned = app.marks.is_pinned(note.path.as_str());
+        let label = if is_pinned {
+            format!("{label}, pinned")
+        } else {
+            label
         };
         WidgetInfo::labeled(Role::Button, true, label)
     });
@@ -161,6 +167,12 @@ fn tile(
         None => {}
     }
     painter.rect_stroke(picture, look::TILE_RADIUS, line, StrokeKind::Inside);
+    if app.marks.is_pinned(note.path.as_str()) {
+        let center = picture.left_bottom() + vec2(20.0, -20.0);
+        painter.circle_filled(center, 14.0, ui.visuals().window_fill.gamma_multiply(0.75));
+        let place = Rect::from_center_size(center, Vec2::splat(18.0));
+        icons::PIN.paint(ui, place, ui.visuals().hyperlink_color);
+    }
     let text_problem = app.notes.get(&note.path).map(|n| n.problem.is_some());
     let pen_problem = app.pens.get(&note.path).map(|n| n.problem.is_some());
     let problem = text_problem.or(pen_problem) == Some(true);

@@ -69,6 +69,8 @@ icons! {
     PEN = "pen";
     /// A framed landscape.
     PICTURE = "picture";
+    /// A drawing pin.
+    PIN = "pin";
     /// A cross of two upright lines.
     PLUS = "plus";
     /// An arrow that turns right.

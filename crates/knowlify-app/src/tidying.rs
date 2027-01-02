@@ -6,7 +6,7 @@ use knowlify_core::path::NotePath;
 use knowlify_core::vault::{Deleted, BIN_TIME};
 
 use crate::app::{Action, App, Asked, Bin, Question, TidyStep};
-use crate::{folders, icons, look};
+use crate::{folders, icons, look, pen_card};
 
 const NAME_ID: &str = "tidy name";
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -21,8 +21,14 @@ fn ask(question: Question) -> Action {
 }
 
 /// What can be done with a note.
-pub fn note_menu(ui: &mut Ui, note: &NotePath, actions: &mut Vec<Action>) {
+pub fn note_menu(ui: &mut Ui, app: &App, note: &NotePath, actions: &mut Vec<Action>) {
+    let pin = if app.marks.is_pinned(note.as_str()) {
+        "Unpin"
+    } else {
+        "Pin to the top"
+    };
     for (name, action) in [
+        (pin, Action::Pin(note.clone())),
         ("Rename…", ask(Question::NoteName(note.clone()))),
         ("Move…", ask(Question::NoteFolder(note.clone()))),
         ("Delete", Action::Tidy(TidyStep::Delete(note.clone()))),
@@ -35,7 +41,19 @@ pub fn note_menu(ui: &mut Ui, note: &NotePath, actions: &mut Vec<Action>) {
 }
 
 /// What can be done with a folder.
-pub fn folder_menu(ui: &mut Ui, folder: &str, actions: &mut Vec<Action>) {
+pub fn folder_menu(ui: &mut Ui, app: &App, folder: &str, actions: &mut Vec<Action>) {
+    let old = app.marks.color(folder);
+    ui.menu_button("Folder colour", |ui| {
+        ui.set_width(pen_card::WIDTH);
+        let mut new = pen_card::swatches(ui, old, false).map(Some);
+        if old.is_some() && ui.button("Usual colour").clicked() {
+            new = Some(None);
+        }
+        if let Some(color) = new {
+            actions.push(Action::ColorFolder(folder.to_owned(), color));
+            ui.close();
+        }
+    });
     for (name, question) in [
         ("Rename folder…", Question::FolderName(folder.to_owned())),
         ("Delete folder…", Question::DeleteFolder(folder.to_owned())),
@@ -56,7 +74,7 @@ pub fn more(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
             ui.close();
         }
         if let Some(folder) = app.folder.as_deref().filter(|f| !f.is_empty()) {
-            folder_menu(ui, folder, actions);
+            folder_menu(ui, app, folder, actions);
         }
     });
     button.on_hover_text("New folder, and more");

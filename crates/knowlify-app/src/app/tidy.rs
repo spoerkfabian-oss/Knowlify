@@ -178,9 +178,11 @@ impl App {
         self.asked = None;
         match tidy {
             Tidy::Note(from, to) => {
+                self.mark(|marks| marks.renamed(from.as_str(), to.as_str()));
                 self.follow(|note| (*note == from).then(|| to.clone()));
             }
             Tidy::Folder(from, to) => {
+                self.mark(|marks| marks.renamed(from.as_str(), to.as_str()));
                 self.follow(|note| moved(note, &from, &to));
                 let new = |folder: &str| {
                     let rest = folder.strip_prefix(from.as_str())?;
@@ -194,8 +196,12 @@ impl App {
                     self.folder = Some(folder);
                 }
             }
-            Tidy::Delete(path) => self.forget(|note| *note == path),
+            Tidy::Delete(path) => {
+                self.mark(|marks| marks.deleted(path.as_str()));
+                self.forget(|note| *note == path);
+            }
             Tidy::DeleteFolder(folder) => {
+                self.mark(|marks| marks.deleted(folder.as_str()));
                 let is_shown = |shown: &String| {
                     let rest = shown.strip_prefix(folder.as_str());
                     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))

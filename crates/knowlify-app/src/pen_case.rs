@@ -164,7 +164,6 @@ impl Default for PenCase {
 /// As it is remembered for the next start: one thing per line.
 impl fmt::Display for PenCase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let hex = |[r, g, b]: [u8; 3]| format!("#{r:02X}{g:02X}{b:02X}");
         let size = match self.text.size {
             Size::Thin => "small",
             Size::Medium => "medium",
@@ -189,8 +188,13 @@ impl fmt::Display for PenCase {
     }
 }
 
+/// Writes a colour as `#1E5BD0`.
+pub fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
 /// The colour written as `#1E5BD0`.
-fn color_of(text: &str) -> Option<[u8; 3]> {
+pub fn color_of(text: &str) -> Option<[u8; 3]> {
     let digits = text.strip_prefix('#')?;
     if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;

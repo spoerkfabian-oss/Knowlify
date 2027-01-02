@@ -12,6 +12,7 @@ pub mod insert;
 pub mod large;
 pub mod lasso;
 pub mod look;
+pub mod marks;
 pub mod monitor;
 pub mod own_folder;
 mod page_menu;

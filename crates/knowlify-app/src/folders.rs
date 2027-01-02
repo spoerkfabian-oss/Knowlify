@@ -79,6 +79,8 @@ pub struct Row<'a> {
     pub name: &'a str,
     /// How many notes there are.
     pub count: Option<usize>,
+    /// The colour of its sign; `None` = the usual one.
+    pub color: Option<Color32>,
     /// It is the shown one.
     pub is_chosen: bool,
 }
@@ -107,11 +109,12 @@ impl Row<'_> {
             (Color32::TRANSPARENT, visuals.text_color())
         };
         let weak = visuals.weak_text_color();
-        let sign = if is_chosen {
+        let usual = if is_chosen {
             visuals.hyperlink_color
         } else {
             color
         };
+        let sign = self.color.unwrap_or(usual);
         let painter = ui.painter();
         painter.rect_filled(place, 16.0, fill);
         let is_narrow = place.width() < NARROW;
@@ -163,6 +166,7 @@ fn branch(ui: &mut Ui, app: &App, around: &str, depth: usize, actions: &mut Vec<
             icon: icons::FOLDER,
             name: name_of(path),
             count: Some(count),
+            color: color_of(app, path),
             is_chosen: app.bin.is_none() && app.folder.as_deref() == Some(path),
         };
         let indent = depth.min(MAX_DEPTH) as f32 * 14.0;
@@ -193,7 +197,7 @@ fn branch(ui: &mut Ui, app: &App, around: &str, depth: usize, actions: &mut Vec<
         if response.clicked() {
             actions.push(Action::ShowFolder(Some(path.to_owned())));
         }
-        response.context_menu(|ui| tidying::folder_menu(ui, path, actions));
+        response.context_menu(|ui| tidying::folder_menu(ui, app, path, actions));
         if is_open {
             branch(ui, app, path, depth + 1, actions);
         }
@@ -241,11 +245,11 @@ pub fn tiles(ui: &mut Ui, app: &App, actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(GAP);
         for (path, count) in inside(&app.folders, folder) {
-            let tile = tile(ui, path, count);
+            let tile = tile(ui, path, count, color_of(app, path));
             if tile.clicked() {
                 actions.push(Action::ShowFolder(Some(path.to_owned())));
             }
-            tile.context_menu(|ui| tidying::folder_menu(ui, path, actions));
+            tile.context_menu(|ui| tidying::folder_menu(ui, app, path, actions));
         }
     });
 }
@@ -256,7 +260,13 @@ pub fn has_tiles(app: &App) -> bool {
     !app.is_searching() && folder.is_some_and(|f| inside(&app.folders, f).next().is_some())
 }
 
-fn tile(ui: &mut Ui, path: &str, count: usize) -> Response {
+/// The colour the user gave the folder.
+fn color_of(app: &App, folder: &str) -> Option<Color32> {
+    let color = app.marks.color(folder)?;
+    Some(Color32::from_rgb(color[0], color[1], color[2]))
+}
+
+fn tile(ui: &mut Ui, path: &str, count: usize, color: Option<Color32>) -> Response {
     const RADIUS: u8 = look::TILE_RADIUS as u8;
     let (place, _) = ui.allocate_exact_size(Vec2::splat(TILE), Sense::hover());
     // Named after the folder, so an open menu never goes over to another one that takes this place.
@@ -270,7 +280,9 @@ fn tile(ui: &mut Ui, path: &str, count: usize) -> Response {
     let part = |x: f32, y: f32, width: f32, height: f32| {
         Rect::from_min_size(place.min + vec2(x, y), vec2(width, height))
     };
-    painter.rect_filled(place, RADIUS, BACK);
+    let front_color = color.unwrap_or(FRONT);
+    let back_color = color.map_or(BACK, |color| color.lerp_to_gamma(Color32::WHITE, 0.4));
+    painter.rect_filled(place, RADIUS, back_color);
     if count > 0 {
         // A sheet looks out of it.
         painter.rect_filled(part(27.0, 11.0, 60.0, 40.0), 3.0, Color32::WHITE);
@@ -279,24 +291,29 @@ fn tile(ui: &mut Ui, path: &str, count: usize) -> Response {
         ne: 11,
         ..CornerRadius::ZERO
     };
-    painter.rect_filled(part(0.0, 24.0, 52.0, 14.0), tab, FRONT);
+    painter.rect_filled(part(0.0, 24.0, 52.0, 14.0), tab, front_color);
     let front = CornerRadius {
         sw: RADIUS,
         se: RADIUS,
         ..CornerRadius::ZERO
     };
-    painter.rect_filled(part(0.0, 36.0, TILE, TILE - 36.0), front, FRONT);
+    painter.rect_filled(part(0.0, 36.0, TILE, TILE - 36.0), front, front_color);
     let small = TextStyle::Small.resolve(ui.style());
-    let white = Color32::WHITE;
+    // Readable on light colours too.
+    let letters = if front_color.intensity() > 0.6 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
     let at = place.min + vec2(12.0, 46.0);
-    painter.text(at, Align2::LEFT_CENTER, count, small, white);
+    painter.text(at, Align2::LEFT_CENTER, count, small, letters);
     let font = TextStyle::Body.resolve(ui.style());
-    let mut job = egui::text::LayoutJob::simple(name.to_owned(), font, white, TILE - 24.0);
+    let mut job = egui::text::LayoutJob::simple(name.to_owned(), font, letters, TILE - 24.0);
     job.wrap.max_rows = 2;
     job.wrap.break_anywhere = false;
     let galley = painter.layout_job(job);
     let at = place.left_bottom() + vec2(12.0, -10.0 - galley.size().y);
-    painter.galley(at, galley, white);
+    painter.galley(at, galley, letters);
     if response.hovered() || response.has_focus() {
         let line = egui::Stroke::new(2.0, ui.visuals().hyperlink_color);
         painter.rect_stroke(place, RADIUS, line, egui::StrokeKind::Inside);

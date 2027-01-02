@@ -223,6 +223,7 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
         ),
     ] {
         let row = folders::Row {
+            color: None,
             icon,
             name,
             count,
@@ -267,6 +268,7 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
         for (icon, name, hint, action) in rows.into_iter().rev() {
             let Some(action) = action else { continue };
             let row = folders::Row {
+                color: None,
                 icon,
                 name,
                 count: None,

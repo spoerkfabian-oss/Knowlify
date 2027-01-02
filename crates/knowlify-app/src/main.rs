@@ -90,6 +90,7 @@ fn run() -> anyhow::Result<()> {
         args.vault = Some(demo.path().to_owned());
     }
     let pens = settings.as_deref().and_then(settings::pens);
+    let marks = settings.as_deref().and_then(settings::marks);
     let vault = args
         .vault
         .or_else(|| settings.as_deref().and_then(own_folder::at_start));
@@ -115,6 +116,9 @@ fn run() -> anyhow::Result<()> {
             let mut app = App::new(cc.egui_ctx.clone(), settings);
             if let Some(pens) = pens {
                 app = app.with_pens(&pens);
+            }
+            if let Some(marks) = marks {
+                app = app.with_marks(&marks);
             }
             if let Some(vault) = vault {
                 app.open_vault(vault);

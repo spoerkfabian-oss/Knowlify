@@ -1756,3 +1756,37 @@ fn a_picture_is_not_pasted_while_typing() {
     w.run_steps(2);
     assert!(w.state().inserting.is_empty());
 }
+
+#[test]
+fn notes_are_pinned_and_folders_coloured() {
+    let (_dir, mut w) = with_folder();
+    let settings = tempfile::tempdir().unwrap();
+    w.state_mut().settings = Some(settings.path().to_owned());
+    let marks = || fs::read_to_string(settings.path().join("marks.txt")).unwrap_or_default();
+    w.state_mut().execute(Action::ShowFolder(None), 0.0);
+    w.run_steps(2);
+    let first = |w: &Window| w.state().listed[0].path.to_string();
+    let last = w.state().listed[1].path.clone();
+    let title = last.title().to_owned();
+    click(&mut w, &format!("More: {title}"));
+    click(&mut w, "Pin to the top");
+    assert_eq!(first(&w), last.as_str());
+    wait(&mut w, |_| marks() == format!("pin {last}\n"));
+
+    w.state_mut()
+        .execute(Action::ShowFolder(Some("S".to_owned())), 0.0);
+    w.run_steps(2);
+    click(&mut w, "More");
+    click(&mut w, "Folder colour");
+    click(&mut w, "Green");
+    assert_eq!(w.state().marks.color("S"), Some([0x2E, 0x7D, 0x32]));
+    click(&mut w, "More");
+    click(&mut w, "Rename folder…");
+    answer(&mut w, "T");
+    wait(&mut w, |app| app.folders.contains_key("T"));
+    assert!(w.state().marks.color("T").is_some());
+    click(&mut w, "More");
+    click(&mut w, "Folder colour");
+    click(&mut w, "Usual colour");
+    assert_eq!(w.state().marks.color("T"), None);
+}

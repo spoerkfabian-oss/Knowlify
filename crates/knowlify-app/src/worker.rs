@@ -92,6 +92,9 @@ pub enum Command {
     /// Remember in this folder for settings what is in the pen case. Answered like
     /// [`Command::RememberMonitor`].
     RememberPens(PathBuf, String),
+    /// Remember in this folder for settings which notes are pinned and the colours of folders. Answered like
+    /// [`Command::RememberMonitor`].
+    RememberMarks(PathBuf, String),
     /// Tidy up at this time (milliseconds since 1970).
     Tidy(Tidy, i64),
     /// Delete for good what has been in the bin for too long at this time.
@@ -378,6 +381,10 @@ impl State {
             }
             Command::RememberPens(settings, pens) => {
                 let result = settings::remember_pens(&settings, &pens);
+                (self.reply)(Reply::Remembered(result.map_err(|e| e.to_string())));
+            }
+            Command::RememberMarks(settings, marks) => {
+                let result = settings::remember_marks(&settings, &marks);
                 (self.reply)(Reply::Remembered(result.map_err(|e| e.to_string())));
             }
             Command::RememberMonitor(settings, on) => {
