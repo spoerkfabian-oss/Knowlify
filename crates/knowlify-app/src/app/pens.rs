@@ -9,6 +9,7 @@ use knowlify_core::vault::SavedPen;
 use super::*;
 use crate::lasso::{self, Frame, Pull};
 use crate::pen_case::Held;
+use crate::pen_view::MAX_TYPED;
 use crate::typing::Typing;
 
 /// A pen note in memory.
@@ -119,6 +120,9 @@ pub struct Copied {
     /// What other programs got.
     pub text: String,
 }
+
+/// Why a text on a page does not get longer.
+const TOO_LONG: &str = "This text is too long for a page. Put it into a text note instead.";
 
 /// What can be done with typed text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,10 +377,22 @@ impl App {
                 }
                 let pages = open.note.pages();
                 let page = pages.iter().find(|p| p.id == page);
-                open.typing = page.and_then(|page| match item {
+                let typing = page.and_then(|page| match item {
                     Some(item) => Typing::existing(page, &item),
                     None => Some(Typing::new(page, place, look)),
                 });
+                // Only its beginning is shown.
+                if typing
+                    .as_ref()
+                    .is_some_and(|t| t.text.text.len() > MAX_TYPED)
+                {
+                    self.notice = Some(TOO_LONG.to_owned());
+                } else {
+                    open.typing = typing;
+                }
+            }
+            TextStep::Typed(text) if text.len() > MAX_TYPED => {
+                self.notice = Some(TOO_LONG.to_owned());
             }
             TextStep::Typed(text) => {
                 if let Some(typing) = &mut open.typing {

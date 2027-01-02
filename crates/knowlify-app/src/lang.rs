@@ -351,6 +351,7 @@ const GERMAN: &[(&str, &str)] = &[
     ("Delete (Del)", "Löschen (Entf)"),
     ("Paste", "Einsetzen"),
     ("Paste (Ctrl+V)", "Einsetzen (Strg+V)"),
+    ("This text is too long for a page. Put it into a text note instead.", "Dieser Text ist zu lang für eine Seite. Lege ihn stattdessen in eine Textnotiz."),
     ("Click on the page to type", "Klick auf die Seite, um zu tippen"),
     ("Check box", "Kästchen"),
     ("For a list to tick off", "Für eine Liste zum Abhaken"),

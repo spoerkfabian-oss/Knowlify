@@ -801,11 +801,15 @@ fn draw_picture(
     painter.add(Shape::mesh(mesh));
 }
 
-/// The letters of `text`, broken into lines.
+/// Longest text on a pen page that is shown completely and can be typed into, in bytes: about 100 printed pages.
+/// Showing one needs 250 times its size in memory.
+pub const MAX_TYPED: usize = 300_000;
+
+/// The letters of `text`, broken into lines; of a text that is too long only the beginning.
 pub fn text_layout(painter: &egui::Painter, text: &TextBox, scale: f32, dark: bool) -> Arc<Galley> {
     let size = (text.size as f32 * scale).clamp(1.0, 500.0);
     let mut job = egui::text::LayoutJob::simple(
-        text.text.clone(),
+        beginning(&text.text),
         egui::FontId::proportional(size),
         ink_on_paper(text.color, dark),
         text.width as f32 * scale,
@@ -814,6 +818,13 @@ pub fn text_layout(painter: &egui::Painter, text: &TextBox, scale: f32, dark: bo
         section.format.line_height = Some((line as f32 * scale).clamp(1.0, 1000.0));
     }
     painter.layout_job(job)
+}
+
+fn beginning(text: &str) -> String {
+    if text.len() <= MAX_TYPED {
+        return text.to_owned();
+    }
+    format!("{} …", &text[..text.floor_char_boundary(MAX_TYPED)])
 }
 
 fn draw_text(painter: &egui::Painter, text: &TextBox, corner: Pos2, scale: f32, dark: bool) {

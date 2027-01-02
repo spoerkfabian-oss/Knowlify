@@ -146,9 +146,12 @@ fn press(window: &mut Harness<App>, at: egui::Pos2, pressed: bool) {
     });
 }
 
-/// Does something a hand could do.
-fn act(window: &mut Harness<App>, dice: &mut Dice) {
-    let spot = |dice: &mut Dice| egui::pos2(dice.roll(800) as f32, dice.roll(600) as f32);
+/// Does something a hand could do, right of and below `from`.
+fn act(window: &mut Harness<App>, dice: &mut Dice, from: [usize; 2]) {
+    let spot = |dice: &mut Dice| {
+        let (x, y) = (dice.roll(800 - from[0]), dice.roll(600 - from[1]));
+        egui::pos2((from[0] + x) as f32, (from[1] + y) as f32)
+    };
     let at = spot(dice);
     match dice.roll(8) {
         0..=3 => {
@@ -239,7 +242,8 @@ fn notes_with_absurd_numbers_are_shown() {
                 window.state_mut().execute(Action::PickPen(case), 0.0);
             }
             let begin = Instant::now();
-            act(&mut window, &mut dice);
+            // Only on the page: a button may open a file dialog of the system.
+            act(&mut window, &mut dice, [320, 140]);
             draw(&window);
             let time = begin.elapsed();
             assert!(time < Duration::from_secs(5), "round {round}: {time:?}");
@@ -283,8 +287,51 @@ fn random_clicks_and_keys_harm_nothing() {
             window.step();
         }
         for _ in 0..150 {
-            act(&mut window, &mut dice);
+            act(&mut window, &mut dice, [0, 0]);
             draw(&window);
         }
     }
+}
+
+#[test]
+fn endless_text_on_a_page_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(egui::Context::default(), None);
+    let path = NotePath::existing("Long.knowlify").unwrap();
+    let item = json!({"id": "i", "rev": 1, "at": 1, "type": "text", "x": 100, "y": 100, "width": 9000,
+        "size": 500, "color": "000000ff", "text": "ä".repeat(3_000_000)});
+    let page = json!({"id": "p", "width": 21_000, "background": {"kind": "blank", "spacing": 800},
+        "items": [item]});
+    let head = json!({"format": "knowlify-note", "version": 1, "id": "n",
+        "pages": [{"id": "p", "pos": 0, "rev": 1}]});
+    let note = zip(&[
+        ("note.json".to_owned(), head.to_string().into_bytes()),
+        ("pages/p.json".to_owned(), page.to_string().into_bytes()),
+    ]);
+    fs::write(dir.path().join(path.as_str()), note).unwrap();
+    app.open_vault(dir.path().to_owned());
+    app.execute(Action::Open(path), 0.0);
+    let mut window = Harness::new_ui_state(|ui, app: &mut App| app.frame(ui), app);
+    let begin = Instant::now();
+    while window.state().pen.is_none() && begin.elapsed() < Duration::from_secs(5) {
+        window.step();
+    }
+    draw(&window);
+    let app = window.state_mut();
+    let page = app.shown_pen().unwrap().note.pages()[0].clone();
+    let item = page.items().next().unwrap().id.clone();
+    let page = page.id;
+    app.execute(
+        Action::Type(TextStep::Begin(page.clone(), Some(item), [0, 0])),
+        0.0,
+    );
+    assert!(app.shown_pen().unwrap().typing.is_none());
+    assert!(app.notice.take().unwrap().contains("too long"));
+
+    app.execute(Action::Type(TextStep::Begin(page, None, [5000, 9000])), 0.0);
+    app.execute(Action::Type(TextStep::Typed("short".to_owned())), 0.0);
+    app.execute(Action::Type(TextStep::Typed("x".repeat(400_000))), 0.0);
+    let typing = app.shown_pen().unwrap().typing.as_ref().unwrap();
+    assert_eq!(typing.text.text, "short");
+    assert!(app.notice.take().unwrap().contains("too long"));
 }

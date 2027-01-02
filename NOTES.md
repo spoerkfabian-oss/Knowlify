@@ -154,7 +154,16 @@
 - Creating a note where the file system cannot rename without replacing (probably Android's shared storage):
   the name is first taken with an empty file, then replaced. A crash in between leaves an empty file.
 
+- 2027-01-02, attack round: saving locks the vault for other programs while it compares and replaces (`vault.rs`, `lock`; Linux and
+  Android: the folder itself, Windows: an empty file in the temporary folder). Only normal files are opened
+  (`open_file`). A PDF page gets 20 seconds on a thread of its own. Settings are replaced atomically. Attacks on the window:
+  `app/attacks.rs`, more rounds with `KNOWLIFY_ROUNDS` and `KNOWLIFY_FIRST`, random clicks with `-- --ignored`.
+
 ## Open issues
+- A made-up pen note of 0.5 MB whose page holds 128 MB of unknown data needs 3 GB for a moment. Notes come from the user or
+  from paired devices, so this stays.
+- A PDF page that never ends keeps one thread busy until the program is closed; after two of them no more PDF pages are
+  drawn until then.
 - Sync: only notes (`.md`, `.knowlify`) are exchanged, no empty folders, no pictures beside a `.md`; pins and folder
   colours stay on each device. Both devices must have Knowlify open. A pen note that is renamed on one tablet while it is open and
   written on another ends up under both names.
