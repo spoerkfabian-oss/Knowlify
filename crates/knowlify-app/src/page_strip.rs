@@ -71,6 +71,7 @@ pub fn show(
                             continue;
                         }
                         let paper = place.with_max_y(place.max.y - NUMBER);
+                        let seen = ui.clip_rect();
                         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(paper));
                         ui.painter()
                             .rect_filled(paper, 0.0, ui.visuals().panel_fill);
@@ -93,7 +94,7 @@ pub fn show(
                         let text = visuals.text_color();
                         let font = TextStyle::Small.resolve(ui.style());
                         let at = pos2(place.center().x, place.max.y);
-                        ui.set_clip_rect(place.intersect(ui.ctx().content_rect()));
+                        ui.set_clip_rect(place.intersect(seen));
                         ui.painter()
                             .text(at, Align2::CENTER_BOTTOM, index + 1, font, text);
                     }

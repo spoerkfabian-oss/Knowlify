@@ -4,8 +4,8 @@ use std::borrow::Cow;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align, Key, KeyboardShortcut, Layout, Modifiers, Rect, RichText, Role, TextEdit, Vec2,
-    WidgetInfo,
+    Align, Key, KeyboardShortcut, Layout, Modifiers, Rect, RichText, Role, TextEdit, UiBuilder,
+    Vec2, WidgetInfo,
 };
 use knowlify_core::path::{NoteKind, NotePath};
 
@@ -481,22 +481,23 @@ fn pen_note(
     };
     let pictures = &mut app.pictures.borrow_mut();
     pictures.begin(ui.ctx(), path);
-    if app.has_strip && ui.available_width() > 2.5 * page_strip::WIDTH {
-        let shown = page.map(|page| &page.id);
-        egui::Panel::left("pages")
-            .exact_size(page_strip::WIDTH)
-            .resizable(false)
-            .frame(look::card(ui.style()).outer_margin(egui::Margin {
-                right: 8,
-                ..egui::Margin::ZERO
-            }))
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                page_strip::show(ui, &open.note, shown, &app.pen_case, pictures, actions);
-            });
+    let whole = ui.available_rect_before_wrap();
+    let strip = (app.has_strip && whole.width() > 2.5 * page_strip::WIDTH)
+        .then(|| whole.with_max_x(whole.left() + page_strip::WIDTH));
+    let rest = strip.map_or(whole, |strip| whole.with_min_x(strip.right() + 8.0));
+    // Before the small pages: its pictures are needed first.
+    let mut pages = ui.new_child(UiBuilder::new().id_salt("pages").max_rect(rest));
+    pen_view::show(&mut pages, path, &open.note, pictures, &hand, actions);
+    if let Some(strip) = strip {
+        let mut ui = ui.new_child(UiBuilder::new().id_salt("small pages").max_rect(strip));
+        look::card(ui.style()).show(&mut ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            let shown = page.map(|page| &page.id);
+            page_strip::show(ui, &open.note, shown, &app.pen_case, pictures, actions);
+        });
     }
-    pen_view::show(ui, path, &open.note, pictures, &hand, actions);
-    let is_busy = is_menu_open || open.typing.is_some() || app.choice.is_some();
+    let is_asking = ui.ctx().memory(|m| m.top_modal_layer().is_some());
+    let is_busy = is_asking || is_menu_open || open.typing.is_some() || app.choice.is_some();
     if app.is_full && !is_busy && app.drawing.is_none() {
         let leaves = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         if leaves {

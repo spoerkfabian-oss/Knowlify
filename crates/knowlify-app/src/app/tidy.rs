@@ -196,12 +196,9 @@ impl App {
                     self.folder = Some(folder);
                 }
             }
-            Tidy::Delete(path) => {
-                self.mark(|marks| marks.deleted(path.as_str()));
-                self.forget(|note| *note == path);
-            }
+            // Its pin stays for when it comes back from the bin.
+            Tidy::Delete(path) => self.forget(|note| *note == path),
             Tidy::DeleteFolder(folder) => {
-                self.mark(|marks| marks.deleted(folder.as_str()));
                 let is_shown = |shown: &String| {
                     let rest = shown.strip_prefix(folder.as_str());
                     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))

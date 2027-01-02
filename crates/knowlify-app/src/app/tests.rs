@@ -1771,7 +1771,28 @@ fn notes_are_pinned_and_folders_coloured() {
     click(&mut w, &format!("More: {title}"));
     click(&mut w, "Pin to the top");
     assert_eq!(first(&w), last.as_str());
-    wait(&mut w, |_| marks() == format!("pin {last}\n"));
+    wait(&mut w, |_| marks().ends_with(&format!("\npin {last}\n")));
+    // It comes back pinned from the bin.
+    w.state_mut()
+        .execute(Action::Tidy(TidyStep::Delete(last.clone())), 0.0);
+    wait(&mut w, |app| app.all == 1);
+    click(&mut w, "Bin");
+    wait(&mut w, |app| {
+        app.bin.as_ref().is_some_and(|b| b.notes.is_some())
+    });
+    click(&mut w, &format!("Put back {title}"));
+    wait(&mut w, |app| app.all == 2);
+    assert_eq!(first(&w), last.as_str());
+    // Another vault has its own.
+    let (root, other) = (
+        w.state().vault.clone().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    w.state_mut().open_vault(other.path().to_owned());
+    assert!(!w.state().marks.is_pinned(last.as_str()));
+    w.state_mut().open_vault(root);
+    wait(&mut w, |app| app.all == 2);
+    assert!(w.state().marks.is_pinned(last.as_str()));
 
     w.state_mut()
         .execute(Action::ShowFolder(Some("S".to_owned())), 0.0);
@@ -1825,6 +1846,12 @@ fn a_pen_note_has_the_whole_screen() {
     w.key_press(Key::F11);
     w.run_steps(2);
     assert!(w.state().is_full);
+    // First the question is left.
+    w.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    w.run_steps(2);
+    w.key_press(Key::Escape);
+    w.run_steps(2);
+    assert!(w.state().new_note.is_none() && w.state().is_full);
     w.key_press(Key::Escape);
     w.run_steps(2);
     assert!(!w.state().is_full);

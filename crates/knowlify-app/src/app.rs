@@ -26,7 +26,7 @@ use crate::folders;
 use crate::insert::Source;
 use crate::large::{self, Rows};
 use crate::lasso::{Choice, LassoStep};
-use crate::marks::Marks;
+use crate::marks::{AllMarks, Marks};
 use crate::monitor;
 use crate::own_folder;
 use crate::pen_case::{Drawing, PenCase};
@@ -271,8 +271,10 @@ pub struct App {
     pub(crate) pen_case: PenCase,
     /// The pen case is not remembered yet.
     are_pens_new: bool,
-    /// Pinned notes and colours of folders.
+    /// Pinned notes and colours of folders in this vault.
     pub marks: Marks,
+    /// Those of every vault.
+    all_marks: AllMarks,
     /// What the pointer is doing on it.
     pub(crate) drawing: Option<Drawing>,
     /// What the lasso chose on the shown pen note.
@@ -358,6 +360,7 @@ impl App {
             pen_case: PenCase::default(),
             are_pens_new: false,
             marks: Marks::default(),
+            all_marks: AllMarks::default(),
             drawing: None,
             choice: None,
             clip: None,
@@ -418,9 +421,9 @@ impl App {
         }
     }
 
-    /// Starts with these pins and colours, as [`Marks::to_string`] wrote them.
+    /// Starts with these pins and colours, as [`AllMarks::to_string`] wrote them.
     pub fn with_marks(mut self, marks: &str) -> Self {
-        self.marks = Marks::read(marks);
+        self.all_marks = AllMarks::read(marks);
         self
     }
 
@@ -431,9 +434,12 @@ impl App {
         if self.marks == old {
             return;
         }
+        if let Some(vault) = &self.vault {
+            self.all_marks.keep(vault, self.marks.clone());
+        }
         self.list();
         if let Some(settings) = self.settings.clone() {
-            self.send(Command::RememberMarks(settings, self.marks.to_string()));
+            self.send(Command::RememberMarks(settings, self.all_marks.to_string()));
         }
     }
 
@@ -445,6 +451,7 @@ impl App {
 
     /// Opens the vault `root`. Every note must be saved already.
     pub fn open_vault(&mut self, root: PathBuf) {
+        self.marks = self.all_marks.of(&root);
         self.notes.clear();
         self.current = None;
         self.pens.clear();
