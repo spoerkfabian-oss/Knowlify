@@ -87,6 +87,31 @@ struct Ink {
     width: u32,
 }
 
+/// How many pens can be kept for quick use, as on the tablet.
+const MAX_FAVORITES: usize = 6;
+
+/// A pen or marker kept for quick use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Favorite {
+    /// A marker, not a pen.
+    pub is_marker: bool,
+    /// The tip; always the usual one for a marker.
+    pub nib: Nib,
+    ink: Ink,
+}
+
+impl Favorite {
+    /// Its colour.
+    pub fn color(&self) -> [u8; 3] {
+        self.ink.color
+    }
+
+    /// Its width, one of [`WIDTHS`].
+    pub fn width(&self) -> u32 {
+        self.ink.width
+    }
+}
+
 /// What was picked in the toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PenCase {
@@ -107,6 +132,8 @@ pub struct PenCase {
     pub is_straight: bool,
     /// The colours next to the tools.
     pub quick: [[u8; 3]; 3],
+    /// Pens kept for quick use, without gaps.
+    favorites: [Option<Favorite>; MAX_FAVORITES],
 }
 
 impl Default for PenCase {
@@ -128,6 +155,7 @@ impl Default for PenCase {
             is_exact: false,
             only_marker: false,
             is_straight: false,
+            favorites: [None; MAX_FAVORITES],
             quick: [[0, 0, 0], [0x1E, 0x5B, 0xD0], [0xD3, 0x2F, 0x2F]],
         }
     }
@@ -151,7 +179,13 @@ impl fmt::Display for PenCase {
         let what = if self.only_marker { "marker" } else { "all" };
         writeln!(f, "eraser {} {part} {what}", self.eraser)?;
         let [a, b, c] = self.quick.map(hex);
-        writeln!(f, "quick {a} {b} {c}")
+        writeln!(f, "quick {a} {b} {c}")?;
+        for favorite in self.favorites() {
+            let kind = if favorite.is_marker { "marker" } else { "pen" };
+            let (color, width) = (hex(favorite.color()), favorite.width());
+            writeln!(f, "favorite {kind} {color} {width} {}", favorite.nib.name())?;
+        }
+        Ok(())
     }
 }
 
@@ -208,10 +242,70 @@ impl PenCase {
                 self.is_exact = *part == "exact";
                 self.only_marker = *what == "marker";
             }
+            ["favorite", kind @ ("pen" | "marker"), color, width, nib] => {
+                let favorite = Favorite {
+                    is_marker: *kind == "marker",
+                    nib: Nib::from_name(nib)?,
+                    ink: ink(color, width)?,
+                };
+                if !self.is_favorite(&favorite) {
+                    self.toggle(favorite);
+                }
+            }
             ["quick", a, b, c] => self.quick = [color_of(a)?, color_of(b)?, color_of(c)?],
             _ => {}
         }
         Some(())
+    }
+
+    /// The pens kept for quick use.
+    pub fn favorites(&self) -> impl Iterator<Item = Favorite> + '_ {
+        self.favorites.iter().flatten().copied()
+    }
+
+    /// The pen or marker in the hand; `None` = another tool.
+    pub fn in_hand(&self) -> Option<Favorite> {
+        let (is_marker, nib, ink) = match self.held {
+            Held::Pen => (false, self.nib, self.pen),
+            Held::Marker => (true, Nib::default(), self.marker),
+            Held::Eraser | Held::Text | Held::Lasso => return None,
+        };
+        Some(Favorite {
+            is_marker,
+            nib,
+            ink,
+        })
+    }
+
+    /// Whether this pen is kept.
+    pub fn is_favorite(&self, pen: &Favorite) -> bool {
+        self.favorites().any(|kept| kept == *pen)
+    }
+
+    /// Whether there is room for one more.
+    pub fn can_keep(&self) -> bool {
+        self.favorites().count() < MAX_FAVORITES
+    }
+
+    /// Keeps this pen, or no longer. Nothing happens if there is no room.
+    pub fn toggle(&mut self, pen: Favorite) {
+        let was_kept = self.is_favorite(&pen);
+        let others: Vec<_> = self.favorites().filter(|kept| *kept != pen).collect();
+        let new = (!was_kept).then_some(pen);
+        let mut kept = others.into_iter().chain(new);
+        self.favorites = std::array::from_fn(|_| kept.next());
+    }
+
+    /// Takes a kept pen into the hand.
+    pub fn take(&mut self, pen: Favorite) {
+        if pen.is_marker {
+            self.held = Held::Marker;
+            self.marker = pen.ink;
+        } else {
+            self.held = Held::Pen;
+            self.pen = pen.ink;
+            self.nib = pen.nib;
+        }
     }
 
     /// The colour of the tool in the hand; `None` = it has none.
@@ -668,7 +762,7 @@ mod tests {
 
     #[test]
     fn the_pens_are_remembered() {
-        let case = PenCase {
+        let mut case = PenCase {
             pen: Ink {
                 color: [1, 2, 0xFF],
                 width: 100,
@@ -684,6 +778,10 @@ mod tests {
             quick: [[1, 1, 1], [2, 2, 2], [3, 3, 3]],
             ..PenCase::default()
         };
+        case.toggle(case.in_hand().unwrap());
+        case.held = Held::Marker;
+        case.toggle(case.in_hand().unwrap());
+        case.held = Held::Pen;
         assert_eq!(PenCase::read(&case.to_string()), case);
         let odd = "pen #000000 101 ball\nmarker #12345\nmarker #+12345 9\nquick\n\u{0}\neraser 7 exact all";
         let expected = PenCase {
@@ -692,5 +790,35 @@ mod tests {
             ..PenCase::default()
         };
         assert_eq!(PenCase::read(odd), expected);
+    }
+
+    #[test]
+    fn favourite_pens_are_kept_taken_and_let_go() {
+        let mut case = PenCase::default();
+        let kept: Vec<_> = (1..=7)
+            .map(|width| {
+                *case.width().unwrap() = width;
+                let pen = case.in_hand().unwrap();
+                case.toggle(pen);
+                pen
+            })
+            .collect();
+        assert!(!case.can_keep());
+        assert_eq!(case.favorites().collect::<Vec<_>>(), kept[..6]);
+
+        case.held = Held::Marker;
+        case.take(kept[2]);
+        assert_eq!((case.held, case.in_hand()), (Held::Pen, Some(kept[2])));
+        case.toggle(kept[2]);
+        assert!(!case.is_favorite(&kept[2]) && case.can_keep());
+        assert_eq!(case.favorites().nth(2), Some(kept[3]), "without a gap");
+
+        case.held = Held::Marker;
+        let marker = case.in_hand().unwrap();
+        case.held = Held::Pen;
+        case.take(marker);
+        assert_eq!(case.held, Held::Marker);
+        case.held = Held::Eraser;
+        assert_eq!(case.in_hand(), None);
     }
 }

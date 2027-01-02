@@ -162,6 +162,7 @@ fn pen_card(ui: &mut Ui, case: &mut PenCase, dark: bool) {
             }
         }
     });
+    favorites(ui, case, dark);
     ui.separator();
     width_row(ui, case);
     ui.checkbox(&mut case.is_straight, "Straight lines")
@@ -170,6 +171,45 @@ fn pen_card(ui: &mut Ui, case: &mut PenCase, dark: bool) {
     if let Some(color) = palette(ui, Some([r, g, b]), dark) {
         case.set_color(color);
     }
+}
+
+/// A star that keeps the pen in the hand or lets it go, and the pens that are kept.
+fn favorites(ui: &mut Ui, case: &mut PenCase, dark: bool) {
+    let Some(in_hand) = case.in_hand() else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let is_kept = case.is_favorite(&in_hand);
+        let (name, color) = if is_kept {
+            ("Remove from favourites", ui.visuals().hyperlink_color)
+        } else {
+            ("Keep as favourite", ui.visuals().weak_text_color())
+        };
+        let star = icons::STAR.colored_button(name, color);
+        let star = ui.add_enabled(is_kept || case.can_keep(), star.frame_when_inactive(false));
+        let star = star.on_disabled_hover_text("There is no room for more favourites");
+        if star.on_hover_text(name).clicked() {
+            case.toggle(in_hand);
+        }
+        let kept: Vec<_> = case.favorites().collect();
+        for (index, pen) in kept.into_iter().enumerate() {
+            let (kind, icon) = if pen.is_marker {
+                ("Marker", icons::MARKER)
+            } else {
+                let nib = NIBS.iter().find(|(_, nib, _)| *nib == pen.nib);
+                (nib.map_or("Pen", |(name, ..)| name), icons::PEN)
+            };
+            let [r, g, b] = pen.color();
+            let name = format!("Favourite {}: {kind}, width {}", index + 1, pen.width());
+            let button = icon.colored_button(&name, ink_on_paper([r, g, b, 255], dark));
+            let is_held = pen == in_hand;
+            let button = button.selected(is_held).frame_when_inactive(is_held);
+            if ui.add(button).on_hover_text(name).clicked() {
+                case.take(pen);
+            }
+        }
+    });
 }
 
 fn eraser_card(ui: &mut Ui, case: &mut PenCase, page: Option<&Page>, actions: &mut Vec<Action>) {

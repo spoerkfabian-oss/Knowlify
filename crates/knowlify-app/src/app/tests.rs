@@ -639,6 +639,11 @@ fn the_card_of_a_tool_changes_it() {
     click(&mut w, "Pen");
     click(&mut w, "Pencil");
     click(&mut w, "Thicker");
+    click(&mut w, "Keep as favourite");
+    click(&mut w, "Dark red");
+    assert!(w.query_by_label("Keep as favourite").is_some());
+    click(&mut w, "Favourite 1: Pencil, width 31");
+    assert!(w.query_by_label("Remove from favourites").is_some());
     click(&mut w, "Dark red");
     wait(&mut w, |_| {
         let pens = fs::read_to_string(settings.path().join("pens.txt"));

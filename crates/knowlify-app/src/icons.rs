@@ -79,6 +79,8 @@ icons! {
     SEARCH = "search";
     /// Two sliders.
     SETTINGS = "settings";
+    /// A star.
+    STAR = "star";
     /// The letter T.
     TEXT = "text";
     /// An arrow that turns left.
@@ -93,6 +95,13 @@ impl Icon {
     /// Draws it into `place`.
     pub fn paint(self, ui: &Ui, place: Rect, color: Color32) {
         self.image(place.width()).tint(color).paint_at(ui, place);
+    }
+
+    /// The same button with the sign in `color`.
+    pub fn colored_button(self, name: &str, color: Color32) -> Button<'static> {
+        Button::image(self.image(20.0).tint(color).alt_text(name))
+            .corner_radius(18)
+            .min_size(vec2(36.0, 36.0))
     }
 
     /// A round button that shows only the sign. Its `name` is for screen readers.

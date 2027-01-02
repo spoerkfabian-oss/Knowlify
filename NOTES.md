@@ -37,6 +37,7 @@
 - 2027-01-01: PC: pictures and PDFs are inserted with a button, by dropping files on the window or with Ctrl+V (`insert.rs`,
   `app/inserts.rs`). Limits as on the tablet: 100 MB, 3000 pixels. Photos and pictures with EXIF data are written anew, upright and
   without the place where they were taken; other pictures stay as they are. The PDF pages come behind the page in view.
+- 2027-01-02: PC: up to six favourite pens, kept with the star in the card of pen and marker and remembered in `pens.txt`, as on the tablet.
 - 2027-01-02: GitHub checks the tablet app too (`android.yml`): build, lint and unit tests, and the device tests in a simulated tablet.
   The permissions were looked at after the audit, and all are needed. Access to all files: the owner wants the notes visible in
   `Documents/Knowlify`, also those another program or an earlier installation put there, and a safe save (write beside, then rename) needs
