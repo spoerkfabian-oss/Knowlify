@@ -1529,4 +1529,6 @@ impl eframe::App for App {
 }
 
 #[cfg(test)]
+mod attacks;
+#[cfg(test)]
 mod tests;

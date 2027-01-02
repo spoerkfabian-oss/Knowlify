@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
+use std::time::Duration;
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use hayro::hayro_interpret::InterpreterSettings;
@@ -27,6 +29,13 @@ const KEPT: usize = 12;
 const MAX_WAITING: usize = 2;
 /// Nested PDFs need more than the usual 2 MiB.
 pub const STACK: usize = 16 * 1024 * 1024;
+
+/// Longest time for one page of a PDF. A few lines can tell a program to draw for years.
+const PAGE_TIME: Duration = Duration::from_secs(20);
+/// With so many pages that are still being drawn after that time, no more are begun.
+const MAX_STUCK: usize = 2;
+/// How many there are. A thread cannot be stopped from outside.
+static STUCK: AtomicUsize = AtomicUsize::new(0);
 
 /// File in the note, and the page if it is a PDF.
 type Key = (String, Option<u32>);
@@ -146,21 +155,21 @@ fn start(ctx: egui::Context) -> Thread {
     let (answers, done) = mpsc::channel();
     let work = move || {
         // Pages of the same PDF usually come one after the other.
-        let mut open: Option<(Arc<[u8]>, Pdf)> = None;
+        let mut open: Option<(Arc<[u8]>, Arc<Pdf>)> = None;
         for job in waiting {
             monitor::thread("Pictures");
             // A broken file must not end the program.
             let ready = catch_unwind(AssertUnwindSafe(|| match job.key.1 {
                 None => picture(&job.data, MAX_SIDE),
                 Some(page) => {
-                    if !open
-                        .as_ref()
-                        .is_some_and(|(data, _)| Arc::ptr_eq(data, &job.data))
-                    {
-                        open = Some((job.data.clone(), Pdf::new(Arc::new(job.data.clone())).ok()?));
+                    let is_open = |(data, _): &(Arc<[u8]>, _)| Arc::ptr_eq(data, &job.data);
+                    if !open.as_ref().is_some_and(is_open) {
+                        let data = job.data.clone();
+                        let pdf = in_time(PAGE_TIME, move || Pdf::new(Arc::new(data)).ok())?;
+                        open = Some((job.data.clone(), Arc::new(pdf)));
                     }
-                    open.as_ref()
-                        .and_then(|(_, pdf)| pdf_page(pdf, page, MAX_SIDE))
+                    let pdf = open.as_ref()?.1.clone();
+                    in_time(PAGE_TIME, move || pdf_page(&pdf, page, MAX_SIDE))
                 }
             }));
             if answers.send((job.key, ready.unwrap_or(None))).is_err() {
@@ -176,12 +185,50 @@ fn start(ctx: egui::Context) -> Thread {
 }
 
 /// The picture `data` or, if a page is given, that page of the PDF `data`; no side is longer than
-/// `side`. Slow. A broken PDF may panic.
+/// `side`. Slow.
 pub fn read(data: &Arc<[u8]>, page: Option<u32>, side: u32) -> Option<Ready> {
     match page {
         None => picture(data, side),
-        Some(page) => pdf_page(&Pdf::new(Arc::new(data.clone())).ok()?, page, side),
+        Some(page) => {
+            let data = data.clone();
+            in_time(PAGE_TIME, move || {
+                pdf_page(&Pdf::new(Arc::new(data)).ok()?, page, side)
+            })
+        }
     }
+}
+
+/// Does `work` on a thread of its own and waits for it, but not longer than `time`. `None` also if it
+/// panics.
+fn in_time<T: Send + 'static>(
+    time: Duration,
+    work: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
+    if STUCK.load(Ordering::SeqCst) >= MAX_STUCK {
+        return None;
+    }
+    let (answer, done) = mpsc::channel();
+    // Set by whoever comes first: the end of the work or the end of the time.
+    let is_over = Arc::new(AtomicBool::new(false));
+    let is_over_too = is_over.clone();
+    let run = move || {
+        let result = catch_unwind(AssertUnwindSafe(work)).unwrap_or(None);
+        if is_over_too.swap(true, Ordering::SeqCst) {
+            STUCK.fetch_sub(1, Ordering::SeqCst);
+        }
+        let _ = answer.send(result);
+    };
+    let thread = std::thread::Builder::new().name("pdf".to_owned());
+    thread.stack_size(STACK).spawn(run).ok()?;
+    if let Ok(result) = done.recv_timeout(time) {
+        return result;
+    }
+    STUCK.fetch_add(1, Ordering::SeqCst);
+    if is_over.swap(true, Ordering::SeqCst) {
+        STUCK.fetch_sub(1, Ordering::SeqCst);
+        return done.recv().ok()?;
+    }
+    None
 }
 
 /// What a picture may need while it is opened.

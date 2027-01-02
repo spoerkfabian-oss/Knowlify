@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::path::{NoteKind, NotePath};
 
@@ -22,6 +22,17 @@ const fn max_megabytes(kind: NoteKind) -> u64 {
     }
 }
 
+/// Longest such name in bytes; the file is made by Knowlify, but others could change it.
+const MAX_ID: u64 = 1024;
+
+/// Opens a file to read it. Refuses pipes, devices and folders: reading from a pipe may never end.
+pub fn open_file(path: &Path) -> io::Result<fs::File> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::other("this is not a file"));
+    }
+    fs::File::open(path)
+}
+
 /// Hidden file with a random name for this vault, made by [`Vault::id`].
 const ID: &str = ".knowlify-id";
 
@@ -30,6 +41,49 @@ const TEMP_PREFIX: &str = ".knowlify-";
 
 /// Locked while a note's file is compared and replaced: the window and the sync may save at the same time.
 static REPLACING: Mutex<()> = Mutex::new(());
+
+/// How often a vault that another program has locked is tried again, and how long after: 5 seconds in all. A
+/// program that hangs must not stop all others.
+const LOCK_TRIES: u32 = 500;
+const LOCK_PAUSE: Duration = Duration::from_millis(10);
+
+/// Keeps other programs (a second window, Claude) from replacing notes of the vault `root` until the result
+/// is dropped. `None` if this does not work here, for example on some network drives.
+fn lock(root: &Path) -> Option<fs::File> {
+    let file = lock_file(root).ok()?;
+    for _ in 0..LOCK_TRIES {
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(LOCK_PAUSE),
+            Err(fs::TryLockError::Error(_)) => return None,
+        }
+    }
+    None
+}
+
+/// The folder itself: nothing has to be written for it.
+#[cfg(unix)]
+fn lock_file(root: &Path) -> io::Result<fs::File> {
+    fs::File::open(root)
+}
+
+/// Windows cannot lock folders: an empty file among the user's temporary ones.
+#[cfg(not(unix))]
+fn lock_file(root: &Path) -> io::Result<fs::File> {
+    use sha2::{Digest as _, Sha256};
+    use std::fmt::Write as _;
+
+    let root = fs::canonicalize(root)?;
+    let print = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    let mut name = "knowlify-".to_owned();
+    for byte in &print[..16] {
+        let _ = write!(name, "{byte:02x}");
+    }
+    name.push_str(".lock");
+    let mut options = fs::OpenOptions::new();
+    let options = options.write(true).create(true).truncate(false);
+    options.open(std::env::temp_dir().join(name))
+}
 
 /// Time and size of a file; if both are unchanged, the file is taken as unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +126,9 @@ pub enum ReadError {
     /// A symbolic link, or inside one.
     #[error("The note is a link to another place. Please open the original file.")]
     Link,
+    /// A folder, or something like a pipe, that only has a note's name.
+    #[error("This is not a file, only its name looks like a note.")]
+    NoFile,
     /// Anything else.
     #[error("The note could not be read: {0}")]
     Io(io::Error),
@@ -101,6 +158,9 @@ pub enum SaveError {
     /// A symbolic link, or inside one.
     #[error("The note is a link to another place and cannot be saved here.")]
     Link,
+    /// A folder, or something like a pipe, that only has a note's name.
+    #[error("This is not a file, only its name looks like a note.")]
+    NoFile,
     /// It would be larger than this many megabytes and could not be opened again.
     #[error("The note would be larger than {0} MB and could not be opened again. Please make it shorter.")]
     TooLarge(u64),
@@ -185,6 +245,7 @@ impl Vault {
             Place::Free => return Err(ReadError::Missing),
             Place::NoVault => return Err(ReadError::NoVault),
             Place::Link => return Err(ReadError::Link),
+            Place::File(meta) if !meta.is_file() => return Err(ReadError::NoFile),
             Place::File(meta) => FileStamp::of(&meta),
         };
         let megabytes = max_megabytes(note.kind());
@@ -222,6 +283,7 @@ impl Vault {
             Place::Free => return Err(SaveError::Missing),
             Place::NoVault => return Err(SaveError::NoVault),
             Place::Link => return Err(SaveError::Link),
+            Place::File(meta) if !meta.is_file() => return Err(SaveError::NoFile),
             Place::File(meta) => meta,
         };
         if meta.permissions().readonly() {
@@ -231,8 +293,9 @@ impl Vault {
         let temp = write_temp(&target, bytes, Some(meta.permissions())).map_err(SaveError::Io)?;
         // Two threads that both found `base` in the file must not both replace it.
         let _one_at_a_time = REPLACING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _nor_two_programs = lock(&self.root);
         replace(temp, &target, base, || {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(100));
         })?;
         finish(&target)
     }
@@ -277,7 +340,11 @@ impl Vault {
 
     /// Like [`Self::id`], but writes nothing: `None` = the folder has no name.
     pub fn known_id(&self) -> io::Result<Option<String>> {
-        match fs::read_to_string(self.root.join(ID)) {
+        let read = open_file(&self.root.join(ID)).and_then(|file| {
+            let mut id = String::new();
+            file.take(MAX_ID).read_to_string(&mut id).map(|_| id)
+        });
+        match read {
             Ok(id) => Ok(Some(id.trim().to_owned()).filter(|id| !id.is_empty())),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
@@ -530,6 +597,28 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn what_is_no_file_is_refused() {
+        let (dir, vault) = vault(&[]);
+        fs::create_dir(dir.path().join("folder.md")).unwrap();
+        let mut names = vec!["folder.md"];
+        #[cfg(unix)]
+        {
+            // Opening a pipe waits until somebody writes into it.
+            let pipe = dir.path().join("pipe.md");
+            let made = std::process::Command::new("mkfifo").arg(pipe).status();
+            assert!(made.unwrap().success());
+            names.push("pipe.md");
+        }
+        for name in names {
+            let read = vault.read(&note(name));
+            assert!(matches!(read, Err(ReadError::NoFile)), "{name}");
+            let saved = vault.save(&note(name), b"new", b"");
+            assert!(matches!(saved, Err(SaveError::NoFile)), "{name}");
+            assert!(open_file(&dir.path().join(name)).is_err(), "{name}");
+        }
     }
 
     #[test]

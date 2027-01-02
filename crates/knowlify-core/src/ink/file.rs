@@ -21,8 +21,20 @@ const NOTE: &str = "note.json";
 pub const MAX_FILE_MEGABYTES: u64 = 256;
 /// Largest text part (the note or one page), unpacked.
 const MAX_JSON: u64 = if cfg!(test) { 16 } else { 128 } * 1024 * 1024; // tests stay quick
+/// Largest list of pages, unpacked: enough for 50 000 pages. It is taken apart completely, which needs 50 times
+/// the memory.
+const MAX_HEAD: u64 = 8 * 1024 * 1024;
 /// Largest sum of all parts, unpacked. Stops files made to fill the memory.
 const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
+
+/// Largest size of the part `name`, unpacked.
+fn max_size(name: &str) -> u64 {
+    match name {
+        NOTE => MAX_HEAD,
+        _ if name.ends_with(".json") => MAX_JSON,
+        _ => MAX_TOTAL,
+    }
+}
 
 /// Why a pen note could not be opened or changed.
 #[derive(Debug, thiserror::Error)]
@@ -158,7 +170,7 @@ pub fn typed_text(file: impl Read + Seek) -> Result<String, InkError> {
     let mut left = MAX_TOTAL;
     let mut part = |name: &str| {
         let entry = zip.by_name(name).map_err(damaged)?;
-        let limit = MAX_JSON.min(left);
+        let limit = max_size(name).min(left);
         let mut data = Vec::new();
         let read = entry.take(limit + 1).read_to_end(&mut data);
         if data.len() as u64 > limit {
@@ -201,11 +213,7 @@ impl Content {
                 continue;
             }
             let name = entry.name().to_owned();
-            let limit = if name.ends_with(".json") {
-                MAX_JSON.min(left)
-            } else {
-                left
-            };
+            let limit = max_size(&name).min(left);
             // The size in the file's list may lie; what counts is what comes out.
             let mut data = Vec::new();
             let read = (&mut entry).take(limit + 1).read_to_end(&mut data);
@@ -260,7 +268,7 @@ impl Content {
         let mut left = MAX_TOTAL;
         let mut put = |name: &str, data: &[u8], options| {
             let size = data.len() as u64;
-            if size > left || (name.ends_with(".json") && size > MAX_JSON) {
+            if size > max_size(name).min(left) {
                 return Err(InkError::TooLarge);
             }
             left -= size;

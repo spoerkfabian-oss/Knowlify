@@ -1,7 +1,7 @@
 //! Remembering the vault folder between two starts.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 /// Name of the file that holds the last vault's path.
@@ -51,6 +51,16 @@ pub fn default_folder() -> Option<PathBuf> {
         .map(|p| p.join("knowlify"))
 }
 
+/// Writes one of the files. It is always either the old or the new one, also after a crash or a full disk.
+fn write(folder: &Path, file: &str, text: impl AsRef<[u8]>) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    let mut temp = tempfile::NamedTempFile::new_in(folder)?;
+    temp.write_all(text.as_ref())?;
+    temp.as_file().sync_all()?;
+    temp.persist(folder.join(file)).map_err(|e| e.error)?;
+    Ok(())
+}
+
 /// The vault that was open last. It may no longer exist.
 pub fn last_vault(folder: &Path) -> Option<PathBuf> {
     read_path(&folder.join(LAST_VAULT))
@@ -91,8 +101,7 @@ fn write_path(folder: &Path, file: &str, path: &Path) -> io::Result<()> {
     let path = path
         .to_str()
         .ok_or_else(|| io::Error::other("the folder name is not valid text"))?;
-    fs::create_dir_all(folder)?;
-    fs::write(folder.join(file), format!("{path}\n"))
+    write(folder, file, format!("{path}\n"))
 }
 
 /// Whether Timesaver may watch how fast Knowlify works. Yes, unless the user turned it off; no if
@@ -106,8 +115,7 @@ pub fn monitor(folder: &Path) -> bool {
 
 /// Remembers whether Timesaver may watch.
 pub fn remember_monitor(folder: &Path, on: bool) -> io::Result<()> {
-    fs::create_dir_all(folder)?;
-    fs::write(folder.join(MONITOR), if on { ON } else { "off" })
+    write(folder, MONITOR, if on { ON } else { "off" })
 }
 
 /// What was last picked in the pen case, in the app's own words.
@@ -117,8 +125,7 @@ pub fn pens(folder: &Path) -> Option<String> {
 
 /// Remembers it.
 pub fn remember_pens(folder: &Path, pens: &str) -> io::Result<()> {
-    fs::create_dir_all(folder)?;
-    fs::write(folder.join(PENS), pens)
+    write(folder, PENS, pens)
 }
 
 /// The order of the notes, in the app's own words.
@@ -128,8 +135,7 @@ pub fn sorting(folder: &Path) -> Option<String> {
 
 /// Remembers it.
 pub fn remember_sorting(folder: &Path, sorting: &str) -> io::Result<()> {
-    fs::create_dir_all(folder)?;
-    fs::write(folder.join(SORTING), sorting)
+    write(folder, SORTING, sorting)
 }
 
 /// The language the user chose; `None` = that of the system.
@@ -143,13 +149,12 @@ pub fn language(folder: &Path) -> Option<Language> {
 
 /// Remembers it.
 pub fn remember_language(folder: &Path, language: Option<Language>) -> io::Result<()> {
-    fs::create_dir_all(folder)?;
     let name = match language {
         Some(Language::English) => "en",
         Some(Language::German) => "de",
         None => "",
     };
-    fs::write(folder.join(LANGUAGE), name)
+    write(folder, LANGUAGE, name)
 }
 
 /// Pinned notes and colours of folders, in the app's own words.
@@ -159,8 +164,7 @@ pub fn marks(folder: &Path) -> Option<String> {
 
 /// Remembers them.
 pub fn remember_marks(folder: &Path, marks: &str) -> io::Result<()> {
-    fs::create_dir_all(folder)?;
-    fs::write(folder.join(MARKS), marks)
+    write(folder, MARKS, marks)
 }
 
 #[cfg(test)]
@@ -178,6 +182,18 @@ mod tests {
         assert!(!monitor(&settings), "half written");
         remember_monitor(&settings, true).unwrap();
         assert!(monitor(&settings));
+    }
+
+    #[test]
+    fn a_file_is_replaced_and_never_rewritten_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a", "old").unwrap();
+        // A second name for the old file keeps its content only if the new one is another file.
+        fs::hard_link(dir.path().join("a"), dir.path().join("b")).unwrap();
+        write(dir.path(), "a", "new").unwrap();
+        let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!((read("a"), read("b")), ("new".to_owned(), "old".to_owned()));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

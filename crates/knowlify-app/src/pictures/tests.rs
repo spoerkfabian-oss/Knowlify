@@ -44,3 +44,19 @@ fn large_pictures_are_made_smaller() {
     assert_eq!(ready.image[(9, 1)], egui::Color32::from_rgb(1, 2, 3));
     assert!(picture(b"\x89PNG but broken", MAX_SIDE).is_none());
 }
+
+#[test]
+fn endless_work_is_left_alone() {
+    let (go_on, wait) = mpsc::channel::<()>();
+    let endless = move || wait.recv().ok().map(|()| 1);
+    assert_eq!(in_time(Duration::ZERO, endless), None);
+    assert_eq!(STUCK.load(Ordering::SeqCst), 1);
+    // Others are still drawn.
+    let usual = Duration::from_secs(20);
+    assert_eq!(in_time(usual, || Some(2)), Some(2));
+    assert_eq!(in_time(usual, || -> Option<u8> { panic!("broken") }), None);
+    go_on.send(()).unwrap();
+    while STUCK.load(Ordering::SeqCst) > 0 {
+        std::thread::yield_now();
+    }
+}

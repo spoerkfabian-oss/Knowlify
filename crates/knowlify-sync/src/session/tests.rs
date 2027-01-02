@@ -432,3 +432,105 @@ fn far_too_long_messages_are_refused() {
         assert!(matches!(received, Err(SyncError::Protocol)));
     });
 }
+
+/// Random nonsense from a device that is known: nothing may crash or leave the folder of the notes.
+#[test]
+fn a_hostile_device_cannot_leave_the_folder() {
+    let mut dice = 0x2545_f491_4f6c_dd1d_u64;
+    let mut roll = |sides: usize| {
+        dice ^= dice << 13;
+        dice ^= dice >> 7;
+        dice ^= dice << 17;
+        (dice % sides as u64) as usize
+    };
+    let mut b = device();
+    fs::write(b.dir.path().join("secret.md"), "secret").unwrap();
+    b.write("a.md", "a");
+    b.write("F/b.md", "b");
+    b.store.look(1).unwrap();
+    let paths = [
+        "a.md",
+        "F/b.md",
+        "F",
+        "F/c.md",
+        "../secret.md",
+        "/etc/passwd",
+        "F/../../secret.md",
+        "",
+        "C:\\x.md",
+        ".knowlify/x.md",
+        ".knowlify/../../x.md",
+        "a.md/x.md",
+        "x\0.md",
+        "NUL.md",
+        "..",
+        "\\\\host\\share\\x.md",
+        "A.MD",
+        "F/.md",
+        "a.md\n",
+        "F//c.md",
+        "./a.md",
+        "memory",
+        "ü.knowlify",
+    ];
+    for _ in 0..40 {
+        let [here, there] = line(usize::MAX);
+        let (keys, other) = (Keys::new().unwrap(), &mut b);
+        std::thread::scope(|scope| {
+            let store = &mut other.store;
+            let mine = &other.keys;
+            scope.spawn(move || {
+                let mut channel = Channel::open(there, mine, None, false)?;
+                follow(&mut channel, store, 7)
+            });
+            let mut channel = Channel::open(here, &keys, None, true).unwrap();
+            for _ in 0..30 {
+                let (one, two) = (paths[roll(paths.len())], paths[roll(paths.len())]);
+                let content: &[u8] = [&b"a"[..], b"b", b"", b"\xff\xfe"][roll(4)];
+                let print = Print::of([&b"a"[..], b"b", b""][roll(3)]);
+                let mut version = Version::default();
+                version.changed_by("x", i64::MAX);
+                version.changed_by("x", i64::MAX);
+                let message = match roll(8) {
+                    0 | 1 => Message::Put {
+                        path: one.to_owned(),
+                        old: (roll(2) == 0).then_some(print),
+                        version,
+                    },
+                    2 => Message::Delete {
+                        path: one.to_owned(),
+                        old: print,
+                        version,
+                    },
+                    3 | 4 => Message::Move {
+                        from: one.to_owned(),
+                        to: two.to_owned(),
+                        print,
+                        versions: [version.clone(), version],
+                    },
+                    5 => Message::Agree(vec![(one.to_owned(), print, version)]),
+                    6 => Message::Get {
+                        path: one.to_owned(),
+                        print,
+                    },
+                    _ => Message::List,
+                };
+                channel.send(&message, content).unwrap();
+                channel.receive::<Message>().unwrap();
+            }
+            // And one that is none: the round ends.
+            let _ = channel.send(&"nonsense", &[0xff; 9]);
+            assert!(channel.receive::<Message>().is_err());
+        });
+        b.store.look(2).unwrap();
+    }
+    let secret = fs::read_to_string(b.dir.path().join("secret.md")).unwrap();
+    assert_eq!(secret, "secret");
+    let mut beside: Vec<_> = fs::read_dir(b.dir.path())
+        .unwrap()
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != "memory")
+        .collect();
+    beside.sort();
+    assert_eq!(beside, ["notes", "secret.md"]);
+}

@@ -4,7 +4,6 @@
 //! window never waits for a scan and a scan never puts an old text over a newer save.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs::File;
 use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
@@ -17,8 +16,8 @@ use knowlify_core::ink::{typed_text, Notebook};
 use knowlify_core::path::{FolderPath, NoteKind, NotePath};
 use knowlify_core::samsung::{self, Losses};
 use knowlify_core::vault::{
-    Deleted, FileStamp, MoveError, ReadError, SaveError, SavedPen, Scan, ScanItem, Vault,
-    VaultError,
+    open_file, Deleted, FileStamp, MoveError, ReadError, SaveError, SavedPen, Scan, ScanItem,
+    Vault, VaultError,
 };
 
 use knowlify_core::settings::{self, Language};
@@ -555,7 +554,7 @@ impl State {
 
     fn import(&mut self, file: &Path) -> Result<(NotePath, Losses), String> {
         let name = file.file_stem().unwrap_or_default().to_string_lossy();
-        let open = File::open(file).map_err(|e| e.to_string())?;
+        let open = open_file(file).map_err(|e| e.to_string())?;
         let new = samsung::import(open, &name, SAMSUNG_FOLDER).map_err(|e| e.to_string())?;
         let bytes: Arc<[u8]> = new.bytes.into();
         let path = match self.vault.create(&new.path, &bytes) {

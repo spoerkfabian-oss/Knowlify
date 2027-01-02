@@ -84,6 +84,11 @@ fn is_reserved(part: &str) -> bool {
     )
 }
 
+/// Whether Windows refuses `c` in names.
+fn is_bad(c: char) -> bool {
+    c.is_control() || "<>:\"\\|?*".contains(c)
+}
+
 impl NotePath {
     /// The path of a file that may already exist, e.g. found on disk or given with `--open`.
     /// Only refuses what could leave the vault or is no note.
@@ -122,10 +127,7 @@ impl NotePath {
             if part.is_empty() || part == "." || part == ".." {
                 return Err(PathError::Outside);
             }
-            if let Some(c) = part
-                .chars()
-                .find(|c| c.is_control() || "<>:\"\\|?*#^[]".contains(*c))
-            {
+            if let Some(c) = part.chars().find(|c| is_bad(*c) || "#^[]".contains(*c)) {
                 return Err(PathError::BadCharacter(c));
             }
             if part.starts_with(['.', ' ']) || part.ends_with(['.', ' ']) {
@@ -157,6 +159,15 @@ impl NotePath {
     /// The path with `/` between folders.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether Windows can have a file with exactly this path. It would take `NUL.md` for a device, where
+    /// everything written is lost, and leave out a dot at the end of a folder's name.
+    pub fn works_on_windows(&self) -> bool {
+        let works = |part: &str| {
+            !is_reserved(part) && !part.ends_with(['.', ' ']) && !part.contains(is_bad)
+        };
+        self.0.split('/').all(works)
     }
 
     /// The same name in `folder` (empty = the vault itself), which is there already.
@@ -273,6 +284,25 @@ mod tests {
         #[cfg(windows)]
         for bad in ["C:\\a.md", "..\\a.md", "C:a.md", "a.md:stream.md"] {
             assert_eq!(NotePath::existing(bad), Err(PathError::Outside), "{bad}");
+        }
+    }
+
+    #[test]
+    fn names_that_windows_cannot_have_are_known() {
+        for good in ["a.md", "F/Nul and void.md", "ü/.a b.knowlify"] {
+            assert!(
+                NotePath::existing(good).unwrap().works_on_windows(),
+                "{good}"
+            );
+        }
+        #[cfg(not(windows))]
+        for bad in [
+            "NUL.md", "con/a.md", "F./a.md", "F /a.md", "a:b.md", "a?.md",
+        ] {
+            assert!(
+                !NotePath::existing(bad).unwrap().works_on_windows(),
+                "{bad}"
+            );
         }
     }
 

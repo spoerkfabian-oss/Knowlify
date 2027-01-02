@@ -213,9 +213,45 @@ pub fn draw_frame(
     }
 }
 
+/// Longest way that is dashed as a whole, in points.
+const LONG: f32 = 20_000.0;
+
 /// Draws a dashed line along `way`.
 pub fn draw_loop(painter: &egui::Painter, way: &[Pos2], color: Color32) {
-    painter.extend(Shape::dashed_line(way, Line::new(1.5, color), 6.0, 4.0));
+    let dashed = |way: &[Pos2]| Shape::dashed_line(way, Line::new(1.5, color), 6.0, 4.0);
+    let long: f32 = way.windows(2).map(|p| p[0].distance(p[1])).sum();
+    if long <= LONG {
+        painter.extend(dashed(way));
+        return;
+    }
+    // Around something huge: millions of dashes that nobody sees would fill the memory.
+    let seen = painter.clip_rect().expand(20.0);
+    for pair in way.windows(2) {
+        if let Some(part) = part_in(seen, pair[0], pair[1]) {
+            painter.extend(dashed(&part));
+        }
+    }
+}
+
+/// The part of the line from `a` to `b` that lies in `place`.
+fn part_in(place: Rect, a: Pos2, b: Pos2) -> Option<[Pos2; 2]> {
+    let way = b - a;
+    let (mut from, mut to) = (0.0_f32, 1.0_f32);
+    for axis in 0..2 {
+        let (low, high) = (place.min[axis] - a[axis], place.max[axis] - a[axis]);
+        if way[axis] == 0.0 {
+            if low > 0.0 || high < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let (one, other) = (low / way[axis], high / way[axis]);
+        from = from.max(one.min(other));
+        to = to.min(one.max(other));
+    }
+    // Rounding may leave the ends of very long lines a little outside.
+    let at = |part: f32| place.clamp(a + way * part);
+    (from < to).then(|| [at(from), at(to)])
 }
 
 /// What other programs get when `text` is copied with the chosen things.
@@ -379,6 +415,25 @@ mod tests {
         };
         let by = pull.movement().unwrap();
         by.place([4_000.0, 5_000.0]).map(f32::round)
+    }
+
+    #[test]
+    fn a_huge_frame_is_dashed_only_where_it_is_seen() {
+        let count = |way: &[Pos2]| {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(500.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| draw_loop(ui.painter(), way, Color32::RED));
+            output.textures_delta.clear();
+            output.shapes.len()
+        };
+        let far = 40_000_000.0;
+        let crossing = count(&[pos2(-far, 100.0), pos2(far, 100.0)]);
+        assert!((40..100).contains(&crossing), "{crossing}");
+        assert_eq!(count(&[pos2(-far, 900.0), pos2(far, 900.0)]), 0);
+        assert_eq!(count(&[pos2(0.0, 0.0), pos2(100.0, 0.0)]), 10);
     }
 
     #[test]

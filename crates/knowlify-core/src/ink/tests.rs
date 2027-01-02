@@ -276,6 +276,19 @@ fn what_could_not_be_opened_is_not_saved() {
     assert!(matches!(n.to_bytes(), Err(InkError::TooLarge)));
 }
 
+#[test]
+fn a_huge_list_of_pages_is_refused() {
+    // Packed it is tiny, taken apart it would need gigabytes.
+    let junk = format!(r#","junk":[{}0]}}"#, "0,".repeat(5 * 1024 * 1024));
+    let head = HEAD.strip_suffix('}').unwrap().to_owned() + &junk;
+    let parts = [
+        ("note.json", head.as_str()),
+        ("pages/p1.json", &page(&json!([]))),
+    ];
+    let opened = Notebook::from_bytes(&archive(&parts));
+    assert!(matches!(opened, Err(InkError::TooLarge)));
+}
+
 /// Made by version 1 and never changed: old notes must open forever.
 #[test]
 fn the_stored_sample_still_opens() {

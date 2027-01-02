@@ -84,6 +84,10 @@ fn stamp(stamp: FileStamp) -> Option<Stamp> {
 fn path_of(path: &str) -> Result<NotePath, StoreError> {
     let is_hidden = path.split('/').any(|part| part.starts_with('.'));
     match NotePath::existing(path) {
+        // The file would not be there afterwards, and the next round would delete the note on both devices.
+        Ok(note) if cfg!(windows) && !note.works_on_windows() => {
+            Err(StoreError::BadName(path.to_owned()))
+        }
         Ok(note) if !is_hidden && note.as_str() == path => Ok(note),
         _ => Err(StoreError::BadName(path.to_owned())),
     }

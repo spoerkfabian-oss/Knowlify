@@ -18,6 +18,9 @@ use knowlify_core::{parse, settings};
 /// Longest quoted line in search results, in characters.
 const MAX_QUOTE: usize = 200;
 
+/// Largest text that replacing may make, in bytes. More than a note may have.
+const MAX_TEXT: usize = 128 * 1024 * 1024;
+
 /// Lines quoted per found note.
 const MAX_QUOTES: usize = 3;
 
@@ -303,6 +306,12 @@ impl Notes {
                 n => {
                     bail!("old_text occurs {n} times. Copy more of the text around it, or set all.")
                 }
+            }
+            // A short old_text and a long new one could fill the memory.
+            let count = text.matches(&old).count();
+            let size = count.saturating_mul(new.len()).saturating_add(text.len());
+            if size > MAX_TEXT {
+                bail!("The note would get too large. Nothing was written.");
             }
             Ok(text.replace(&old, new))
         })

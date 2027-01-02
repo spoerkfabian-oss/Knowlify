@@ -259,3 +259,63 @@ fn it_speaks_mcp() {
     );
     assert_eq!(answers[7]["error"]["code"], -32700);
 }
+
+#[test]
+fn programs_that_write_at_the_same_time_lose_nothing() {
+    let dir = vault(&[("Log.md", "")]);
+    let one = |name: usize| {
+        let mut child = program(dir.path())
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        for n in 0..40 {
+            let arguments = json!({"note": "Log", "text": format!("{name}-{n}")});
+            let call = json!({"jsonrpc": "2.0", "id": n, "method": "tools/call",
+                "params": {"name": "append_to_note", "arguments": arguments}});
+            writeln!(input, "{call}").unwrap();
+        }
+        drop(input);
+        child
+    };
+    let all = [0, 1, 2, 3].map(one);
+    let mut saved = Vec::new();
+    for (name, child) in all.into_iter().enumerate() {
+        let output = child.wait_with_output().unwrap();
+        for line in String::from_utf8(output.stdout).unwrap().lines() {
+            let answer: Value = serde_json::from_str(line).unwrap();
+            if answer["result"]["isError"] != json!(true) {
+                saved.push(format!("{name}-{}", answer["id"]));
+            }
+        }
+    }
+    let text = fs::read_to_string(dir.path().join("Log.md")).unwrap();
+    let there: Vec<&str> = text.lines().collect();
+    assert!(saved.len() >= 40, "{}", saved.len());
+    for line in saved {
+        assert!(there.contains(&line.as_str()), "{line} is lost");
+    }
+}
+
+#[test]
+fn replacing_cannot_fill_the_memory() {
+    let dir = vault(&[("a.md", &"a".repeat(100_000))]);
+    let new = "x".repeat(20_000);
+    let edit = json!({"note": "a", "old_text": "a", "new_text": new, "all": true});
+    let mut child = program(dir.path())
+        .args(["edit_note", "-"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = child.stdin.take();
+    input
+        .unwrap()
+        .write_all(edit.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("would get too large"), "{error}");
+}

@@ -9,6 +9,7 @@ use egui::ColorImage;
 use hayro::hayro_syntax::Pdf;
 use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader};
 use knowlify_core::ink::Media;
+use knowlify_core::vault::open_file;
 
 use crate::lang::tr;
 use crate::pictures;
@@ -116,7 +117,7 @@ fn read_all(source: Source) -> Found {
 
 fn read(file: &Path) -> Result<Insert, String> {
     let mut data = Vec::new();
-    let open = std::fs::File::open(file).map_err(|e| e.to_string())?;
+    let open = open_file(file).map_err(|e| e.to_string())?;
     let read = open.take(MAX_BYTES + 1).read_to_end(&mut data);
     read.map_err(|e| e.to_string())?;
     if data.len() as u64 > MAX_BYTES {
