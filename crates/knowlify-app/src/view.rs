@@ -268,7 +268,12 @@ fn sidebar(ui: &mut egui::Ui, app: &App, actions: &mut Vec<Action>) {
             tr("Let Claude Code use your notes"),
             Some(Action::ShowClaude),
         ),
-        (icons::SETTINGS, "Settings…", String::new(), Some(Action::ShowSettings)),
+        (
+            icons::SETTINGS,
+            "Settings…",
+            String::new(),
+            Some(Action::ShowSettings),
+        ),
     ];
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
