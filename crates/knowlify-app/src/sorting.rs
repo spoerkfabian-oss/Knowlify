@@ -56,10 +56,13 @@ fn letters(title: &str) -> String {
     let mut letters = String::new();
     for letter in title.chars().flat_map(char::to_lowercase) {
         match letter {
-            'ä' | 'à' | 'á' | 'â' => letters.push('a'),
-            'ö' | 'ó' | 'ò' | 'ô' => letters.push('o'),
+            'ä' | 'à' | 'á' | 'â' | 'ã' | 'å' => letters.push('a'),
+            'ö' | 'ó' | 'ò' | 'ô' | 'õ' | 'ø' => letters.push('o'),
             'ü' | 'ú' | 'ù' | 'û' => letters.push('u'),
-            'é' | 'è' | 'ê' => letters.push('e'),
+            'é' | 'è' | 'ê' | 'ë' => letters.push('e'),
+            'í' | 'ì' | 'î' | 'ï' => letters.push('i'),
+            'ç' => letters.push('c'),
+            'ñ' => letters.push('n'),
             'ß' => letters.push_str("ss"),
             letter => letters.push(letter),
         }
@@ -73,9 +76,9 @@ mod tests {
 
     #[test]
     fn titles_are_sorted_like_in_a_phone_book() {
-        let mut titles = ["Zoo", "ärger", "Arm", "über", "Uhr", "Öl"];
+        let mut titles = ["Zoo", "Île", "ärger", "Arm", "über", "Uhr", "Öl"];
         titles.sort_by_cached_key(|title| letters(title));
-        assert_eq!(titles, ["ärger", "Arm", "Öl", "über", "Uhr", "Zoo"]);
+        assert_eq!(titles, ["ärger", "Arm", "Île", "Öl", "über", "Uhr", "Zoo"]);
     }
 
     #[test]

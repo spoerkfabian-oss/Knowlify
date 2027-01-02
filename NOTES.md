@@ -38,7 +38,8 @@
   `app/inserts.rs`). Limits as on the tablet: 100 MB, 3000 pixels. Photos and pictures with EXIF data are written anew, upright and
   without the place where they were taken; other pictures stay as they are. The PDF pages come behind the page in view.
 - 2027-01-02: PC and tablet (version 11): the order of the notes can be chosen; pinned ones stay first, and each device remembers its own.
-  On the PC a search still shows the best matches first.
+  On the PC a search still shows the best matches first. Known: an imported note that gets the path of a
+  deleted, pinned one is pinned, too.
 - 2027-01-02: PC: German (`lang.rs`). The code stays English; every text shown goes through `tr`, which finds the German one, also for
   messages with names in them. In tests `tr` fails for a text without German. Messages of the operating system stay as they are.
 - 2027-01-02: PC: all pages small (`page_strip.rs`) and full screen (pen notes only; Home leaves it). The small pages are drawn anew with every
